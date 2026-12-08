@@ -1,0 +1,252 @@
+# Vanilla
+
+**A decentralized, text-only social network built around independent
+browser nodes and peer-to-peer communication.**
+
+Vanilla is an open-source project exploring a simple idea: people should
+be able to publish and exchange short text posts without depending on a
+single platform, company, or central authority.
+
+Each installation of Vanilla is an independent node. Nodes discover one
+another, establish peer-to-peer connections, and selectively exchange
+posts and interaction events. Volunteer-operated bootstrap and signaling
+servers help nodes find each other, but they do not own the network or
+control its content.
+
+> **Project status:** Early-stage / experimental. The architecture and
+> initial requirements are being defined. Features described here are
+> goals, not a claim that they are already implemented.
+
+## Why Vanilla?
+
+Most social networks depend on centralized services to store content,
+manage identities, decide what is visible, and control participation.
+
+Vanilla explores a different model:
+
+-   **Independent nodes:** Each browser installation has its own
+    identity, settings, interests, and local data.
+-   **Pseudonymous by design:** A node does not need to identify the
+    person operating it. One person can operate multiple independent
+    nodes.
+-   **Peer-to-peer exchange:** Nodes communicate using WebRTC
+    DataChannels.
+-   **Selective replication:** Each node stores only a portion of the
+    network's content.
+-   **Resilient discovery:** Multiple independent bootstrap and
+    signaling servers can help nodes find peers. Nodes can also share
+    discovery information with one another.
+-   **Local moderation:** Each node owner decides what to accept,
+    retain, and forward.
+-   **Open infrastructure:** Anyone should be able to run compatible
+    infrastructure and contribute to the project.
+
+## How it is intended to work
+
+1.  A browser creates or loads a local node identity.
+2.  The node contacts one or more known bootstrap servers to discover
+    other nodes.
+3.  Nodes exchange signed availability announcements and connection
+    information.
+4.  When two nodes want to connect, they negotiate a WebRTC connection
+    through a signaling service.
+5.  Once connected, they exchange post catalogs, request selected posts,
+    and propagate new content and interaction events.
+6.  Each node independently decides what to store and what to forward.
+
+Bootstrap and signaling may be provided by the same server, but they are
+separate logical responsibilities. A signaling server helps deliver
+WebRTC negotiation messages; it does not carry the peer-to-peer data
+once a direct WebRTC connection has been established. TURN relays may
+still be needed when direct connectivity is not possible.
+
+The network is designed to tolerate nodes and servers going offline.
+Existing peer connections can continue working if a bootstrap or
+signaling server disappears. Nodes can use discovery information
+received from peers to find alternative nodes and servers.
+
+## Nodes, identity, and privacy
+
+A Vanilla node represents an independent presence in the network, not
+necessarily a real-world person.
+
+Each node is intended to have: - A unique identifier derived from its
+public key. - Its own cryptographic identity and signing keys. - Its own
+posts and interaction history. - Up to ten publicly shared interest
+keywords or phrases. - Local filters, moderation settings, and storage
+limits.
+
+No real name, email address, phone number, or other civil identity is
+required.
+
+For example, one person could run a programming-focused node in Firefox
+and a music-focused node in Chrome. Those would be two distinct network
+identities.
+
+## Posts and interactions
+
+The initial scope is deliberately text-only.
+
+Posts can receive: - **Likes** --- positive reactions. - **Flags** ---
+reports that a post is considered inappropriate. - **Replies** ---
+responses that are themselves posts.
+
+Likes, flags, and replies are represented as individual events rather
+than authoritative global counters. Nodes exchange and deduplicate these
+events, then calculate approximate counts locally. Counts may differ
+temporarily because the network uses eventual consistency.
+
+Events and posts are intended to be cryptographically signed so that
+nodes can verify their origin and integrity. Signatures do not prove
+that an identity represents one unique person: users may create multiple
+pseudonymous identities.
+
+## Local storage and replication
+
+Each node stores its data in the browser, using IndexedDB.
+
+The planned retention model distinguishes three kinds of posts:
+
+1.  **Own posts:** created by the local node and kept persistently.
+2.  **Related posts:** posts the local node has liked or replied to;
+    also kept persistently.
+3.  **Other received posts:** temporary content subject to a
+    configurable storage limit and automatic cleanup.
+
+Temporary content is prioritized using factors such as age, likes,
+replies, and flags. The exact scoring formula remains an implementation
+decision.
+
+Users should be able to export and import a local copy of their data.
+Browser storage can still be cleared by the user or browser, so exports
+and backups remain important.
+
+## Local moderation
+
+Vanilla does not impose one global moderation policy. Each node owner
+configures how their node filters, stores, and forwards content.
+
+The initial moderation proposal uses local, approximate counts of flags
+and likes:
+
+  -----------------------------------------------------------------------
+  Condition                           Default behavior
+  ----------------------------------- -----------------------------------
+  Fewer than 100 known flags          No flag-based propagation penalty
+
+  At least 100 flags, and flags are   Normal propagation
+  no more than 1.1 × likes            
+
+  At least 100 flags, and flags       Reduced propagation
+  exceed 1.1 × likes                  
+
+  At least 100 flags, and flags       Do not recommend to new peers
+  exceed 2 × likes                    
+  -----------------------------------------------------------------------
+
+These are proposed defaults, not immutable network-wide rules. Each node
+can configure its own thresholds.
+
+A post that is not recommended is not automatically deleted. A node may
+retain content it has already stored, especially if it created, liked,
+or replied to that content.
+
+Flags are signals of user reactions, not proof that a post is false or
+harmful. Coordinated groups and multiple identities can manipulate
+reactions, so moderation metrics must not be treated as objective
+measures of truth or quality.
+
+## Discovery and volunteer infrastructure
+
+Vanilla is intended to support multiple independent bootstrap and
+signaling servers.
+
+A bootstrap server helps a node discover peers and other known servers.
+A signaling service forwards WebRTC offers, answers, and ICE candidates
+so that two nodes can establish a connection. One service may provide
+both functions.
+
+Nodes can replicate signed announcements of other nodes and bootstrap
+servers, allowing the network to discover alternatives over time.
+Announcements have expiration and availability must be checked; a signed
+announcement proves control of an identity, not that the server is
+currently online or trustworthy.
+
+WebRTC offers and ICE candidates are temporary negotiation data. They
+are not permanent node announcements and should be generated and
+exchanged when a connection is requested.
+
+No single bootstrap server is intended to be mandatory or authoritative.
+
+## Technology direction
+
+The current architectural direction includes:
+
+-   Browser-based application.
+-   JavaScript.
+-   IndexedDB for local persistence.
+-   WebRTC DataChannels for peer-to-peer communication.
+-   WebSocket over HTTPS/WSS for signaling.
+-   STUN for connectivity discovery and TURN as a relay fallback when
+    needed.
+-   Cryptographic signatures for posts, events, and announcements.
+
+Specific libraries, cryptographic algorithms, wire formats, and
+implementation details will be selected and documented as development
+progresses.
+
+## Development roadmap
+
+The initial implementation is expected to proceed incrementally:
+
+1.  Local application, node identity, and persistent storage.
+2.  A minimal bootstrap/signaling service.
+3.  A WebRTC connection between two browser nodes.
+4.  Post exchange and signed interaction events.
+5.  Multiple peers, catalogs, selective requests, and bounded
+    replication.
+6.  Multiple bootstrap servers and replicated discovery announcements.
+7.  Interests, peer selection, local moderation, and temporary storage
+    cleanup.
+8.  Resilience, security hardening, interoperability tests, and
+    documentation.
+
+The first milestone is a small working network, not a production-scale
+social platform.
+
+## Contributing
+
+Vanilla is intended to be an open project that can be maintained,
+extended, and forked by volunteers.
+
+Contributions may include: - Client and server implementation. -
+Protocol design and documentation. - Security and privacy reviews. -
+Browser compatibility testing. - Usability improvements. - Independent
+bootstrap/signaling server operation.
+
+Please read [`PROJECT.md`](PROJECT.md) for the current requirements and
+architectural specification, and [`AGENTS.md`](AGENTS.md) for
+repository-specific instructions for coding agents, when available.
+
+Before making a substantial architectural change, discuss the proposal
+and its trade-offs in an issue or design discussion. Keep
+implementations incremental, testable, and interoperable.
+
+## Project principles
+
+-   No mandatory central authority.
+-   No required real-world identity.
+-   Independent node identities and local policies.
+-   Open protocols and independently operated infrastructure.
+-   Replication and discovery that tolerate partial failures.
+-   Explicit limits and validation for untrusted network messages.
+-   Small, understandable steps over premature complexity.
+
+## License
+
+Vanilla is intended to be released under the [MIT License](LICENSE).
+
+------------------------------------------------------------------------
+
+**Vanilla is an experiment in building a social network that can outlive
+any one server, operator, or organization.**
