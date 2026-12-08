@@ -14,10 +14,10 @@ servers help nodes find each other, but they do not own the network or
 control its content.
 
 > **Project status:** Early-stage / experimental. The local browser
-> application can create a node identity and store signed posts in
-> IndexedDB. P2P networking, identity backup, and data export/import are
-> not implemented yet. Other features described here remain goals, not
-> a claim that they are already implemented.
+> application can create a node identity, store signed posts in
+> IndexedDB, and export/import encrypted local backups. P2P networking
+> and other features described here remain goals, not a claim that they
+> are already implemented.
 
 ## Run locally
 
@@ -31,8 +31,9 @@ npm run dev
 Open the local URL printed by Vite. On first launch, create a node
 identity, then write and publish a post. The identity and posts are stored
 in that browser's IndexedDB; the application does not send them to a
-server. Clearing the browser's site data can permanently remove the
-identity. Identity backup and import/export are not available yet.
+server. Use **Backup and restore** to download an encrypted copy or
+restore one. Clearing the browser's site data can permanently remove the
+identity, so keep the backup file and its passphrase safe.
 
 Run the automated checks with `npm test`; create a production build with
 `npm run build`.

@@ -1,5 +1,8 @@
+import canonicalize from 'canonicalize';
+
+import { decryptBackup, encryptBackup } from './backup.js';
 import { identityFromSeed } from './identity.js';
-import { validateOwnPost } from './posts.js';
+import { contentIdForText, normalizePostText, validateOwnPost } from './posts.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 1;
@@ -104,4 +107,178 @@ export async function listOwnPosts(database) {
 export async function getPostText(database, contentId) {
   const record = await requestResult(database.transaction('contents').objectStore('contents').get(contentId));
   return record?.text ?? null;
+}
+
+export async function exportLocalBackup(database, passphrase) {
+  const identity = await getLocalIdentity(database);
+  if (!identity) throw new Error('Create a node identity before exporting a backup.');
+  const [posts, contents] = await Promise.all([
+    requestResult(database.transaction('posts').objectStore('posts').getAll()),
+    requestResult(database.transaction('contents').objectStore('contents').getAll()),
+  ]);
+  return encryptBackup({
+    format: 'vanilla-local-data',
+    version: 1,
+    identity,
+    posts,
+    contents,
+  }, passphrase);
+}
+
+function assertExactKeys(value, expected, label) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  const keys = Object.keys(value).sort();
+  const sortedExpected = [...expected].sort();
+  if (keys.length !== sortedExpected.length || keys.some((key, index) => key !== sortedExpected[index])) {
+    throw new TypeError(`${label} contains unsupported or missing fields.`);
+  }
+}
+
+function validateBackupData(data) {
+  assertExactKeys(data, ['format', 'version', 'identity', 'posts', 'contents'], 'Backup data');
+  if (
+    data.format !== 'vanilla-local-data' ||
+    data.version !== 1 ||
+    !Array.isArray(data.posts) ||
+    !Array.isArray(data.contents)
+  ) {
+    throw new TypeError('Backup data format is not supported.');
+  }
+  assertExactKeys(data.identity, ['nodeId', 'publicKey', 'privateSeed'], 'Backup identity');
+}
+
+async function validateBackupRecords(data) {
+  validateBackupData(data);
+  if (data.posts.length > 10_000 || data.contents.length > 10_000) {
+    throw new RangeError('Backup may contain at most 10,000 posts and content records.');
+  }
+  const identity = await identityFromSeed(data.identity.privateSeed);
+  if (identity.nodeId !== data.identity.nodeId || identity.publicKey !== data.identity.publicKey) {
+    throw new TypeError('Backup identity is inconsistent.');
+  }
+
+  const contentById = new Map();
+  for (const content of data.contents) {
+    assertExactKeys(content, ['content_id', 'text'], 'Backup content');
+    if (typeof content.content_id !== 'string' || typeof content.text !== 'string') {
+      throw new TypeError('Backup content is invalid.');
+    }
+    const normalized = normalizePostText(content.text);
+    if (
+      normalized !== content.text ||
+      normalized.length === 0 ||
+      Array.from(normalized).length > 255 ||
+      await contentIdForText(normalized) !== content.content_id ||
+      contentById.has(content.content_id)
+    ) {
+      throw new TypeError('Backup content does not match its content ID.');
+    }
+    contentById.set(content.content_id, content.text);
+  }
+
+  const postIds = new Set();
+  const referencedContentIds = new Set();
+  for (const post of data.posts) {
+    const contentId = post?.payload?.content_id;
+    if (
+      typeof contentId !== 'string' ||
+      !contentById.has(contentId) ||
+      postIds.has(post?.payload?.post_id) ||
+      !(await validateOwnPost(identity, post, contentById.get(contentId)))
+    ) {
+      throw new TypeError('Backup contains a duplicate, invalid, or unverifiable post.');
+    }
+    postIds.add(post.payload.post_id);
+    referencedContentIds.add(contentId);
+  }
+  if (referencedContentIds.size !== contentById.size) {
+    throw new TypeError('Backup contains unreferenced content.');
+  }
+
+  return { identity, contentById };
+}
+
+function sameJsonValue(left, right) {
+  return canonicalize(left) === canonicalize(right);
+}
+
+function mergeBackupData(database, identity, posts, contents) {
+  return new Promise((resolve, reject) => {
+    let transaction;
+    let abortError;
+    try {
+      transaction = database.transaction(['identity', 'posts', 'contents'], 'readwrite');
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(abortError ?? transaction.error ?? new Error('Backup import failed.'));
+      transaction.onabort = () => reject(abortError ?? transaction.error ?? new Error('Backup import was aborted.'));
+
+      const abort = (error) => {
+        if (abortError) return;
+        abortError = error;
+        transaction.abort();
+      };
+
+      const identityStore = transaction.objectStore('identity');
+      const identityRequest = identityStore.get('local');
+      identityRequest.onerror = () => abort(identityRequest.error ?? new Error('Could not read the local identity.'));
+      identityRequest.onsuccess = () => {
+        const existingIdentity = identityRequest.result;
+        if (existingIdentity && (
+          existingIdentity.nodeId !== identity.nodeId ||
+          existingIdentity.publicKey !== identity.publicKey ||
+          existingIdentity.privateSeed !== identity.privateSeed
+        )) {
+          abort(new Error('This browser already has a different node identity. Import was not applied.'));
+          return;
+        }
+        if (!existingIdentity) identityStore.put({ key: 'local', ...identity });
+
+        const contentStore = transaction.objectStore('contents');
+        for (const content of contents) {
+          const request = contentStore.get(content.content_id);
+          request.onerror = () => abort(request.error ?? new Error('Could not check existing content.'));
+          request.onsuccess = () => {
+            if (request.result && request.result.text !== content.text) {
+              abort(new Error('A local content ID conflicts with the backup. Import was not applied.'));
+            } else if (!request.result) {
+              contentStore.put(content);
+            }
+          };
+        }
+
+        const postStore = transaction.objectStore('posts');
+        for (const post of posts) {
+          const request = postStore.get(post.payload.post_id);
+          request.onerror = () => abort(request.error ?? new Error('Could not check existing posts.'));
+          request.onsuccess = () => {
+            if (request.result && !sameJsonValue(request.result, post)) {
+              abort(new Error('A local post ID conflicts with the backup. Import was not applied.'));
+            } else if (!request.result) {
+              postStore.add(post);
+            }
+          };
+        }
+      };
+    } catch (error) {
+      if (transaction) transaction.abort();
+      reject(error);
+    }
+  });
+}
+
+export async function importLocalBackup(database, serialized, passphrase) {
+  const data = await decryptBackup(serialized, passphrase);
+  const { identity } = await validateBackupRecords(data);
+  const currentIdentity = await getLocalIdentity(database);
+  if (currentIdentity && (
+    currentIdentity.nodeId !== identity.nodeId ||
+    currentIdentity.publicKey !== identity.publicKey ||
+    currentIdentity.privateSeed !== identity.privateSeed
+  )) {
+    throw new Error('This browser already has a different node identity. Import was not applied.');
+  }
+  await mergeBackupData(database, identity, data.posts, data.contents);
+  return identity;
 }

@@ -59,22 +59,35 @@ export async function createPost(identity, text, { createdAt = new Date().toISOS
 }
 
 export async function validateOwnPost(identity, signedPost, text) {
+  const expectedPayloadKeys = ['answer_to', 'author', 'content_id', 'created_at', 'post_id'];
+  const payloadKeys = Object.keys(signedPost?.payload ?? {}).sort();
   if (
     signedPost?.protocol !== 'vanilla' ||
     signedPost?.version !== 1 ||
     signedPost?.type !== 'post' ||
+    payloadKeys.length !== expectedPayloadKeys.length ||
+    payloadKeys.some((key, index) => key !== expectedPayloadKeys[index]) ||
     signedPost?.payload?.author !== identity.nodeId ||
     signedPost?.payload?.answer_to !== null ||
     typeof signedPost?.payload?.post_id !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(signedPost.payload.post_id) ||
     typeof signedPost?.payload?.content_id !== 'string'
   ) {
     return false;
   }
 
+  if (typeof signedPost.payload.created_at !== 'string') return false;
+  const parsedDate = Date.parse(signedPost.payload.created_at);
+  if (!Number.isFinite(parsedDate) || new Date(parsedDate).toISOString() !== signedPost.payload.created_at) return false;
+
   let normalizedText;
   try {
     normalizedText = normalizePostText(text);
-    if (normalizedText !== text || Array.from(normalizedText).length > MAX_POST_CODE_POINTS) return false;
+    if (
+      normalizedText !== text ||
+      normalizedText.length === 0 ||
+      Array.from(normalizedText).length > MAX_POST_CODE_POINTS
+    ) return false;
     if (await contentIdForText(normalizedText) !== signedPost.payload.content_id) return false;
     return await verifyEnvelope(identity.publicKey, signedPost);
   } catch {

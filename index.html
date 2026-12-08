@@ -30,8 +30,35 @@
           </div>
           <span class="step-number">01</span>
         </div>
-        <p>This creates a cryptographic identity for this browser. There is no account recovery; identity backup will be added separately.</p>
+        <p>This creates a cryptographic identity for this browser. There is no account recovery, so create an encrypted backup after setting up your node.</p>
         <button id="create-identity" class="button button-primary" type="button">Create local identity <span aria-hidden="true">↗</span></button>
+      </section>
+
+      <section id="backup-panel" class="panel backup-panel" aria-labelledby="backup-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Local data</p>
+            <h2 id="backup-title">Backup and restore</h2>
+          </div>
+          <span class="step-number">↗</span>
+        </div>
+        <p class="backup-note">Backups include your private identity key and local posts. Choose a strong passphrase and keep it separate from the backup file. Losing the passphrase means the backup cannot be restored.</p>
+        <form id="export-form" class="backup-form" hidden>
+          <label for="export-passphrase">Passphrase for the new backup</label>
+          <div class="backup-controls">
+            <input id="export-passphrase" type="password" autocomplete="off" required />
+            <button id="export-backup" class="button button-primary" type="submit">Download encrypted backup</button>
+          </div>
+        </form>
+        <form id="import-form" class="backup-form">
+          <label for="import-file">Restore from a backup file</label>
+          <input id="import-file" type="file" accept=".json,application/json" required />
+          <div class="backup-controls">
+            <input id="import-passphrase" type="password" autocomplete="off" placeholder="Backup passphrase" required />
+            <button id="import-backup" class="button button-quiet" type="submit">Restore backup</button>
+          </div>
+          <p class="quiet-note">Restore merges posts for the same identity. It will not replace a different identity or overwrite conflicting records.</p>
+        </form>
       </section>
 
       <section id="node-panel" class="panel node-panel" aria-labelledby="node-title" hidden>

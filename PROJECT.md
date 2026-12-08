@@ -114,9 +114,9 @@ from creating multiple identities to manipulate metrics.
 The initial protocol uses:
 
 -   **Signature algorithm:** Ed25519.
--   **Implementation library:** `libsodium-wrappers` (libsodium.js),
-    using its standard build unless a required function is only
-    available in the sumo build.
+-   **Implementation library:** `libsodium-wrappers-sumo` (libsodium.js).
+    The sumo build is required for Argon2id password derivation used by
+    encrypted local backups; use it consistently for Ed25519 as well.
 -   **Public key:** 32 raw bytes.
 -   **Private key seed:** 32 random bytes. Derive the Ed25519 key pair
     using libsodium's `crypto_sign_seed_keypair()`. The expanded 64-byte
@@ -147,11 +147,10 @@ authority that can restore it. Users who want to preserve an identity
 are responsible for making a secure backup of its private key.
 
 The application must clearly warn users that anyone obtaining the seed
-can control the identity. Exported identity backups should be encrypted
-with a user-supplied passphrase before being written as files; use a
-standard password-based key derivation and authenticated-encryption
-construction from libsodium rather than inventing one. The exact backup
-container format can be implemented as a separate versioned feature.
+can control the identity. Exported identity backups must be encrypted
+with a user-supplied passphrase before being written as files. Use the
+versioned container defined in Section 19.1, with libsodium Argon2id and
+XSalsa20-Poly1305; do not invent cryptographic constructions.
 
 ### 4.3 Node identity
 
@@ -159,7 +158,7 @@ container format can be implemented as a separate versioned feature.
 
 `node_id = "sha256:" + lowercase_hex(SHA-256(public_key_bytes))`
 
-The browser implementation uses Web Crypto `crypto.subtle.digest("SHA-256", ...)` for this digest. Ed25519 key derivation and signatures use `libsodium-wrappers` as specified above; do not replace them with browser-native Ed25519 implementations in v1.
+The browser implementation uses Web Crypto `crypto.subtle.digest("SHA-256", ...)` for this digest. Ed25519 key derivation and signatures use `libsodium-wrappers-sumo` as specified above; do not replace them with browser-native Ed25519 implementations in v1.
 
 A node must verify this relationship whenever it receives a public key
 and `node_id`. A local nickname is optional and is not a global
@@ -261,6 +260,13 @@ The policy for whether to import the identity's private key must be
 explicit and safe. The format must allow indexes to be rebuilt from
 records, avoiding reliance on serialized indexes as the sole source of
 truth.
+
+The initial browser implementation includes the local identity and its
+own posts and content in an encrypted backup. Import may restore that
+identity into an empty browser or merge records when the same identity is
+already present. It must not replace a different local identity or
+overwrite conflicting records. All posts and content IDs are validated
+before any database changes are applied.
 
 ## 7. Interests and filters
 
@@ -736,7 +742,7 @@ through protocol versioning.
 
 -   **License:** MIT.
 -   **Identity signature algorithm:** Ed25519, implemented consistently
-    with `libsodium-wrappers`.
+    with `libsodium-wrappers-sumo`.
 -   **Key formats:** 32-byte private seed; 32-byte raw public key;
     64-byte detached signature.
 -   **Node identifier:** `sha256:` plus lowercase hexadecimal SHA-256 of
@@ -758,6 +764,16 @@ through protocol versioning.
 -   **Replies:** first-class posts with an `answer_to` reference.
 -   **Identity loss:** loss of the private seed means permanent loss of
     that identity; the user is responsible for secure backups.
+-   **Encrypted local backup v1:** JSON container `vanilla-backup`,
+    version 1; Argon2id13 with opslimit 2 and memlimit 67,108,864 bytes;
+    XSalsa20-Poly1305 via libsodium `crypto_secretbox_easy`; a fresh
+    16-byte salt and 24-byte nonce per export; Base64url without padding
+    for binary fields. The complete backup payload (identity, posts, and
+    text contents) is encrypted. Maximum plaintext payload is 16 MiB and
+    maximum container file size is 32 MiB. The importer accepts only
+    these fixed parameters, authenticates/decrypts before parsing, checks
+    signatures and content IDs, and merges without replacing a different
+    local identity or conflicting records.
 -   **Concurrent like/flag updates:** use a per-author/per-target
     revision number; highest revision wins, with lexicographically
     greatest event ID as deterministic tie-breaker. Keep superseded
@@ -841,7 +857,7 @@ The initial implementation decisions below are approved defaults.
 Implement them consistently; do not replace them with browser-specific
 alternatives without proposing a documented change:
 
--   Ed25519 via `libsodium-wrappers`; 32-byte private seed, 32-byte
+-   Ed25519 via `libsodium-wrappers-sumo`; 32-byte private seed, 32-byte
     public key, 64-byte detached signature.
 -   `node_id` is `sha256:` plus lowercase hex SHA-256 of the raw public
     key.

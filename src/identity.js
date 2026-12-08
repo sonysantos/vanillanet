@@ -1,5 +1,5 @@
 import canonicalize from 'canonicalize';
-import sodium from 'libsodium-wrappers';
+import sodium from 'libsodium-wrappers-sumo';
 
 const PROTOCOL_NAME = 'vanilla';
 const PROTOCOL_VERSION = 1;

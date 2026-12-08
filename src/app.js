@@ -1,5 +1,7 @@
 import { createIdentity } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
+import { MAX_BACKUP_FILE_BYTES } from './backup.js';
+import { exportLocalBackup, importLocalBackup } from './storage.js';
 import {
   getLocalIdentity,
   getPostText,
@@ -13,6 +15,14 @@ const elements = {
   status: document.querySelector('#app-status'),
   setup: document.querySelector('#identity-setup'),
   createIdentity: document.querySelector('#create-identity'),
+  backupPanel: document.querySelector('#backup-panel'),
+  exportForm: document.querySelector('#export-form'),
+  exportPassphrase: document.querySelector('#export-passphrase'),
+  importForm: document.querySelector('#import-form'),
+  importFile: document.querySelector('#import-file'),
+  importPassphrase: document.querySelector('#import-passphrase'),
+  exportButton: document.querySelector('#export-backup'),
+  importButton: document.querySelector('#import-backup'),
   nodePanel: document.querySelector('#node-panel'),
   nodeId: document.querySelector('#node-id'),
   copyNodeId: document.querySelector('#copy-node-id'),
@@ -37,6 +47,8 @@ function report(message, isError = false) {
 
 function showNode() {
   elements.setup.hidden = true;
+  elements.backupPanel.hidden = false;
+  elements.exportForm.hidden = false;
   elements.nodePanel.hidden = false;
   elements.composer.hidden = false;
   elements.postsPanel.hidden = false;
@@ -98,6 +110,8 @@ async function initialize() {
 
     if (!identity) {
       elements.setup.hidden = false;
+      elements.backupPanel.hidden = false;
+      elements.exportForm.hidden = true;
       report('No identity exists in this browser yet.');
       return;
     }
@@ -154,6 +168,56 @@ elements.form.addEventListener('submit', async (event) => {
   } catch (error) {
     report(error.message || 'Could not save this post.', true);
     elements.text.dispatchEvent(new Event('input'));
+  }
+});
+
+elements.exportForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  elements.exportButton.disabled = true;
+  try {
+    const serialized = await exportLocalBackup(database, elements.exportPassphrase.value);
+    const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `vanilla-backup-${new Date().toISOString().replace(/[:.]/gu, '-')}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    report('Encrypted backup downloaded. Keep the passphrase safe.');
+  } catch (error) {
+    report(error.message || 'Could not create the encrypted backup.', true);
+  } finally {
+    elements.exportPassphrase.value = '';
+    elements.exportButton.disabled = false;
+  }
+});
+
+elements.importForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const file = elements.importFile.files?.[0];
+  if (!file) {
+    report('Choose a backup file to restore.', true);
+    return;
+  }
+  if (file.size > MAX_BACKUP_FILE_BYTES) {
+    report('Backup files may not exceed 32 MiB.', true);
+    return;
+  }
+
+  elements.importButton.disabled = true;
+  try {
+    await importLocalBackup(database, await file.text(), elements.importPassphrase.value);
+    identity = await getLocalIdentity(database);
+    showNode();
+    await renderPosts();
+    report('Backup restored for this node.');
+  } catch (error) {
+    report(error.message || 'Could not restore this backup.', true);
+  } finally {
+    elements.importPassphrase.value = '';
+    elements.importFile.value = '';
+    elements.importButton.disabled = false;
   }
 });
 
