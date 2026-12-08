@@ -1,0 +1,14 @@
+{
+  "name": "vanillanet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A decentralized, text-only social network built around independent browser nodes.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "canonicalize": "5.1.0",
+    "libsodium-wrappers": "0.8.4"
+  }
+}
