@@ -13,9 +13,29 @@ posts and interaction events. Volunteer-operated bootstrap and signaling
 servers help nodes find each other, but they do not own the network or
 control its content.
 
-> **Project status:** Early-stage / experimental. The architecture and
-> initial requirements are being defined. Features described here are
-> goals, not a claim that they are already implemented.
+> **Project status:** Early-stage / experimental. The local browser
+> application can create a node identity and store signed posts in
+> IndexedDB. P2P networking, identity backup, and data export/import are
+> not implemented yet. Other features described here remain goals, not
+> a claim that they are already implemented.
+
+## Run locally
+
+Requirements: Node.js and npm.
+
+```sh
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite. On first launch, create a node
+identity, then write and publish a post. The identity and posts are stored
+in that browser's IndexedDB; the application does not send them to a
+server. Clearing the browser's site data can permanently remove the
+identity. Identity backup and import/export are not available yet.
+
+Run the automated checks with `npm test`; create a production build with
+`npm run build`.
 
 ## Why Vanilla?
 

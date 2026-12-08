@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f1e9" />
+    <title>Vanilla — local node</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="site-header">
+        <a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a>
+        <span class="local-badge"><span class="status-dot"></span>Local node</span>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">A small, independent presence</p>
+        <h1 id="page-title">Your node, your words.</h1>
+        <p class="intro-copy">Write short posts and keep them on this device. Your node identity and posts stay in this browser.</p>
+      </section>
+
+      <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
+
+      <section id="identity-setup" class="panel setup-panel" aria-labelledby="setup-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">First step</p>
+            <h2 id="setup-title">Create a node identity</h2>
+          </div>
+          <span class="step-number">01</span>
+        </div>
+        <p>This creates a cryptographic identity for this browser. There is no account recovery; identity backup will be added separately.</p>
+        <button id="create-identity" class="button button-primary" type="button">Create local identity <span aria-hidden="true">↗</span></button>
+      </section>
+
+      <section id="node-panel" class="panel node-panel" aria-labelledby="node-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">This browser</p>
+            <h2 id="node-title">Node identity</h2>
+          </div>
+          <span class="step-number">01</span>
+        </div>
+        <div class="node-id-row">
+          <code id="node-id"></code>
+          <button id="copy-node-id" class="button button-quiet" type="button">Copy</button>
+        </div>
+        <p class="quiet-note">Keep this browser's data safe. Clearing site data can permanently remove the identity.</p>
+      </section>
+
+      <section id="composer-panel" class="panel composer-panel" aria-labelledby="composer-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Write locally</p>
+            <h2 id="composer-title">A new post</h2>
+          </div>
+          <span class="step-number">02</span>
+        </div>
+        <form id="post-form">
+          <label class="visually-hidden" for="post-text">Post text</label>
+          <textarea id="post-text" name="text" rows="4" placeholder="What would you like to share?" required></textarea>
+          <div class="composer-footer">
+            <span id="character-count" class="character-count">0 / 255 code points</span>
+            <button id="publish-post" class="button button-primary" type="submit" disabled>Publish on this device <span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+      </section>
+
+      <section id="posts-panel" class="posts-section" aria-labelledby="posts-title" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Stored in this browser</p>
+            <h2 id="posts-title">Your posts <span id="post-count" class="count-pill">0</span></h2>
+          </div>
+          <span class="step-number">03</span>
+        </div>
+        <div id="empty-posts" class="empty-state">
+          <span class="empty-mark" aria-hidden="true">✳</span>
+          <p>Your first post will appear here.</p>
+        </div>
+        <ol id="post-list" class="post-list" aria-live="polite"></ol>
+      </section>
+
+      <footer class="site-footer">
+        <span>Vanilla is an experiment in local-first, distributed publishing.</span>
+        <span>Nothing is being sent to a server.</span>
+      </footer>
+    </main>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>

@@ -5,10 +5,17 @@
   "type": "module",
   "description": "A decentralized, text-only social network built around independent browser nodes.",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "dev": "vite",
+    "build": "vite build"
   },
   "dependencies": {
     "canonicalize": "5.1.0",
-    "libsodium-wrappers": "0.8.4"
+    "libsodium-wrappers": "0.8.4",
+    "multiformats": "^14.0.8"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "vite": "^8.4.2"
   }
 }
