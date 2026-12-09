@@ -4,7 +4,7 @@ import { indexedDB } from 'fake-indexeddb';
 
 import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
-import { createInteractionEvent } from '../src/events.js';
+import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
   getLocalIdentity,
   getLocalIdentityRecord,
@@ -138,9 +138,13 @@ test('validates, stores, and deduplicates received posts and signed events', asy
     await assert.rejects(saveReceivedPost(database, author.publicKey, reply, 'tampered text'), /signature or content/u);
 
     const event = await createInteractionEvent(author, reply.payload.post_id, 'like', 1);
+    const share = await createShareEvent(author, reply.payload.post_id);
     await saveInteractionEvent(database, author.publicKey, event);
     await saveInteractionEvent(database, author.publicKey, event);
-    assert.deepEqual(await listInteractionEvents(database), [event]);
+    await saveInteractionEvent(database, author.publicKey, share);
+    await saveInteractionEvent(database, author.publicKey, share);
+    assert.deepEqual(await listInteractionEvents(database), [event, share].sort((left, right) =>
+      left.payload.event_id.localeCompare(right.payload.event_id)));
   } finally {
     database.close();
   }

@@ -67,9 +67,9 @@ protocol, or sophisticated consensus mechanisms.
 -   Text content has an identity (`content_id`) separate from each
     publication's identity (`post_id`). Identical text may be published
     more than once.
--   Posts may receive replies, likes, and flags.
+-   Posts may receive replies, likes, shares, and flags.
 -   A reply is a first-class post with its own `post_id`, content,
-    author, signature, likes, flags, and possible replies. Its
+    author, signature, likes, shares, flags, and possible replies. Its
     `answer_to` field references the `post_id` it answers; null means an
     original post.
 -   Links may appear in text, but the client must not automatically open
@@ -79,10 +79,10 @@ protocol, or sophisticated consensus mechanisms.
 
 ### 3.2 Interactions
 
-Each post may receive a **Like** (positive endorsement) or a **Flag**
-(marking it as inappropriate, with an optional category). A **Reply** is
-an independent first-class post whose `answer_to` field references
-another post.
+Each post may receive a **Like** (positive endorsement), a **Share**
+(copying the post link), or a **Flag** (marking it as inappropriate,
+with an optional category). A **Reply** is an independent first-class
+post whose `answer_to` field references another post.
 
 Suggested initial flag categories: hate speech, misinformation, spam,
 harassment, illegal content, and other.
@@ -96,12 +96,16 @@ The author may change their choice later. A change must be represented
 by a new signed event that logically supersedes that author's previous
 event for that post.
 
-Likes and flags are independent, signed, immutable distributed events,
-not authoritative counters. Replies are independent signed posts, not
-like/flag events. Nodes deduplicate records by identifier and calculate
-approximate counts from the events they know about. Concurrent updates
-and deterministic resolution still require a precise protocol
-specification.
+Likes, shares, and flags are signed, immutable distributed events, not
+authoritative counters. Each node identity may have one active like or
+flag choice per post; later choices supersede earlier ones by revision.
+Every successful Share action creates a separate event, so repeated
+shares count separately. The Share button copies the post permalink;
+its count records link-copy actions and does not verify publication to
+another service. Replies are independent signed posts. Nodes deduplicate
+records by identifier and calculate approximate counts from the events
+they know about. A share contributes one-for-one with a like to the
+positive interaction value used by the retention formula.
 
 **Limitation:** because identities are pseudonymous and there is no
 central authority, it is not possible to completely prevent one person
@@ -166,7 +170,7 @@ identifier.
 
 ### 4.4 Signatures
 
-Posts, like/flag events, node announcements, and bootstrap-server
+Posts, like/share/flag events, node announcements, and bootstrap-server
 announcements must be signed by their author/operator identity. Verify
 signatures before accepting records into persistent storage or
 forwarding them as authenticated records.
@@ -253,14 +257,15 @@ The owner configures a temporary storage limit (for example, 1 MB).
 
 When the limit is exceeded, the node discards lower-priority temporary
 posts. Selection considers age (older posts tend to be discarded first),
-likes (fewer likes tend to be discarded first), replies (fewer replies
-tend to be discarded first), and flags (more flags tend to be discarded
-first).
+likes and shares (fewer combined likes and shares tend to be discarded
+first), replies (fewer replies tend to be discarded first), and flags
+(more flags tend to be discarded first).
 
 The exact scoring formula and weights are experimental, configurable by
 each node owner, and must be documented. One possible starting point is
-`R = 0.40A + 0.25L + 0.20P - 0.15F`, where A is recency, L is likes, P
-is replies, and F is flags, each normalized to 0--1. These weights are
+`R = 0.40A + 0.25L + 0.20P - 0.15F`, where A is recency, L is the
+combined like and share count, P is replies, and F is flags, each
+normalized to 0--1. These weights are
 only an initial suggestion, not a protocol constant or an approved final
 formula. Evaluate normalization, including logarithmic normalization for
 counts. Do not allow counts received from a single node to be treated as
@@ -579,6 +584,7 @@ Suggested initial types:
     not available from this node.
 -   `POST_ANNOUNCE`: announcement of a new post.
 -   `LIKE_EVENT`: like event.
+-   `SHARE_EVENT`: share event.
 -   `FLAG_EVENT`: flag event.
 -   `INTERESTS`: interests published by the node.
 -   `PING` / `PONG`: activity check.
@@ -604,7 +610,7 @@ responses for unknown request IDs. It searches only currently connected
 peers; if none are connected, it reports a miss immediately. Otherwise,
 it reports a miss after every queried peer responds negatively or the
 lookup timeout expires.
-`LIKE_EVENT` and `FLAG_EVENT` carry the signed event. Posts,
+`LIKE_EVENT`, `SHARE_EVENT`, and `FLAG_EVENT` carry the signed event. Posts,
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64
@@ -645,8 +651,8 @@ verification.
 
 ### 11.4 Initial event conflict rule
 
-For the first implementation, each author has one interaction-state
-stream per target post. Each like/flag update carries a monotonically
+For the first implementation, each author has one like/flag
+interaction-state stream per target post. Each like/flag update carries a monotonically
 increasing `revision` within that stream and a unique event ID. The
 active update is the event with the greatest revision; if two valid
 events have the same revision, choose the lexicographically greatest
@@ -661,7 +667,7 @@ once they have received the same event set. Revisit if real-world
 testing exposes problems.
 
 Like and flag records are signed envelopes named `like_event` and
-`flag_event`. Both payloads contain `event_id` (UUIDv4),
+`flag_event`. Their payloads contain `event_id` (UUIDv4),
 `target_post_id`, `author`, positive safe-integer `revision`, and
 `created_at` (UTC RFC 3339). A flag also contains a `category` from the
 initial set `hate_speech`, `misinformation`, `spam`, `harassment`,
@@ -669,6 +675,12 @@ initial set `hate_speech`, `misinformation`, `spam`, `harassment`,
 post across both event types. Clicking the already active choice is a
 no-op; switching choice creates a higher-revision signed event. Counts
 include only the selected latest event for each author and target.
+Share records are signed `share_event` envelopes with an event ID,
+target post ID, author, and UTC creation time. Each successful copy of a
+post link creates a separate share event; copies do not supersede one
+another or change the author's like/flag choice. Counts include each
+distinct share event. Retention treats the sum of likes and shares as
+its positive interaction count.
 
 ## 12. Propagation and local moderation
 
@@ -779,7 +791,7 @@ Separate modules to ease maintenance:
 -   `identity`: key/identity creation, storage, and use.
 -   `storage`: IndexedDB, migrations, indexes, and retention.
 -   `posts`: post creation, validation, and reading.
--   `events`: likes, flags, and replies; deduplication and metric
+-   `events`: likes, shares, flags, and replies; deduplication and metric
     calculation.
 -   `moderation`: filters and local propagation policy.
 -   `discovery`: node and bootstrap announcements, candidates, and
@@ -828,7 +840,7 @@ time; multiple-neighbor management belongs to Phase 4.
 -   Versioned protocol.
 -   Exchange post/event ID catalogs, request missing history, and
     receive text directly over WebRTC.
--   Signed likes, flags, and first-class reply posts.
+-   Signed likes, shares, flags, and first-class reply posts.
 -   Deduplication and approximate local counts; event revisions resolve
     concurrent updates as described in Section 11.4.
 
@@ -869,7 +881,7 @@ The initial version is functional when: (1) two browsers can create
 independent identities; (2) one node can discover another through
 bootstrap; (3) nodes negotiate WebRTC through WebSocket signaling; (4)
 nodes exchange posts over DataChannel; (5) a post remains available on
-more than one node after replication; (6) likes, flags, and replies
+more than one node after replication; (6) likes, shares, flags, and replies
 propagate as deduplicable events; (7) each node applies its own
 propagation and retention policy; (8) a bootstrap/signaling server can
 become unavailable without breaking established P2P connections; (9) a
@@ -945,8 +957,8 @@ initial defaults are:
 -   `affinityShare`: 0.70.
 -   `explorationShare`: 0.30.
 -   `temporaryStorageLimit`: 1 MB.
--   Retention score weights: age 0.40, likes 0.25, replies 0.20, flags
-    0.15 (flags reduce priority).
+-   Retention score weights: age 0.40, likes and shares 0.25, replies
+    0.20, flags 0.15 (flags reduce priority).
 -   `minimumFlags`: 100.
 -   `reduceRatio`: 1.1.
 -   `suppressRatio`: 2.0.
@@ -1023,7 +1035,7 @@ alternatives without proposing a documented change:
     `String.length` as the count.
 -   `post_id` is a random UUIDv4; `content_id` identifies text bytes and
     is not a publication ID.
--   Replies are posts with `answer_to`; likes and flags are signed
+-   Replies are posts with `answer_to`; likes, shares, and flags are signed
     events.
 -   Node-local operational and moderation parameters use the
     experimental defaults documented in this file and remain
@@ -1038,7 +1050,7 @@ When working in this repository:
     or moderation.
 4.  Do not confuse availability announcements with SDP offers/answers.
 5.  Do not reuse an SDP offer for multiple connections.
-6.  Do not treat like/flag/reply counts as authoritative.
+6.  Do not treat like/share/flag/reply counts as authoritative.
 7.  Do not implement a complete DHT or BitTorrent without demonstrated
     need.
 8.  Prefer small, testable, incremental implementations.

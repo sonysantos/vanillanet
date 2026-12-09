@@ -5,7 +5,7 @@ import { indexedDB } from 'fake-indexeddb';
 import { decryptBackup, encryptBackup } from '../src/backup.js';
 import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
-import { createInteractionEvent } from '../src/events.js';
+import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
   exportLocalBackup,
   getLocalIdentity,
@@ -91,6 +91,10 @@ test('version 2 backup restores received posts and signed interaction history', 
     await saveReceivedPost(source.database, remote.publicKey, remotePost, 'peer content');
     const flag = await createInteractionEvent(remote, remotePost.payload.post_id, 'flag', 1);
     await saveInteractionEvent(source.database, remote.publicKey, flag);
+    const share = await createShareEvent(remote, remotePost.payload.post_id, {
+      eventId: 'e4e2c851-013c-4bb2-9187-dbb59601dd4c',
+    });
+    await saveInteractionEvent(source.database, remote.publicKey, share);
 
     const serialized = await exportLocalBackup(source.database, passphrase);
     const backup = await decryptBackup(serialized, passphrase);
@@ -98,10 +102,11 @@ test('version 2 backup restores received posts and signed interaction history', 
     await importLocalBackup(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
     assert.equal((await getLocalIdentity(destination.database)).nodeId, owner.nodeId);
-    assert.deepEqual(await listInteractionEvents(destination.database), [flag]);
+    const expectedEvents = [flag, share].sort((left, right) => left.payload.event_id.localeCompare(right.payload.event_id));
+    assert.deepEqual(await listInteractionEvents(destination.database), expectedEvents);
     await importLocalBackup(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
-    assert.deepEqual(await listInteractionEvents(destination.database), [flag]);
+    assert.deepEqual(await listInteractionEvents(destination.database), expectedEvents);
   } finally {
     source.database.close();
     destination.database.close();

@@ -10,6 +10,8 @@ test('accepts bounded catalog and data messages', () => {
   assert.deepEqual(parsePeerMessage(catalog).payload.ids, [id]);
   const data = serializePeerMessage('POST_DATA', { post: { payload: {} }, text: 'hello' });
   assert.equal(parsePeerMessage(data).payload.text, 'hello');
+  const share = serializePeerMessage('SHARE_EVENT', { event: { type: 'share_event', payload: {} } });
+  assert.equal(parsePeerMessage(share).payload.event.type, 'share_event');
 });
 
 test('rejects duplicate JSON fields, malformed catalogs, unsupported messages, and oversized frames', () => {

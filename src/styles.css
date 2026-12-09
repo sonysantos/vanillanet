@@ -112,16 +112,20 @@ textarea::placeholder { color: #a1a398; }
 .empty-mark { color: #90a083; font-size: 22px; }
 .post-list { display: grid; gap: 11px; margin: 15px 0 0; padding: 0; list-style: none; }
 .post-card { padding: 17px 19px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.post-meta, .post-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.post-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .post-meta { color: var(--muted); font-size: 10px; }
+.post-meta > a { color: inherit; text-decoration: none; }
+.post-meta > a:hover { text-decoration: underline; }
 .post-author { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .author-identicon { display: block; flex: 0 0 auto; overflow: hidden; border-radius: 50%; }
 .signed-label { color: #63805b; font: 10px/1.4 var(--mono); }
 .post-body { margin: 15px 0 17px; color: #2b3029; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .post-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.post-footer { min-height: 31px; padding-top: 9px; border-top: 1px solid #e9e9e1; }
-.post-footer code { overflow: hidden; color: #96998f; font: 9px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
-.post-footer a, .post-not-found a { color: #52644c; }
+.share-control { position: relative; display: inline-flex; }
+.share-tip { position: absolute; z-index: 2; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 7px 10px; border-radius: 6px; color: #fff; background: #30372d; box-shadow: 0 3px 10px #20251d33; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none; }
+.share-tip::after { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); border: 5px solid transparent; border-top-color: #30372d; content: ''; }
+.share-tip[hidden] { display: none; }
+.post-not-found a { color: #52644c; }
 .post-not-found h2 { margin-bottom: 10px; font-size: 24px; }
 .post-not-found p { color: #686d63; font-size: 13px; line-height: 1.6; }
 .post-not-found code { display: block; margin: 16px 0; overflow-wrap: anywhere; color: #777b70; font: 11px/1.6 var(--mono); }

@@ -1,7 +1,7 @@
 import { createIdentity, deriveNodeId } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
 import { createIdenticon } from './identicon.js';
-import { activeInteractions, createInteractionEvent } from './events.js';
+import { activeInteractions, createInteractionEvent, createShareEvent } from './events.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingClient } from './signaling-client.js';
@@ -90,6 +90,7 @@ let peerRetryTimer;
 let signalingRetryAttempt = 0;
 let automaticConnectionEnabled = true;
 let peerAttemptPending = false;
+let shareTipTimeout;
 const peerStates = new Map();
 const peerRetryAfter = new Map();
 const routePostId = (() => {
@@ -331,7 +332,10 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   } else if (message.type === 'EVENT_REQUEST') {
     for (const id of ids) {
       const event = await getInteractionEvent(database, id);
-      if (event) peerConnections.sendMessage(nodeId, event.type === 'like_event' ? 'LIKE_EVENT' : 'FLAG_EVENT', { event });
+      if (event) {
+        const eventType = { like_event: 'LIKE_EVENT', flag_event: 'FLAG_EVENT', share_event: 'SHARE_EVENT' }[event.type];
+        peerConnections.sendMessage(nodeId, eventType, { event });
+      }
     }
   } else if (message.type === 'POST_DATA') {
     const author = message.payload.post.payload?.author;
@@ -360,7 +364,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       pendingPostLookups.delete(requestId);
       lookup.resolve(false);
     }
-  } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT') {
+  } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT' || message.type === 'SHARE_EVENT') {
     if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
     await saveInteractionEvent(database, publicKey, message.payload.event);
     await renderPosts();
@@ -463,8 +467,9 @@ async function renderPosts() {
   const repliesByPost = new Map();
   for (const event of active) {
     const targetId = event.payload.target_post_id;
-    const counts = countsByPost.get(targetId) ?? { likes: 0, flags: 0 };
+    const counts = countsByPost.get(targetId) ?? { likes: 0, shares: 0, flags: 0 };
     if (event.type === 'like_event') counts.likes += 1;
+    else if (event.type === 'share_event') counts.shares += 1;
     else if (event.type === 'flag_event') counts.flags += 1;
     countsByPost.set(targetId, counts);
   }
@@ -496,6 +501,10 @@ async function renderPosts() {
     const timestamp = document.createElement('time');
     timestamp.dateTime = post.payload.created_at;
     timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
+    const postLink = document.createElement('a');
+    postLink.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
+    postLink.title = 'Open this post';
+    postLink.append(timestamp);
     const author = document.createElement('span');
     author.className = 'post-author';
     const signed = document.createElement('span');
@@ -503,16 +512,17 @@ async function renderPosts() {
     signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
     signed.title = post.payload.author;
     author.append(createIdenticon(post.payload.author), signed);
-    meta.append(timestamp, author);
+    meta.append(postLink, author);
 
     const body = document.createElement('p');
     body.className = 'post-body';
     body.textContent = contents.get(post.payload.content_id) ?? '[Post text is unavailable]';
 
-    const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, flags: 0 };
+    const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, shares: 0, flags: 0 };
     const replyCount = repliesByPost.get(post.payload.post_id) ?? 0;
     const localEvent = active.find((event) => event.payload.author === identity.nodeId &&
-      event.payload.target_post_id === post.payload.post_id);
+      event.payload.target_post_id === post.payload.post_id &&
+      (event.type === 'like_event' || event.type === 'flag_event'));
     const actions = document.createElement('div');
     actions.className = 'post-actions';
     const like = document.createElement('button');
@@ -532,29 +542,23 @@ async function renderPosts() {
     reply.type = 'button';
     reply.textContent = `Reply · ${replyCount}`;
     reply.addEventListener('click', () => beginReply(post));
-    actions.append(like, flag, reply);
+    const shareControl = document.createElement('span');
+    shareControl.className = 'share-control';
+    const share = document.createElement('button');
+    share.className = 'button button-quiet button-small';
+    share.type = 'button';
+    share.textContent = `Share · ${counts.shares ?? 0}`;
+    share.dataset.sharePostId = post.payload.post_id;
+    share.addEventListener('click', () => void sharePost(post.payload.post_id));
+    const shareTip = document.createElement('span');
+    shareTip.className = 'share-tip';
+    shareTip.setAttribute('role', 'status');
+    shareTip.textContent = 'Post link copied.';
+    shareTip.hidden = true;
+    shareControl.append(share, shareTip);
+    actions.append(like, flag, reply, shareControl);
 
-    const footer = document.createElement('div');
-    footer.className = 'post-footer';
-    const postId = document.createElement('a');
-    postId.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
-    postId.textContent = post.payload.post_id;
-    postId.title = 'Open this post';
-    const copy = document.createElement('button');
-    copy.className = 'button button-quiet button-small';
-    copy.type = 'button';
-    copy.textContent = 'Copy ID';
-    copy.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(post.payload.post_id);
-        report('Post ID copied.');
-      } catch {
-        report('Clipboard access is unavailable in this browser.', true);
-      }
-    });
-    footer.append(postId, copy);
-
-    item.append(meta, body, actions, footer);
+    item.append(meta, body, actions);
     elements.postList.append(item);
   }
 }
@@ -639,8 +643,9 @@ async function setInteraction(targetPostId, kind) {
     const events = await listInteractionEvents(database);
     const stream = events.filter((event) => event.payload.author === identity.nodeId &&
       event.payload.target_post_id === targetPostId);
-    const currentRevision = Math.max(0, ...stream.map((event) => event.payload.revision));
-    const current = activeInteractions(stream)[0];
+    const revised = stream.filter((event) => event.type === 'like_event' || event.type === 'flag_event');
+    const currentRevision = Math.max(0, ...revised.map((event) => event.payload.revision));
+    const current = activeInteractions(revised)[0];
     if (current?.type === `${kind}_event`) return;
     const signedEvent = await createInteractionEvent(identity, targetPostId, kind, currentRevision + 1);
     await saveInteractionEvent(database, identity.publicKey, signedEvent);
@@ -650,6 +655,32 @@ async function setInteraction(targetPostId, kind) {
     report(delivered ? `${kind === 'like' ? 'Like' : 'Flag'} saved and sent to the connected peer.` : `${kind === 'like' ? 'Like' : 'Flag'} saved on this device.`);
   } catch (error) {
     report(error.message || 'Could not save this interaction.', true);
+  }
+}
+
+function showShareTip(targetPostId) {
+  const shareButton = elements.postList.querySelector(`[data-share-post-id="${targetPostId}"]`);
+  const tip = shareButton?.parentElement?.querySelector('.share-tip');
+  if (!tip) return;
+  clearTimeout(shareTipTimeout);
+  tip.hidden = false;
+  shareTipTimeout = setTimeout(() => { tip.hidden = true; }, 3_000);
+}
+
+async function sharePost(targetPostId) {
+  let copied = false;
+  try {
+    const link = new URL(`/posts/${encodeURIComponent(targetPostId)}`, window.location.origin).href;
+    await navigator.clipboard.writeText(link);
+    copied = true;
+    const event = await createShareEvent(identity, targetPostId);
+    await saveInteractionEvent(database, identity.publicKey, event);
+    broadcastPeerMessage('SHARE_EVENT', { event });
+    await renderPosts();
+    showShareTip(targetPostId);
+  } catch (error) {
+    if (copied) showShareTip(targetPostId);
+    report(error.message || 'Could not copy the post link.', true);
   }
 }
 

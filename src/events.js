@@ -29,17 +29,39 @@ export async function createInteractionEvent(identity, targetPostId, kind, revis
   });
 }
 
+export async function createShareEvent(identity, targetPostId, {
+  createdAt = new Date().toISOString(),
+  eventId = globalThis.crypto.randomUUID(),
+} = {}) {
+  if (!UUID_V4.test(targetPostId) || !UUID_V4.test(eventId)) throw new TypeError('Event and target IDs must be UUIDv4 values.');
+  if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw new TypeError('Event timestamp is invalid.');
+  return signEnvelope(identity, {
+    protocol: 'vanilla',
+    version: 1,
+    type: 'share_event',
+    payload: {
+      event_id: eventId.toLowerCase(),
+      target_post_id: targetPostId.toLowerCase(),
+      author: identity.nodeId,
+      created_at: new Date(createdAt).toISOString(),
+    },
+  });
+}
+
 export async function validateInteractionEvent(publicKey, event) {
   try {
-    const kind = event?.type === 'like_event' ? 'like' : event?.type === 'flag_event' ? 'flag' : null;
-    const expected = ['author', 'created_at', 'event_id', 'revision', 'target_post_id'];
+    const kind = event?.type === 'like_event' ? 'like' : event?.type === 'flag_event' ? 'flag' :
+      event?.type === 'share_event' ? 'share' : null;
+    const expected = ['author', 'created_at', 'event_id', 'target_post_id'];
+    if (kind !== 'share') expected.push('revision');
     if (kind === 'flag') expected.push('category');
     expected.sort();
     const actual = Object.keys(event?.payload ?? {}).sort();
     if (!kind || event.protocol !== 'vanilla' || event.version !== 1 || actual.length !== expected.length ||
       actual.some((key, index) => key !== expected[index])) return false;
     const { event_id: eventId, target_post_id: targetId, author, revision, created_at: createdAt, category } = event.payload;
-    if (!UUID_V4.test(eventId) || eventId !== eventId.toLowerCase() || !UUID_V4.test(targetId) || targetId !== targetId.toLowerCase() || !Number.isSafeInteger(revision) || revision < 1 ||
+    if (!UUID_V4.test(eventId) || eventId !== eventId.toLowerCase() || !UUID_V4.test(targetId) || targetId !== targetId.toLowerCase() ||
+      (kind !== 'share' && (!Number.isSafeInteger(revision) || revision < 1)) ||
       typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) || new Date(Date.parse(createdAt)).toISOString() !== createdAt ||
       author !== await deriveNodeId(publicKey) || (kind === 'flag' && !FLAG_CATEGORIES.has(category))) return false;
     return await verifyEnvelope(publicKey, event);
@@ -50,7 +72,12 @@ export async function validateInteractionEvent(publicKey, event) {
 
 export function activeInteractions(events) {
   const selected = new Map();
+  const shares = [];
   for (const event of events) {
+    if (event.type === 'share_event') {
+      shares.push(event);
+      continue;
+    }
     const key = `${event.payload.author}\n${event.payload.target_post_id}`;
     const previous = selected.get(key);
     if (!previous || event.payload.revision > previous.payload.revision ||
@@ -58,14 +85,15 @@ export function activeInteractions(events) {
       selected.set(key, event);
     }
   }
-  return [...selected.values()];
+  return [...selected.values(), ...shares];
 }
 
 export function interactionCounts(events, targetPostId) {
-  const counts = { likes: 0, flags: 0 };
+  const counts = { likes: 0, shares: 0, flags: 0 };
   for (const event of activeInteractions(events)) {
     if (event.payload.target_post_id !== targetPostId) continue;
     if (event.type === 'like_event') counts.likes += 1;
+    else if (event.type === 'share_event') counts.shares += 1;
     else if (event.type === 'flag_event') counts.flags += 1;
   }
   return counts;

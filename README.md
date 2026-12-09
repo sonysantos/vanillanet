@@ -18,7 +18,7 @@ control its content.
 > IndexedDB, export/import encrypted local backups, authenticate to a
 > signaling server, and establish a WebRTC DataChannel with another
 > browser. Connected nodes exchange missing post history and signed
-> like/flag events directly over that channel. Replies are first-class
+> like/share/flag events directly over that channel. Replies are first-class
 > signed posts. Moderation, selective replication, and multi-peer
 > networking remain future work.
 
@@ -39,8 +39,9 @@ its identity on first launch, connects to `ws://localhost:8787` with
 server ID `vanilla-local`, discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first. Both
 should show each other's posts and interaction counts after the
-connection and history sync complete. Replies, likes, and flags are
-signed and sent peer to peer. The connection settings are saved per
+connection and history sync complete. Replies, likes, shares, and flags
+are signed and sent peer to peer. Share copies the post link and records
+that action in the share count. The connection settings are saved per
 browser; use the connection panel to pause automatic connection or
 configure another signaling server.
 
