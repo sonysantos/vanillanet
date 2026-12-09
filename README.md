@@ -15,9 +15,10 @@ control its content.
 
 > **Project status:** Early-stage / experimental. The local browser
 > application can create a node identity, store signed posts in
-> IndexedDB, and export/import encrypted local backups. P2P networking
-> and other features described here remain goals, not a claim that they
-> are already implemented.
+> IndexedDB, export/import encrypted local backups, authenticate to a
+> signaling server, and establish a WebRTC DataChannel with another
+> browser. This phase exchanges only connection checks; post exchange
+> and other features remain future work.
 
 ## Run locally
 
@@ -25,15 +26,43 @@ Requirements: Node.js and npm.
 
 ```sh
 npm install
+npm run signaling
 npm run dev
 ```
 
-Open the local URL printed by Vite. On first launch, create a node
-identity, then write and publish a post. The identity and posts are stored
-in that browser's IndexedDB; the application does not send them to a
-server. Use **Backup and restore** to download an encrypted copy or
-restore one. Clearing the browser's site data can permanently remove the
-identity, so keep the backup file and its passphrase safe.
+For two local nodes, use separate browser profiles (each profile has its
+own IndexedDB). Run the signaling server and Vite in separate terminals,
+open the Vite URL in both profiles, create an identity in each, and
+connect both to `ws://localhost:8787` using server ID `vanilla-local`.
+The node ID that sorts first can initiate the DataChannel; the other node
+will receive it. Both should show a connected peer after `HELLO`/`PING`/
+`PONG` checks.
+
+The signaling process binds to `127.0.0.1` by default. For remote use,
+deploy behind a TLS-terminating proxy that provides WSS, configure its
+server ID with `VANILLA_SERVER_ID`, and expose the service only through
+that proxy. If the proxy forwards client IPs, it must overwrite
+`X-Forwarded-For` and the server must be started with
+`VANILLA_TRUST_PROXY=true`. Do not expose the plain `ws://` service to
+remote browsers.
+
+The listener can be configured with `VANILLA_SERVER_HOST` and
+`VANILLA_SERVER_PORT`. `VANILLA_SIGNAL_*` environment settings can lower
+the initial nonce/auth timeouts, frame/SDP/ICE sizes, message rate and
+burst, unauthenticated per-IP count, inactivity timeout, heartbeat,
+active-node count, and outbound buffer ceiling. The protocol safety
+ceilings documented in `PROJECT.md` cannot be raised.
+
+The app uses no public STUN/TURN provider by default. Supply a JSON array
+of `RTCIceServer` entries in the connection panel when needed. TURN is a
+relay fallback and may expose traffic metadata to its operator.
+
+The identity and posts remain in each browser's IndexedDB; this phase
+does not send post content to a server or peer. The signaling server
+does see SDP and ICE connection metadata. Use **Backup and restore** to
+download an encrypted copy or restore one. Clearing the browser's site
+data can permanently remove the identity, so keep the backup file and
+its passphrase safe.
 
 Run the automated checks with `npm test`; create a production build with
 `npm run build`.

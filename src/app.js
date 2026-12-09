@@ -2,6 +2,8 @@ import { createIdentity } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
+import { SignalingClient } from './signaling-client.js';
+import { PeerConnections } from './webrtc.js';
 import {
   getLocalIdentity,
   getPostText,
@@ -25,6 +27,16 @@ const elements = {
   importButton: document.querySelector('#import-backup'),
   nodePanel: document.querySelector('#node-panel'),
   nodeId: document.querySelector('#node-id'),
+  networkPanel: document.querySelector('#network-panel'),
+  signalingForm: document.querySelector('#signaling-form'),
+  signalingUrl: document.querySelector('#signaling-url'),
+  signalingServerId: document.querySelector('#signaling-server-id'),
+  signalingConnect: document.querySelector('#signaling-connect'),
+  signalingDisconnect: document.querySelector('#signaling-disconnect'),
+  iceServers: document.querySelector('#ice-servers'),
+  signalingStatus: document.querySelector('#signaling-status'),
+  availableNodes: document.querySelector('#available-nodes'),
+  peerConnections: document.querySelector('#peer-connections'),
   copyNodeId: document.querySelector('#copy-node-id'),
   composer: document.querySelector('#composer-panel'),
   form: document.querySelector('#post-form'),
@@ -39,6 +51,10 @@ const elements = {
 
 let database;
 let identity;
+let signaling;
+let peerConnections;
+let networkGeneration = 0;
+const peerStates = new Map();
 
 function report(message, isError = false) {
   elements.status.textContent = message;
@@ -50,9 +66,65 @@ function showNode() {
   elements.backupPanel.hidden = false;
   elements.exportForm.hidden = false;
   elements.nodePanel.hidden = false;
+  elements.networkPanel.hidden = false;
   elements.composer.hidden = false;
   elements.postsPanel.hidden = false;
   elements.nodeId.textContent = identity.nodeId;
+}
+
+function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
+  elements.availableNodes.replaceChildren();
+  for (const nodeId of nodeIds) {
+    const item = document.createElement('li');
+    const label = document.createElement('code');
+    label.textContent = `${nodeId.slice(0, 20)}…${nodeId.slice(-8)}`;
+    label.title = nodeId;
+    const button = document.createElement('button');
+    button.className = 'button button-quiet button-small';
+    button.type = 'button';
+    button.textContent = identity.nodeId < nodeId ? 'Connect' : 'Wait for offer';
+    const state = peerStates.get(nodeId);
+    button.disabled = !peerConnections || identity.nodeId > nodeId || state === 'connected' || state === 'connecting';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await peerConnections.connect(nodeId);
+      } catch (error) {
+        elements.signalingStatus.textContent = error.message || 'Could not start the peer connection.';
+        button.disabled = false;
+      }
+    });
+    item.append(label, button);
+    elements.availableNodes.append(item);
+  }
+}
+
+function renderPeerStates() {
+  elements.peerConnections.replaceChildren();
+  for (const [nodeId, state] of peerStates) {
+    const item = document.createElement('li');
+    const label = document.createElement('code');
+    label.textContent = `${nodeId.slice(0, 20)}…${nodeId.slice(-8)}`;
+    label.title = nodeId;
+    const status = document.createElement('span');
+    status.textContent = state;
+    item.append(label, status);
+    elements.peerConnections.append(item);
+  }
+}
+
+function disconnectNetwork() {
+  networkGeneration += 1;
+  peerConnections?.close();
+  peerConnections = null;
+  signaling?.disconnect();
+  signaling = null;
+  peerStates.clear();
+  renderNetworkNodes([]);
+  renderPeerStates();
+  elements.signalingConnect.disabled = false;
+  elements.signalingDisconnect.disabled = true;
+  elements.signalingStatus.textContent = 'Not connected to a signaling server.';
 }
 
 async function renderPosts() {
@@ -220,5 +292,72 @@ elements.importForm.addEventListener('submit', async (event) => {
     elements.importButton.disabled = false;
   }
 });
+
+elements.signalingForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  disconnectNetwork();
+  const generation = networkGeneration;
+  elements.signalingConnect.disabled = true;
+  elements.signalingStatus.textContent = 'Connecting and authenticating…';
+  try {
+    let iceServers = [];
+    if (elements.iceServers.value.trim()) {
+      iceServers = JSON.parse(elements.iceServers.value);
+      if (!Array.isArray(iceServers)) throw new TypeError('STUN/TURN configuration must be a JSON array.');
+    }
+    signaling = new SignalingClient({
+      url: elements.signalingUrl.value,
+      serverId: elements.signalingServerId.value,
+      identity,
+    });
+    peerConnections = new PeerConnections({ nodeId: identity.nodeId, signaling, iceServers });
+    const activeSignaling = signaling;
+    const activePeerConnections = peerConnections;
+    signaling.addEventListener('nodes', (event) => {
+      if (signaling === activeSignaling) renderNetworkNodes(event.detail);
+    });
+    signaling.addEventListener('signal', (event) => {
+      if (signaling !== activeSignaling) return;
+      if (event.detail.kind === 'offer' && !peerStates.has(event.detail.from_node_id)) {
+        peerStates.set(event.detail.from_node_id, 'negotiating');
+        renderPeerStates();
+      }
+    });
+    signaling.addEventListener('unavailable', () => {
+      if (signaling !== activeSignaling) return;
+      elements.signalingStatus.textContent = 'The target node is no longer available.';
+    });
+    signaling.addEventListener('disconnected', () => {
+      if (signaling !== activeSignaling) return;
+      elements.signalingConnect.disabled = false;
+      elements.signalingDisconnect.disabled = true;
+      elements.signalingStatus.textContent = 'Signaling server disconnected. Established peer channels may remain open.';
+      renderNetworkNodes([]);
+    });
+    peerConnections.addEventListener('peer-state', (event) => {
+      if (peerConnections !== activePeerConnections) return;
+      const { nodeId, state } = event.detail;
+      if (state === 'closed' || state === 'failed' || state === 'timeout') peerStates.delete(nodeId);
+      else peerStates.set(nodeId, state);
+      renderPeerStates();
+      renderNetworkNodes();
+    });
+    peerConnections.addEventListener('peer-message', (event) => {
+      if (peerConnections !== activePeerConnections) return;
+      if (event.detail.type === 'PONG') elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${event.detail.nodeId.slice(0, 20)}…`;
+    });
+    await signaling.connect();
+    if (generation !== networkGeneration) return;
+    elements.signalingStatus.textContent = `Authenticated with ${signaling.serverId}. Posts are not sent in this phase.`;
+    elements.signalingConnect.disabled = true;
+    elements.signalingDisconnect.disabled = false;
+  } catch (error) {
+    if (generation !== networkGeneration) return;
+    disconnectNetwork();
+    elements.signalingStatus.textContent = error.message || 'Could not connect to the signaling server.';
+  }
+});
+
+elements.signalingDisconnect.addEventListener('click', disconnectNetwork);
 
 initialize();

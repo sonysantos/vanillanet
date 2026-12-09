@@ -1,0 +1,309 @@
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { isIP } from 'node:net';
+import sodium from 'libsodium-wrappers-sumo';
+import { WebSocketServer, WebSocket } from 'ws';
+
+import { decodeBase64Url, deriveNodeId, encodeBase64Url, verifyEnvelope } from '../src/identity.js';
+import {
+  MAX_SIGNALING_MESSAGE_BYTES,
+  MAX_SOCKET_BUFFERED_BYTES,
+  parseSignalingMessage,
+  signalingEnvelope,
+  validateSignalingPayload,
+} from '../src/signaling-protocol.js';
+
+export const SIGNALING_LIMITS = Object.freeze({
+  challengeBytes: 32,
+  challengeLifetimeMs: 60_000,
+  authenticationTimeoutMs: 10_000,
+  messageBytes: MAX_SIGNALING_MESSAGE_BYTES,
+  sdpBytes: 48 * 1024,
+  iceCandidateBytes: 4 * 1024,
+  messagesPerSecond: 10,
+  messageBurst: 20,
+  unauthenticatedConnectionsPerIp: 5,
+  inactivityTimeoutMs: 120_000,
+  heartbeatIntervalMs: 30_000,
+  maxAuthenticatedNodes: 512,
+  maxBufferedBytes: MAX_SOCKET_BUFFERED_BYTES,
+});
+
+const NODE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+
+function canonicalNodeId(publicKey) {
+  const key = decodeBase64Url(publicKey, 32);
+  const hash = createHash('sha256').update(key).digest('hex');
+  return `sha256:${hash}`;
+}
+
+function exactKeys(value, expected, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  const actual = Object.keys(value).sort();
+  const keys = [...expected].sort();
+  if (actual.length !== keys.length || actual.some((key, index) => key !== keys[index])) {
+    throw new TypeError(`${label} contains unsupported or missing fields.`);
+  }
+}
+
+function takeRateToken(connection, now, limits) {
+  const elapsedSeconds = Math.max(0, (now - connection.rateUpdatedAt) / 1000);
+  connection.rateTokens = Math.min(
+    limits.messageBurst,
+    connection.rateTokens + elapsedSeconds * limits.messagesPerSecond,
+  );
+  connection.rateUpdatedAt = now;
+  if (connection.rateTokens < 1) return false;
+  connection.rateTokens -= 1;
+  return true;
+}
+
+export async function createSignalingServer({
+  host = process.env.VANILLA_SERVER_HOST ?? '127.0.0.1',
+  port = Number(process.env.VANILLA_SERVER_PORT ?? 8787),
+  serverId = process.env.VANILLA_SERVER_ID ?? 'vanilla-local',
+  trustProxyHeader = process.env.VANILLA_TRUST_PROXY === 'true',
+  now = Date.now,
+  getClientIp = (request) => {
+    if (trustProxyHeader) {
+      const forwarded = request.headers['x-forwarded-for'];
+      if (typeof forwarded === 'string' && !forwarded.includes(',') && isIP(forwarded.trim())) return forwarded.trim();
+    }
+    return request.socket.remoteAddress ?? 'unknown';
+  },
+  limits: limitOverrides = {},
+} = {}) {
+  if (typeof serverId !== 'string' || serverId.length === 0 || Buffer.byteLength(serverId, 'utf8') > 128) {
+    throw new TypeError('VANILLA_SERVER_ID must be a non-empty string of at most 128 UTF-8 bytes.');
+  }
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new RangeError('Port is invalid.');
+  if (!limitOverrides || typeof limitOverrides !== 'object' || Array.isArray(limitOverrides)) {
+    throw new TypeError('Signaling limits must be an object.');
+  }
+  for (const [name, value] of Object.entries(limitOverrides)) {
+    if (!Object.hasOwn(SIGNALING_LIMITS, name)) throw new TypeError(`Unknown signaling limit: ${name}`);
+    if (name === 'challengeBytes') throw new TypeError('The 32-byte challenge nonce size is fixed by the authentication protocol.');
+    if (!Number.isFinite(value) || value <= 0 || value > SIGNALING_LIMITS[name]) {
+      throw new RangeError(`${name} must be positive and no greater than its hard safety ceiling.`);
+    }
+    if (!['messagesPerSecond'].includes(name) && !Number.isSafeInteger(value)) {
+      throw new TypeError(`${name} must be a safe integer.`);
+    }
+  }
+  const limits = { ...SIGNALING_LIMITS, ...limitOverrides };
+  if (limits.heartbeatIntervalMs >= limits.inactivityTimeoutMs) {
+    throw new RangeError('Heartbeat interval must be shorter than the inactivity timeout.');
+  }
+  await sodium.ready;
+
+  const httpServer = createServer((_request, response) => {
+    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    response.end('Vanilla signaling service');
+  });
+  const webSocketServer = new WebSocketServer({
+    server: httpServer,
+    maxPayload: limits.messageBytes,
+    perMessageDeflate: false,
+  });
+  const unauthenticatedByIp = new Map();
+  const authenticatedByNodeId = new Map();
+  const clientsByIp = new WeakMap();
+
+  function send(socket, message) {
+    if (socket.readyState !== WebSocket.OPEN) return false;
+    const serialized = JSON.stringify(message);
+    const byteLength = Buffer.byteLength(serialized, 'utf8');
+    if (byteLength > limits.messageBytes || socket.bufferedAmount + byteLength > limits.maxBufferedBytes) {
+      socket.close(1013, 'Backpressure limit exceeded');
+      return false;
+    }
+    socket.send(serialized, (error) => {
+      if (error) socket.terminate();
+    });
+    return true;
+  }
+
+  function broadcast(type, payload, except = null) {
+    const message = signalingEnvelope(type, payload);
+    for (const socket of authenticatedByNodeId.values()) {
+      if (socket !== except) send(socket, message);
+    }
+  }
+
+  function releaseUnauthenticatedSlot(socket) {
+    if (socket.slotReleased) return;
+    socket.slotReleased = true;
+    const ip = clientsByIp.get(socket) ?? 'unknown';
+    const remaining = (unauthenticatedByIp.get(ip) ?? 1) - 1;
+    if (remaining <= 0) unauthenticatedByIp.delete(ip);
+    else unauthenticatedByIp.set(ip, remaining);
+  }
+
+  function fail(socket, code = 1008, reason = 'Invalid signaling message') {
+    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+      socket.close(code, reason.slice(0, 120));
+    }
+  }
+
+  async function authenticate(socket, payload) {
+    if (!socket.pendingChallenge || socket.authenticated || socket.authenticating) throw new TypeError('No pending authentication challenge.');
+    socket.authenticating = true;
+    exactKeys(payload, ['envelope'], 'AUTH_RESPONSE payload');
+    const envelope = payload.envelope;
+    exactKeys(envelope, ['protocol', 'version', 'type', 'payload', 'signature'], 'Authentication envelope');
+    const authPayload = envelope.payload;
+    exactKeys(authPayload, ['server_id', 'node_id', 'nonce'], 'Authentication challenge payload');
+    const challenge = socket.pendingChallenge;
+    if (now() - challenge.issuedAt >= limits.challengeLifetimeMs) throw new TypeError('Authentication challenge expired.');
+    if (authPayload.server_id !== serverId || authPayload.node_id !== socket.claimedNodeId ||
+      authPayload.nonce !== challenge.nonce || challenge.used || envelope.type !== 'SIGNAL_AUTH' ||
+      envelope.protocol !== 'vanilla' || envelope.version !== 1) {
+      throw new TypeError('Authentication challenge does not match this connection.');
+    }
+    challenge.used = true;
+    if (!(await verifyEnvelope(socket.publicKey, envelope))) throw new TypeError('Authentication signature is invalid.');
+    if (authenticatedByNodeId.size >= limits.maxAuthenticatedNodes && !authenticatedByNodeId.has(socket.claimedNodeId)) {
+      throw new RangeError('Signaling server is full.');
+    }
+
+    const duplicateConnection = authenticatedByNodeId.get(socket.claimedNodeId);
+    if (duplicateConnection && duplicateConnection !== socket) {
+      duplicateConnection.close(4002, 'Node connected from another session');
+    }
+    releaseUnauthenticatedSlot(socket);
+    socket.authenticated = true;
+    socket.nodeId = socket.claimedNodeId;
+    socket.pendingChallenge = null;
+    clearTimeout(socket.authenticationTimer);
+    const peers = [...authenticatedByNodeId.keys()].filter((nodeId) => nodeId !== socket.nodeId);
+    authenticatedByNodeId.set(socket.nodeId, socket);
+    send(socket, signalingEnvelope('AUTHENTICATED', { server_id: serverId, node_id: socket.nodeId }));
+    send(socket, signalingEnvelope('NODE_LIST', { nodes: peers }));
+    broadcast('NODE_AVAILABLE', { node_id: socket.nodeId }, socket);
+  }
+
+  async function handleMessage(socket, data, isBinary) {
+    const time = now();
+    if (!takeRateToken(socket, time, limits)) throw new Error('Message rate limit exceeded.');
+    const message = parseSignalingMessage(data, isBinary, limits.messageBytes);
+    validateSignalingPayload(message, socket.authenticated, limits);
+    socket.lastActivityAt = time;
+
+    if (!socket.authenticated) {
+      if (message.type === 'AUTH_INIT') {
+        if (socket.pendingChallenge || socket.claimedNodeId || socket.authStarting) throw new TypeError('Authentication has already started.');
+        socket.authStarting = true;
+        const { node_id: nodeId, public_key: publicKey } = message.payload;
+        if (!NODE_ID_PATTERN.test(nodeId) || canonicalNodeId(publicKey) !== nodeId || await deriveNodeId(publicKey) !== nodeId) {
+          throw new TypeError('Public key does not match node_id.');
+        }
+        socket.claimedNodeId = nodeId;
+        socket.publicKey = publicKey;
+        const nonce = encodeBase64Url(sodium.randombytes_buf(SIGNALING_LIMITS.challengeBytes));
+        socket.pendingChallenge = { nonce, issuedAt: now(), used: false };
+        send(socket, signalingEnvelope('CHALLENGE', { server_id: serverId, node_id: nodeId, nonce }));
+      } else if (message.type === 'AUTH_RESPONSE') {
+        await authenticate(socket, message.payload);
+      }
+      return;
+    }
+
+    if (message.type === 'PING') {
+      send(socket, signalingEnvelope('PONG', {}));
+      return;
+    }
+    if (message.type === 'GOODBYE') {
+      socket.close(1000, 'Node disconnected');
+      return;
+    }
+    if (message.type === 'SIGNAL') {
+      const { target_node_id: targetNodeId, kind, data: signalData } = message.payload;
+      if (targetNodeId === socket.nodeId) throw new TypeError('A node cannot signal itself.');
+      const target = authenticatedByNodeId.get(targetNodeId);
+      const delivered = target?.readyState === WebSocket.OPEN &&
+        send(target, signalingEnvelope('SIGNAL', { from_node_id: socket.nodeId, kind, data: signalData }));
+      if (!delivered) {
+        send(socket, signalingEnvelope('SIGNAL_UNAVAILABLE', { target_node_id: targetNodeId }));
+      }
+    }
+  }
+
+  webSocketServer.on('connection', (socket, request) => {
+    const ip = getClientIp(request);
+    const unauthenticatedCount = unauthenticatedByIp.get(ip) ?? 0;
+    if (unauthenticatedCount >= limits.unauthenticatedConnectionsPerIp) {
+      socket.close(1013, 'Unauthenticated connection limit exceeded');
+      return;
+    }
+    unauthenticatedByIp.set(ip, unauthenticatedCount + 1);
+    clientsByIp.set(socket, ip);
+    socket.authenticated = false;
+    socket.slotReleased = false;
+    socket.rateTokens = limits.messageBurst;
+    socket.rateUpdatedAt = now();
+    socket.lastActivityAt = now();
+    socket.isAlive = true;
+    socket.authenticationTimer = setTimeout(() => fail(socket, 4001, 'Authentication timeout'), limits.authenticationTimeoutMs);
+    socket.authenticationTimer.unref?.();
+    socket.on('pong', () => {
+      socket.isAlive = true;
+      socket.lastActivityAt = now();
+    });
+    socket.on('message', (data, isBinary) => {
+      handleMessage(socket, data, isBinary).catch((error) => {
+        fail(socket, error instanceof RangeError ? 1009 : 1008, error.message);
+      });
+    });
+    socket.on('error', () => {
+      if (socket.readyState === WebSocket.OPEN) socket.close(1011, 'WebSocket transport error');
+    });
+    socket.on('close', () => {
+      clearTimeout(socket.authenticationTimer);
+      releaseUnauthenticatedSlot(socket);
+      if (socket.authenticated && authenticatedByNodeId.get(socket.nodeId) === socket) {
+        authenticatedByNodeId.delete(socket.nodeId);
+        broadcast('NODE_UNAVAILABLE', { node_id: socket.nodeId });
+      }
+    });
+    socket.on('ping', () => { socket.isAlive = true; });
+  });
+
+  const heartbeatTimer = setInterval(() => {
+    const time = now();
+    for (const socket of webSocketServer.clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (time - socket.lastActivityAt >= limits.inactivityTimeoutMs) {
+        socket.terminate();
+      } else if (!socket.isAlive) {
+        socket.terminate();
+      } else {
+        socket.isAlive = false;
+        socket.ping();
+      }
+    }
+  }, limits.heartbeatIntervalMs);
+  heartbeatTimer.unref?.();
+
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(port, host, resolve);
+  });
+
+  return {
+    serverId,
+    host,
+    port: httpServer.address().port,
+    webSocketServer,
+    async close() {
+      clearInterval(heartbeatTimer);
+      for (const socket of webSocketServer.clients) socket.terminate();
+      await new Promise((resolve) => webSocketServer.close(() => resolve()));
+      await new Promise((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
+    },
+    get connectedNodeIds() {
+      return [...authenticatedByNodeId.keys()];
+    },
+  };
+}

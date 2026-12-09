@@ -336,6 +336,74 @@ The first version may combine bootstrap and signaling on the same
 volunteer server. Do not assume STUN/TURN is the same function or that
 the signaling server knows the final data path.
 
+### 9.2.1 Initial signaling service
+
+The first signaling service is a small, independent Node.js process. It
+keeps only active WebSocket presence in memory and forwards negotiation
+messages. It does not persist announcements, SDP, ICE candidates, or post
+content. A deployment may place it behind a TLS-terminating reverse
+proxy; remote browser clients must use WSS. The development server binds
+to loopback by default. If a reverse proxy is trusted for client IPs, it
+must replace (not append to) `X-Forwarded-For`, and the service must be
+explicitly configured to trust that header.
+
+All WebSocket messages use a strict JSON envelope:
+`{protocol: "vanilla", version: 1, type, payload}`. Reject duplicate
+property names, binary frames, unknown message types, unsupported
+versions, and fields outside each message schema. The maximum frame is
+64 KiB. Availability is an ephemeral presence view of authenticated,
+currently connected node IDs; it is not a signed or durable node
+announcement. A disconnected target's negotiation message is discarded
+and the sender receives an unavailable response.
+
+Authentication proceeds as follows:
+
+1. The client sends `AUTH_INIT` with its claimed `node_id` and Base64url
+   public key.
+2. The server generates a cryptographically random 32-byte nonce and
+   sends a `CHALLENGE` containing the nonce, configured `server_id`, and
+   claimed `node_id`. The challenge is bound to that WebSocket, expires
+   after 60 seconds, and can be used once.
+   `server_id` is a deployment-configured context label (the development
+   default is `vanilla-local`), not a cryptographic server identity. For
+   remote deployments, WSS/TLS authenticates the server endpoint.
+3. The client signs the JCS/Ed25519 envelope of type `SIGNAL_AUTH`; its
+   payload contains exactly `server_id`, `node_id`, and `nonce`. The
+   signature uses the identity and envelope rules in Section 11. The
+   client returns it in `AUTH_RESPONSE`.
+4. The server verifies the signature against the public key from
+   `AUTH_INIT`, verifies `node_id` is SHA-256 of that public key, and
+   binds the authenticated socket to the identity. The authentication
+   must complete within 10 seconds of opening the socket. A challenge
+   from one socket is never valid on another socket.
+
+The initial wire schemas are `AUTH_INIT`, `CHALLENGE`, `AUTH_RESPONSE`,
+`AUTHENTICATED`, `NODE_LIST`, `NODE_AVAILABLE`, `NODE_UNAVAILABLE`,
+`SIGNAL`, `SIGNAL_UNAVAILABLE`, `PING`, `PONG`, and `GOODBYE`. SDP
+signals contain an `offer` or `answer` description; ICE signals contain
+one candidate. Early ICE candidates that arrive before an offer are held
+in client memory only, for at most 10 seconds, up to 16 candidates per
+sender and 8 pending senders. No connection data is written to local or
+server storage.
+
+Unauthenticated sockets cannot send signaling. The initial service
+settings are: at most 5 unauthenticated sockets per source IP; a token
+bucket of 10 messages per second with a burst of 20 per socket; a
+120-second inactivity timeout checked with WebSocket heartbeats; a
+64-KiB frame limit; SDP descriptions up to 48 KiB; ICE candidates up to
+4 KiB; at most 512 simultaneously authenticated nodes per server; and a
+256-KiB outbound buffered-data ceiling per socket. These are initial
+server settings, not protocol constants. Operators may choose stricter
+values; deployments must retain hard bounds and validation.
+
+Only `offer`, `answer`, and `ice` signals are forwarded, addressed by
+target `node_id`. The server derives the sender ID from the authenticated
+socket rather than trusting a sender field. Messages to offline nodes
+are not queued. SDP and ICE are visible to the signaling server, so
+clients must disclose this privacy implication. The server may share a
+process with bootstrap in a later step, but this phase does not make it a
+mandatory content server.
+
 ### 9.3 Node announcements
 
 An announcement should contain only relatively stable information, for
@@ -679,6 +747,15 @@ Do not implement everything at once. Progress through verifiable stages.
 -   Offer/answer and ICE.
 -   Exchange messages over DataChannel.
 
+Phase 2 exchanges only `HELLO`, `PING`, and `PONG` over the DataChannel
+to verify the connection. These JSON frames are limited to 4 KiB and
+validated before use. Post content and signed interaction events remain
+in Phase 3. For the initial browser prototype, the node with the
+lexicographically lower `node_id` initiates the DataChannel offer; this
+avoids competing initial offers while keeping either node able to
+receive the connection. Phase 2 permits one active peer connection at a
+time; multiple-neighbor management belongs to Phase 4.
+
 ### Phase 3 --- Content and events
 
 -   Versioned protocol.
@@ -781,7 +858,9 @@ through protocol versioning.
 -   **Signaling authentication:** challenge-response proof of possession
     of the Ed25519 private key; the server binds the authenticated
     WebSocket to the derived `node_id` and routes signaling messages by
-    target `node_id`.
+    target `node_id`. `SIGNAL_AUTH` signs the JCS envelope payload
+    `{server_id, node_id, nonce}`. Initial service limits and message
+    schemas are defined in Section 9.2.1.
 
 ### 19.2 Node-configurable experimental defaults
 

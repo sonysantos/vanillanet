@@ -7,12 +7,14 @@
   "scripts": {
     "test": "node --test",
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "signaling": "node server/main.js"
   },
   "dependencies": {
     "canonicalize": "5.1.0",
     "libsodium-wrappers-sumo": "0.8.4",
-    "multiformats": "^14.0.8"
+    "multiformats": "^14.0.8",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9",

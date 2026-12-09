@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { PeerConnections } from '../src/webrtc.js';
+
+class FakeDataChannel {
+  close() {
+    this.readyState = 'closed';
+    this.onclose?.();
+  }
+}
+
+class FakePeerConnection {
+  static instances = [];
+
+  constructor(configuration) {
+    this.configuration = configuration;
+    this.connectionState = 'new';
+    this.signalingState = 'stable';
+    FakePeerConnection.instances.push(this);
+  }
+
+  createDataChannel(label, options) {
+    this.channel = new FakeDataChannel();
+    this.channel.label = label;
+    this.channel.options = options;
+    return this.channel;
+  }
+
+  async createOffer() {
+    return { type: 'offer', sdp: 'v=0\r\n' };
+  }
+
+  async setLocalDescription(description) {
+    this.localDescription = { ...description, toJSON: () => ({ ...description }) };
+    this.signalingState = 'have-local-offer';
+  }
+
+  close() {
+    this.connectionState = 'closed';
+    this.onconnectionstatechange?.();
+  }
+}
+
+test('the lower node ID initiates one offer and phase 2 limits the client to one peer', async () => {
+  const originalPeerConnection = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = FakePeerConnection;
+  FakePeerConnection.instances = [];
+  const localNodeId = `sha256:${'0'.repeat(64)}`;
+  const firstPeerId = `sha256:${'1'.repeat(64)}`;
+  const secondPeerId = `sha256:${'2'.repeat(64)}`;
+  const sent = [];
+  const signaling = new EventTarget();
+  signaling.sendSignal = (...args) => sent.push(args);
+  const peerConnections = new PeerConnections({ nodeId: localNodeId, signaling });
+
+  try {
+    await peerConnections.connect(firstPeerId);
+    assert.deepEqual(sent, [[firstPeerId, 'offer', { type: 'offer', sdp: 'v=0\r\n' }]]);
+    assert.equal(FakePeerConnection.instances[0].channel.label, 'vanilla-v1');
+    await assert.rejects(peerConnections.connect(secondPeerId), /one active peer/u);
+
+    const higherNode = new PeerConnections({ nodeId: firstPeerId, signaling });
+    await assert.rejects(higherNode.connect(localNodeId), /lower node ID/u);
+    higherNode.close();
+  } finally {
+    peerConnections.close();
+    if (originalPeerConnection === undefined) delete globalThis.RTCPeerConnection;
+    else globalThis.RTCPeerConnection = originalPeerConnection;
+  }
+});

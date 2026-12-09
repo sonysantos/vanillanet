@@ -76,6 +76,39 @@
         <p class="quiet-note">Keep this browser's data safe. Clearing site data can permanently remove the identity.</p>
       </section>
 
+      <section id="network-panel" class="panel network-panel" aria-labelledby="network-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Connection setup</p>
+            <h2 id="network-title">Find another node</h2>
+          </div>
+          <span class="step-number">04</span>
+        </div>
+        <p class="quiet-note">The signaling server sees connection setup metadata, including SDP and ICE candidates. Posts remain local in this phase.</p>
+        <form id="signaling-form" class="network-form">
+          <label for="signaling-url">WebSocket server</label>
+          <div class="network-controls">
+            <input id="signaling-url" type="url" value="ws://localhost:8787" required />
+            <input id="signaling-server-id" type="text" value="vanilla-local" maxlength="128" aria-label="Signaling server ID" placeholder="Server ID" required />
+            <button id="signaling-connect" class="button button-primary" type="submit">Connect</button>
+            <button id="signaling-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button>
+          </div>
+          <label for="ice-servers">Optional STUN/TURN configuration (JSON)</label>
+          <textarea id="ice-servers" rows="2" spellcheck="false" placeholder='[{"urls":"stun:stun.example.net:3478"}]'></textarea>
+        </form>
+        <div class="network-columns">
+          <div>
+            <h3>Available nodes</h3>
+            <p id="signaling-status" class="quiet-note">Not connected to a signaling server.</p>
+            <ul id="available-nodes" class="network-list"></ul>
+          </div>
+          <div>
+            <h3>Peer connections</h3>
+            <ul id="peer-connections" class="network-list"></ul>
+          </div>
+        </div>
+      </section>
+
       <section id="composer-panel" class="panel composer-panel" aria-labelledby="composer-title" hidden>
         <div class="panel-heading">
           <div>
@@ -111,7 +144,7 @@
 
       <footer class="site-footer">
         <span>Vanilla is an experiment in local-first, distributed publishing.</span>
-        <span>Nothing is being sent to a server.</span>
+        <span>Signaling carries connection setup only; post exchange comes in a later phase.</span>
       </footer>
     </main>
 
