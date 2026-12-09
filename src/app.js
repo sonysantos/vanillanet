@@ -1,13 +1,14 @@
 import { createIdentity } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
+import { createIdenticon } from './identicon.js';
+import { activeInteractions, createInteractionEvent } from './events.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingClient } from './signaling-client.js';
 import { PeerConnections } from './webrtc.js';
 import {
   getLocalIdentity,
-  getPostText,
-  listOwnPosts,
+  getAllPostContents,
   openLocalDatabase,
   saveLocalIdentity,
   saveOwnPost,
@@ -16,6 +17,12 @@ import {
   saveNetworkSettings,
   getNodeSettings,
   saveNodeSettings,
+  getPostRecord,
+  getInteractionEvent,
+  listAllPosts,
+  listInteractionEvents,
+  saveInteractionEvent,
+  saveReceivedPost,
 } from './storage.js';
 
 const elements = {
@@ -49,6 +56,9 @@ const elements = {
   availableNodes: document.querySelector('#available-nodes'),
   peerConnections: document.querySelector('#peer-connections'),
   copyNodeId: document.querySelector('#copy-node-id'),
+  replyContext: document.querySelector('#reply-context'),
+  replyTarget: document.querySelector('#reply-target'),
+  cancelReply: document.querySelector('#cancel-reply'),
   composer: document.querySelector('#composer-panel'),
   form: document.querySelector('#post-form'),
   text: document.querySelector('#post-text'),
@@ -58,6 +68,9 @@ const elements = {
   postCount: document.querySelector('#post-count'),
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
+  replyContext: document.querySelector('#reply-context'),
+  replyTarget: document.querySelector('#reply-target'),
+  cancelReply: document.querySelector('#cancel-reply'),
 };
 
 let database;
@@ -67,6 +80,8 @@ let peerConnections;
 let networkGeneration = 0;
 let networkSettings;
 let nodeSettings;
+let replyTargetId = null;
+let syncRequestChain = Promise.resolve();
 let signalingRetryTimer;
 let peerRetryTimer;
 let signalingRetryAttempt = 0;
@@ -231,6 +246,87 @@ function attachSignalingHandlers(activeSignaling) {
   });
 }
 
+async function sendCatalog(nodeId) {
+  const posts = (await listAllPosts(database)).slice(0, 10_000);
+  const events = (await listInteractionEvents(database)).slice(0, 10_000);
+  for (let index = 0; index < posts.length; index += 256) {
+    peerConnections.sendMessage(nodeId, 'POST_CATALOG', {
+      ids: posts.slice(index, index + 256).map((post) => post.payload.post_id),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  for (let index = 0; index < events.length; index += 256) {
+    peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', {
+      ids: events.slice(index, index + 256).map((event) => event.payload.event_id),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+function queueSyncRequests(nodeId, type, ids) {
+  syncRequestChain = syncRequestChain.then(async () => {
+    for (let index = 0; index < ids.length; index += 16) {
+      peerConnections.sendMessage(nodeId, type, { ids: ids.slice(index, index + 16) });
+      await new Promise((resolve) => setTimeout(resolve, 125));
+    }
+  }).catch((error) => {
+    elements.signalingStatus.textContent = error.message || 'Could not request missing history.';
+  });
+  return syncRequestChain;
+}
+
+async function handlePeerMessage({ nodeId, publicKey, message, type }) {
+  if (type === 'HELLO') {
+    await sendCatalog(nodeId);
+    return;
+  }
+  if (type === 'PONG') {
+    elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${nodeId.slice(0, 20)}…`;
+    return;
+  }
+  const { ids } = message.payload;
+  if (message.type === 'POST_CATALOG') {
+    const missing = [];
+    for (const id of ids) if (!(await getPostRecord(database, id))) missing.push(id);
+    if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
+  } else if (message.type === 'EVENT_CATALOG') {
+    const missing = [];
+    for (const id of ids) if (!(await getInteractionEvent(database, id))) missing.push(id);
+    if (missing.length) await queueSyncRequests(nodeId, 'EVENT_REQUEST', missing);
+  } else if (message.type === 'POST_REQUEST') {
+    for (const id of ids) {
+      const record = await getPostRecord(database, id);
+      if (record?.text !== null && record?.post) peerConnections.sendMessage(nodeId, 'POST_DATA', record);
+    }
+  } else if (message.type === 'EVENT_REQUEST') {
+    for (const id of ids) {
+      const event = await getInteractionEvent(database, id);
+      if (event) peerConnections.sendMessage(nodeId, event.type === 'like_event' ? 'LIKE_EVENT' : 'FLAG_EVENT', { event });
+    }
+  } else if (message.type === 'POST_DATA') {
+    if (message.payload.post.payload?.author !== nodeId) throw new TypeError('Post author does not match the authenticated peer.');
+    await saveReceivedPost(database, publicKey, message.payload.post, message.payload.text);
+    await renderPosts();
+  } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT') {
+    if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
+    await saveInteractionEvent(database, publicKey, message.payload.event);
+    await renderPosts();
+  }
+}
+
+function broadcastPeerMessage(type, payload) {
+  let sent = false;
+  for (const nodeId of peerConnections?.peers.keys() ?? []) {
+    try {
+      peerConnections.sendMessage(nodeId, type, payload);
+      sent = true;
+    } catch (error) {
+      elements.signalingStatus.textContent = error.message || 'Could not send the update to the peer.';
+    }
+  }
+  return sent;
+}
+
 function attachPeerHandlers(activePeerConnections) {
   activePeerConnections.addEventListener('peer-state', (event) => {
     if (peerConnections !== activePeerConnections) return;
@@ -247,9 +343,9 @@ function attachPeerHandlers(activePeerConnections) {
   });
   activePeerConnections.addEventListener('peer-message', (event) => {
     if (peerConnections !== activePeerConnections) return;
-    if (event.detail.type === 'PONG') {
-      elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${event.detail.nodeId.slice(0, 20)}…`;
-    }
+    void handlePeerMessage(event.detail).catch((error) => {
+      elements.signalingStatus.textContent = error.message || 'Could not process a peer update.';
+    });
   });
 }
 
@@ -272,6 +368,7 @@ async function connectToSignaling({ automatic = false } = {}) {
   } else {
     peerConnections = new PeerConnections({
       nodeId: identity.nodeId,
+      publicKey: identity.publicKey,
       signaling: activeSignaling,
       iceServers: networkSettings.iceServers,
     });
@@ -297,7 +394,23 @@ async function connectToSignaling({ automatic = false } = {}) {
 }
 
 async function renderPosts() {
-  const posts = await listOwnPosts(database);
+  const [posts, events, contents] = await Promise.all([
+    listAllPosts(database), listInteractionEvents(database), getAllPostContents(database),
+  ]);
+  const active = activeInteractions(events);
+  const countsByPost = new Map();
+  const repliesByPost = new Map();
+  for (const event of active) {
+    const targetId = event.payload.target_post_id;
+    const counts = countsByPost.get(targetId) ?? { likes: 0, flags: 0 };
+    if (event.type === 'like_event') counts.likes += 1;
+    else if (event.type === 'flag_event') counts.flags += 1;
+    countsByPost.set(targetId, counts);
+  }
+  for (const post of posts) {
+    const parentId = post.payload.answer_to;
+    if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
+  }
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(posts.length);
   elements.emptyPosts.hidden = posts.length > 0;
@@ -311,14 +424,43 @@ async function renderPosts() {
     const timestamp = document.createElement('time');
     timestamp.dateTime = post.payload.created_at;
     timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
+    const author = document.createElement('span');
+    author.className = 'post-author';
     const signed = document.createElement('span');
     signed.className = 'signed-label';
-    signed.textContent = 'Signed by this node';
-    meta.append(timestamp, signed);
+    signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
+    signed.title = post.payload.author;
+    author.append(createIdenticon(post.payload.author), signed);
+    meta.append(timestamp, author);
 
     const body = document.createElement('p');
     body.className = 'post-body';
-    body.textContent = await getPostText(database, post.payload.content_id) ?? '[Post text is unavailable]';
+    body.textContent = contents.get(post.payload.content_id) ?? '[Post text is unavailable]';
+
+    const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, flags: 0 };
+    const replyCount = repliesByPost.get(post.payload.post_id) ?? 0;
+    const localEvent = active.find((event) => event.payload.author === identity.nodeId &&
+      event.payload.target_post_id === post.payload.post_id);
+    const actions = document.createElement('div');
+    actions.className = 'post-actions';
+    const like = document.createElement('button');
+    like.className = 'button button-quiet button-small';
+    like.type = 'button';
+    like.textContent = `${localEvent?.type === 'like_event' ? 'Liked' : 'Like'} · ${counts.likes}`;
+    like.disabled = localEvent?.type === 'like_event';
+    like.addEventListener('click', () => void setInteraction(post.payload.post_id, 'like'));
+    const flag = document.createElement('button');
+    flag.className = 'button button-quiet button-small';
+    flag.type = 'button';
+    flag.textContent = `${localEvent?.type === 'flag_event' ? 'Flagged' : 'Flag'} · ${counts.flags}`;
+    flag.disabled = localEvent?.type === 'flag_event';
+    flag.addEventListener('click', () => void setInteraction(post.payload.post_id, 'flag'));
+    const reply = document.createElement('button');
+    reply.className = 'button button-quiet button-small';
+    reply.type = 'button';
+    reply.textContent = `Reply · ${replyCount}`;
+    reply.addEventListener('click', () => beginReply(post));
+    actions.append(like, flag, reply);
 
     const footer = document.createElement('div');
     footer.className = 'post-footer';
@@ -338,8 +480,42 @@ async function renderPosts() {
     });
     footer.append(postId, copy);
 
-    item.append(meta, body, footer);
+    item.append(meta, body, actions, footer);
     elements.postList.append(item);
+  }
+}
+
+function beginReply(post) {
+  replyTargetId = post.payload.post_id;
+  elements.replyTarget.textContent = replyTargetId;
+  elements.replyContext.hidden = false;
+  elements.text.placeholder = 'Write your reply…';
+  elements.composer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  elements.text.focus();
+}
+
+function cancelReply() {
+  replyTargetId = null;
+  elements.replyContext.hidden = true;
+  elements.text.placeholder = 'What would you like to share?';
+}
+
+async function setInteraction(targetPostId, kind) {
+  try {
+    const events = await listInteractionEvents(database);
+    const stream = events.filter((event) => event.payload.author === identity.nodeId &&
+      event.payload.target_post_id === targetPostId);
+    const currentRevision = Math.max(0, ...stream.map((event) => event.payload.revision));
+    const current = activeInteractions(stream)[0];
+    if (current?.type === `${kind}_event`) return;
+    const signedEvent = await createInteractionEvent(identity, targetPostId, kind, currentRevision + 1);
+    await saveInteractionEvent(database, identity.publicKey, signedEvent);
+    const type = kind === 'like' ? 'LIKE_EVENT' : 'FLAG_EVENT';
+    const delivered = broadcastPeerMessage(type, { event: signedEvent });
+    await renderPosts();
+    report(delivered ? `${kind === 'like' ? 'Like' : 'Flag'} saved and sent to the connected peer.` : `${kind === 'like' ? 'Like' : 'Flag'} saved on this device.`);
+  } catch (error) {
+    report(error.message || 'Could not save this interaction.', true);
   }
 }
 
@@ -459,6 +635,8 @@ elements.createIdentity.addEventListener('click', async () => {
   }
 });
 
+elements.cancelReply.addEventListener('click', cancelReply);
+
 elements.copyNodeId.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(identity.nodeId);
@@ -480,12 +658,14 @@ elements.form.addEventListener('submit', async (event) => {
   const normalizedText = normalizePostText(elements.text.value);
   elements.publish.disabled = true;
   try {
-    const post = await createPost(identity, normalizedText);
+    const post = await createPost(identity, normalizedText, { answerTo: replyTargetId });
     await saveOwnPost(database, post, normalizedText);
+    const delivered = broadcastPeerMessage('POST_DATA', { post, text: normalizedText });
     elements.form.reset();
     elements.text.dispatchEvent(new Event('input'));
+    cancelReply();
     await renderPosts();
-    report('Post saved in this browser. Nothing was transmitted.');
+    report(delivered ? 'Post saved and sent to the connected peer.' : 'Post saved on this device.');
   } catch (error) {
     report(error.message || 'Could not save this post.', true);
     elements.text.dispatchEvent(new Event('input'));

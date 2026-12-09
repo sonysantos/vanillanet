@@ -5,14 +5,19 @@ import { indexedDB } from 'fake-indexeddb';
 import { decryptBackup, encryptBackup } from '../src/backup.js';
 import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
+import { createInteractionEvent } from '../src/events.js';
 import {
   exportLocalBackup,
   getLocalIdentity,
+  listAllPosts,
+  listInteractionEvents,
   getOrCreateLocalIdentity,
   listOwnPosts,
   openLocalDatabase,
   saveLocalIdentity,
   saveOwnPost,
+  saveReceivedPost,
+  saveInteractionEvent,
   importLocalBackup,
 } from '../src/storage.js';
 
@@ -66,6 +71,37 @@ test('exports and restores identity, signed posts, and content idempotently', as
 
     await importLocalBackup(destination.database, serialized, passphrase);
     assert.equal((await listOwnPosts(destination.database)).length, 1);
+  } finally {
+    source.database.close();
+    destination.database.close();
+  }
+});
+
+test('version 2 backup restores received posts and signed interaction history', async () => {
+  const source = await createTestDatabase();
+  const destination = await createTestDatabase();
+  try {
+    const owner = await identityFromSeed(seed);
+    const remoteSeed = Uint8Array.from(seed, (byte) => byte + 8);
+    const remote = await identityFromSeed(remoteSeed);
+    await saveLocalIdentity(source.database, owner);
+    const ownPost = await createPost(owner, 'owner content');
+    await saveOwnPost(source.database, ownPost, 'owner content');
+    const remotePost = await createPost(remote, 'peer content');
+    await saveReceivedPost(source.database, remote.publicKey, remotePost, 'peer content');
+    const flag = await createInteractionEvent(remote, remotePost.payload.post_id, 'flag', 1);
+    await saveInteractionEvent(source.database, remote.publicKey, flag);
+
+    const serialized = await exportLocalBackup(source.database, passphrase);
+    const backup = await decryptBackup(serialized, passphrase);
+    assert.equal(backup.version, 2);
+    await importLocalBackup(destination.database, serialized, passphrase);
+    assert.equal((await listAllPosts(destination.database)).length, 2);
+    assert.equal((await getLocalIdentity(destination.database)).nodeId, owner.nodeId);
+    assert.deepEqual(await listInteractionEvents(destination.database), [flag]);
+    await importLocalBackup(destination.database, serialized, passphrase);
+    assert.equal((await listAllPosts(destination.database)).length, 2);
+    assert.deepEqual(await listInteractionEvents(destination.database), [flag]);
   } finally {
     source.database.close();
     destination.database.close();

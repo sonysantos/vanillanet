@@ -125,6 +125,23 @@ function rejectDuplicateProperties(source) {
   if (state.index !== source.length) throw new TypeError('Message contains trailing data.');
 }
 
+export function parseJsonMessage(data, maxBytes = MAX_SIGNALING_MESSAGE_BYTES) {
+  const bytes = typeof data === 'string'
+    ? encoder.encode(data)
+    : data instanceof Uint8Array
+      ? data
+      : new Uint8Array(data);
+  if (bytes.byteLength > maxBytes) throw new RangeError('Message exceeds its byte limit.');
+  const source = decoder.decode(bytes);
+  rejectDuplicateProperties(source);
+  const message = JSON.parse(source);
+  validateUnicodeTree(message);
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    throw new TypeError('Message must be a JSON object.');
+  }
+  return message;
+}
+
 export function parseSignalingMessage(data, isBinary = false, maxBytes = MAX_SIGNALING_MESSAGE_BYTES) {
   if (isBinary) throw new TypeError('Binary signaling messages are not supported.');
   const bytes = typeof data === 'string'
@@ -135,10 +152,7 @@ export function parseSignalingMessage(data, isBinary = false, maxBytes = MAX_SIG
   if (bytes.byteLength > maxBytes) {
     throw new RangeError('Signaling message exceeds 64 KiB.');
   }
-  const source = decoder.decode(bytes);
-  rejectDuplicateProperties(source);
-  const message = JSON.parse(source);
-  validateUnicodeTree(message);
+  const message = parseJsonMessage(bytes, maxBytes);
   exactKeys(message, ['protocol', 'version', 'type', 'payload'], 'Signaling message');
   if (message.protocol !== SIGNALING_PROTOCOL || message.version !== SIGNALING_VERSION) {
     throw new TypeError('Signaling protocol or version is not supported.');

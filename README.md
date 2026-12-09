@@ -17,8 +17,10 @@ control its content.
 > application can create a node identity, store signed posts in
 > IndexedDB, export/import encrypted local backups, authenticate to a
 > signaling server, and establish a WebRTC DataChannel with another
-> browser. This phase exchanges only connection checks; post exchange
-> and other features remain future work.
+> browser. Connected nodes exchange missing post history and signed
+> like/flag events directly over that channel. Replies are first-class
+> signed posts. Moderation, selective replication, and multi-peer
+> networking remain future work.
 
 ## Run locally
 
@@ -36,9 +38,11 @@ then open the Vite URL in both profiles. Each profile creates and stores
 its identity on first launch, connects to `ws://localhost:8787` with
 server ID `vanilla-local`, discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first. Both
-should show a connected peer after `HELLO`/`PING`/`PONG` checks. The
-connection settings are saved per browser; use the connection panel to
-pause automatic connection or configure another signaling server.
+should show each other's posts and interaction counts after the
+connection and history sync complete. Replies, likes, and flags are
+signed and sent peer to peer. The connection settings are saved per
+browser; use the connection panel to pause automatic connection or
+configure another signaling server.
 
 The signaling process binds to `127.0.0.1` by default. For remote use,
 deploy behind a TLS-terminating proxy that provides WSS, configure its
@@ -59,12 +63,12 @@ The app uses no public STUN/TURN provider by default. Supply a JSON array
 of `RTCIceServer` entries in the connection panel when needed. TURN is a
 relay fallback and may expose traffic metadata to its operator.
 
-The identity and posts remain in each browser's IndexedDB; this phase
-does not send post content to a server or peer. The signaling server
-does see SDP and ICE connection metadata. Use **Backup and restore** to
-download an encrypted copy or restore one. Clearing the browser's site
-data can permanently remove the identity, so keep the backup file and
-its passphrase safe.
+The identity and posts remain in each browser's IndexedDB. Signed posts
+and interaction events are sent directly to connected peers; the
+signaling server sees SDP and ICE connection metadata, not post content.
+Use **Backup and restore** to download an encrypted copy or restore one.
+Clearing the browser's site data can permanently remove the identity,
+so keep the backup file and its passphrase safe.
 
 Run the automated checks with `npm test`; create a production build with
 `npm run build`.

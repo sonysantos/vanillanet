@@ -1,0 +1,55 @@
+import { parseJsonMessage, utf8Length } from './signaling-protocol.js';
+
+export const MAX_PEER_MESSAGE_BYTES = 64 * 1024;
+export const MAX_CATALOG_ITEMS = 256;
+export const MAX_REQUEST_ITEMS = 16;
+const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function exactKeys(value, expected) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const actual = Object.keys(value).sort();
+  const keys = [...expected].sort();
+  return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
+}
+
+export function peerEnvelope(type, payload) {
+  return { protocol: 'vanilla', version: 1, type, payload };
+}
+
+export function parsePeerMessage(data) {
+  const message = parseJsonMessage(data, MAX_PEER_MESSAGE_BYTES);
+  if (!exactKeys(message, ['protocol', 'version', 'type', 'payload']) || message.protocol !== 'vanilla' ||
+    message.version !== 1 || typeof message.type !== 'string' || !message.payload || typeof message.payload !== 'object' ||
+    Array.isArray(message.payload)) throw new TypeError('Peer message envelope is invalid.');
+  const { type, payload } = message;
+  if (type === 'HELLO') {
+    if (!exactKeys(payload, ['node_id', 'public_key']) || !NODE_ID.test(payload.node_id) ||
+      typeof payload.public_key !== 'string' || payload.public_key.length > 128) throw new TypeError('HELLO is invalid.');
+  } else if (type === 'PING' || type === 'PONG') {
+    if (!exactKeys(payload, ['node_id']) || !NODE_ID.test(payload.node_id)) throw new TypeError(`${type} is invalid.`);
+  } else if (type === 'POST_CATALOG' || type === 'EVENT_CATALOG') {
+    if (!exactKeys(payload, ['ids']) || !Array.isArray(payload.ids) || payload.ids.length > MAX_CATALOG_ITEMS ||
+      !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
+  } else if (type === 'POST_REQUEST' || type === 'EVENT_REQUEST') {
+    if (!exactKeys(payload, ['ids']) || !Array.isArray(payload.ids) || payload.ids.length === 0 ||
+      payload.ids.length > MAX_REQUEST_ITEMS || !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
+  } else if (type === 'POST_DATA') {
+    if (!exactKeys(payload, ['post', 'text']) || typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
+      !payload.post || typeof payload.post !== 'object' || Array.isArray(payload.post)) throw new TypeError('POST_DATA is invalid.');
+  } else if (type === 'LIKE_EVENT' || type === 'FLAG_EVENT') {
+    if (!exactKeys(payload, ['event']) || !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||
+      payload.event.type !== (type === 'LIKE_EVENT' ? 'like_event' : 'flag_event')) {
+      throw new TypeError(`${type} is invalid.`);
+    }
+  } else {
+    throw new TypeError('Peer message type is not supported.');
+  }
+  return message;
+}
+
+export function serializePeerMessage(type, payload) {
+  const serialized = JSON.stringify(peerEnvelope(type, payload));
+  if (utf8Length(serialized) > MAX_PEER_MESSAGE_BYTES) throw new RangeError('Peer message exceeds 64 KiB.');
+  return serialized;
+}

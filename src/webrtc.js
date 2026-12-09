@@ -1,22 +1,17 @@
-import { parseSignalingMessage, signalingEnvelope, utf8Length } from './signaling-protocol.js';
-
-function exactKeys(value, expected) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
-  const keys = [...expected].sort();
-  return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
-}
+import { deriveNodeId } from './identity.js';
+import { parsePeerMessage, serializePeerMessage } from './peer-protocol.js';
 
 function validNodeId(value) {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/u.test(value);
 }
 
 export class PeerConnections extends EventTarget {
-  constructor({ nodeId, signaling, iceServers = [] }) {
+  constructor({ nodeId, publicKey, signaling, iceServers = [] }) {
     super();
     if (!validNodeId(nodeId)) throw new TypeError('Local node ID is invalid.');
     if (!Array.isArray(iceServers) || iceServers.length > 8) throw new TypeError('At most 8 ICE server entries are allowed.');
     this.nodeId = nodeId;
+    this.publicKey = publicKey;
     this.signaling = null;
     this.iceServers = iceServers;
     this.peers = new Map();
@@ -52,6 +47,21 @@ export class PeerConnections extends EventTarget {
     this.#emitState(nodeId, 'connecting');
   }
 
+  sendMessage(nodeId, type, payload) {
+    const connection = this.peers.get(nodeId);
+    if (!connection || connection.channel?.readyState !== 'open') {
+      throw new Error('Peer DataChannel is not ready.');
+    }
+    const data = serializePeerMessage(type, payload);
+    const bytes = new TextEncoder().encode(data).byteLength;
+    if (connection.queuedBytes + connection.channel.bufferedAmount + bytes > 256 * 1024) {
+      throw new Error('Peer DataChannel outbound queue is full.');
+    }
+    connection.outbound.push({ data, bytes });
+    connection.queuedBytes += bytes;
+    this.#drain(connection);
+  }
+
   close() {
     this.signaling?.removeEventListener('signal', this.onSignal);
     for (const [nodeId, connection] of this.peers) {
@@ -74,6 +84,10 @@ export class PeerConnections extends EventTarget {
       remoteDescriptionSet: false,
       ignoreOffer: false,
       makingOffer: false,
+      remotePublicKey: null,
+      outbound: [],
+      queuedBytes: 0,
+      inboundWindow: { start: Date.now(), count: 0 },
       polite: nodeId > this.nodeId,
       timeout: setTimeout(() => {
         if (peer.connectionState !== 'connected') {
@@ -121,32 +135,36 @@ export class PeerConnections extends EventTarget {
   #bindChannel(connection, channel) {
     const nodeId = [...this.peers].find(([, value]) => value === connection)?.[0];
     channel.onopen = () => {
-      channel.send(JSON.stringify(signalingEnvelope('HELLO', { node_id: this.nodeId })));
+      channel.bufferedAmountLowThreshold = 64 * 1024;
+      channel.onbufferedamountlow = () => this.#drain(connection);
+      channel.send(serializePeerMessage('HELLO', { node_id: this.nodeId, public_key: this.publicKey }));
       this.#emitState(nodeId, 'connected');
     };
-    channel.onmessage = (event) => {
+    channel.onmessage = async (event) => {
       try {
-        if (typeof event.data !== 'string' || utf8Length(event.data) > 4 * 1024) {
-          throw new TypeError('Peer message is binary or exceeds 4 KiB.');
-        }
-        const message = parseSignalingMessage(event.data);
-        if (!exactKeys(message, ['protocol', 'version', 'type', 'payload']) ||
-          message.protocol !== 'vanilla' || message.version !== 1 || !exactKeys(message.payload, ['node_id']) ||
-          !validNodeId(message.payload.node_id)) {
-          throw new TypeError('Peer message is invalid.');
-        }
+        if (typeof event.data !== 'string') throw new TypeError('Peer messages must be text.');
+        const message = parsePeerMessage(event.data);
+        const now = Date.now();
+        if (now - connection.inboundWindow.start >= 1000) connection.inboundWindow = { start: now, count: 0 };
+        connection.inboundWindow.count += 1;
+        if (connection.inboundWindow.count > 200) throw new RangeError('Peer message rate limit exceeded.');
         if (message.type === 'HELLO') {
-          if (message.payload.node_id !== nodeId) throw new TypeError('Peer message identity does not match the signaling sender.');
-          channel.send(JSON.stringify(signalingEnvelope('PING', { node_id: this.nodeId })));
-          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'HELLO' } }));
+          if (message.payload.node_id !== nodeId || await deriveNodeId(message.payload.public_key) !== nodeId) {
+            throw new TypeError('Peer HELLO identity does not match the signaling sender.');
+          }
+          connection.remotePublicKey = message.payload.public_key;
+          channel.send(serializePeerMessage('PING', { node_id: this.nodeId }));
+          this.#drain(connection);
+          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'HELLO', publicKey: connection.remotePublicKey } }));
         } else if (message.type === 'PING') {
-          if (message.payload.node_id !== nodeId) throw new TypeError('Peer message identity does not match the signaling sender.');
-          channel.send(JSON.stringify(signalingEnvelope('PONG', { node_id: this.nodeId })));
+          if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
+          channel.send(serializePeerMessage('PONG', { node_id: this.nodeId }));
         } else if (message.type === 'PONG') {
-          if (message.payload.node_id !== nodeId) throw new TypeError('Peer message identity does not match the signaling sender.');
+          if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
           this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'PONG' } }));
         } else {
-          throw new TypeError('Peer message type is not supported in this phase.');
+          if (!connection.remotePublicKey) throw new TypeError('Peer must authenticate with HELLO first.');
+          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, publicKey: connection.remotePublicKey, message } }));
         }
       } catch {
         channel.close();
@@ -158,6 +176,18 @@ export class PeerConnections extends EventTarget {
       this.#emitState(nodeId, 'closed');
     };
     channel.onerror = () => this.#emitState(nodeId, 'failed', 'DataChannel failed.');
+  }
+
+  #drain(connection) {
+    const channel = connection.channel;
+    if (channel?.readyState !== 'open' || !connection.remotePublicKey) return;
+    while (connection.outbound.length > 0) {
+      const next = connection.outbound[0];
+      if (channel.bufferedAmount + next.bytes > 256 * 1024) break;
+      connection.outbound.shift();
+      connection.queuedBytes -= next.bytes;
+      channel.send(next.data);
+    }
   }
 
   async #receiveSignal({ from_node_id: nodeId, kind, data }) {

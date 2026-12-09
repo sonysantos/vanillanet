@@ -50,3 +50,12 @@ test('rejects empty posts and text above the 255-code-point limit', async () => 
   await assert.rejects(createPost(identity, '😀'.repeat(256)), /at most 255/u);
   await assert.rejects(createPost(identity, 17), /must be a string/u);
 });
+
+test('creates signed replies with a canonical target post ID', async () => {
+  const identity = await identityFromSeed(seed);
+  const reply = await createPost(identity, 'reply', { answerTo: 'C9E1F675-F0E1-4F25-A2DF-6B44D43EA108' });
+  assert.equal(reply.payload.answer_to, 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108');
+  assert.equal(await verifyEnvelope(identity.publicKey, reply), true);
+  await assert.rejects(createPost(identity, 'reply', { answerTo: 'not-a-post-id' }), /Reply target/u);
+  await assert.rejects(createPost(identity, 'self reply', { postId: 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108', answerTo: 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108' }), /cannot reply to itself/u);
+});

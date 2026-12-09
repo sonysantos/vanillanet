@@ -3,7 +3,7 @@ import { CID } from 'multiformats/cid';
 import * as raw from 'multiformats/codecs/raw';
 import { sha256 } from 'multiformats/hashes/sha2';
 
-import { signEnvelope, verifyEnvelope } from './identity.js';
+import { deriveNodeId, signEnvelope, verifyEnvelope } from './identity.js';
 
 const MAX_POST_CODE_POINTS = 255;
 const encoder = new TextEncoder();
@@ -26,7 +26,11 @@ export async function contentIdForText(text) {
   return CID.createV1(raw.code, digest).toString(base32);
 }
 
-export async function createPost(identity, text, { createdAt = new Date().toISOString(), postId = globalThis.crypto.randomUUID() } = {}) {
+export async function createPost(identity, text, {
+  createdAt = new Date().toISOString(),
+  postId = globalThis.crypto.randomUUID(),
+  answerTo = null,
+} = {}) {
   const normalizedText = normalizePostText(text);
   if (normalizedText.length === 0) {
     throw new TypeError('Post text must not be empty.');
@@ -42,6 +46,12 @@ export async function createPost(identity, text, { createdAt = new Date().toISOS
   if (typeof postId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(postId)) {
     throw new TypeError('Post ID must be a UUIDv4.');
   }
+  if (answerTo !== null && (typeof answerTo !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(answerTo))) {
+    throw new TypeError('Reply target must be a post UUIDv4.');
+  }
+  if (answerTo !== null && answerTo.toLowerCase() === postId.toLowerCase()) {
+    throw new TypeError('A post cannot reply to itself.');
+  }
 
   const contentId = await contentIdForText(normalizedText);
   return signEnvelope(identity, {
@@ -53,12 +63,12 @@ export async function createPost(identity, text, { createdAt = new Date().toISOS
       content_id: contentId,
       author: identity.nodeId,
       created_at: new Date(createdAt).toISOString(),
-      answer_to: null,
+      answer_to: answerTo?.toLowerCase() ?? null,
     },
   });
 }
 
-export async function validateOwnPost(identity, signedPost, text) {
+export async function validatePost(publicKey, signedPost, text) {
   const expectedPayloadKeys = ['answer_to', 'author', 'content_id', 'created_at', 'post_id'];
   const payloadKeys = Object.keys(signedPost?.payload ?? {}).sort();
   if (
@@ -67,10 +77,13 @@ export async function validateOwnPost(identity, signedPost, text) {
     signedPost?.type !== 'post' ||
     payloadKeys.length !== expectedPayloadKeys.length ||
     payloadKeys.some((key, index) => key !== expectedPayloadKeys[index]) ||
-    signedPost?.payload?.author !== identity.nodeId ||
-    signedPost?.payload?.answer_to !== null ||
+    typeof signedPost?.payload?.author !== 'string' || !/^sha256:[0-9a-f]{64}$/u.test(signedPost.payload.author) ||
+    !(signedPost?.payload?.answer_to === null || (typeof signedPost?.payload?.answer_to === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(signedPost.payload.answer_to) &&
+      signedPost.payload.answer_to === signedPost.payload.answer_to.toLowerCase())) ||
     typeof signedPost?.payload?.post_id !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(signedPost.payload.post_id) ||
+    signedPost.payload.post_id !== signedPost.payload.post_id.toLowerCase() ||
     typeof signedPost?.payload?.content_id !== 'string'
   ) {
     return false;
@@ -89,8 +102,14 @@ export async function validateOwnPost(identity, signedPost, text) {
       Array.from(normalizedText).length > MAX_POST_CODE_POINTS
     ) return false;
     if (await contentIdForText(normalizedText) !== signedPost.payload.content_id) return false;
-    return await verifyEnvelope(identity.publicKey, signedPost);
+    if (await deriveNodeId(publicKey) !== signedPost.payload.author) return false;
+    return await verifyEnvelope(publicKey, signedPost);
   } catch {
     return false;
   }
+}
+
+export async function validateOwnPost(identity, signedPost, text) {
+  return signedPost?.payload?.author === identity.nodeId &&
+    validatePost(identity.publicKey, signedPost, text);
 }

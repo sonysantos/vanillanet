@@ -217,6 +217,11 @@ and network state. The application should request persistent storage
 when supported (`navigator.storage.persist()`), without assuming this
 prevents the browser or user from deleting data.
 
+The Phase 3 client stores received posts and interaction events locally
+and deduplicates them by their signed IDs. Received posts and events are
+limited to 10,000 records each per browser profile. Received text is
+kept separately from the local node's own content.
+
 On first launch, a browser without an identity creates one locally
 without a setup click. The generated key stays in that browser's
 IndexedDB; opening the same profile reuses it. The app uses the saved
@@ -273,12 +278,13 @@ explicit and safe. The format must allow indexes to be rebuilt from
 records, avoiding reliance on serialized indexes as the sole source of
 truth.
 
-The initial browser implementation includes the local identity and its
-own posts and content in an encrypted backup. Import may restore that
-identity into an empty browser or merge records when the same identity is
-already present. It must not replace a different local identity or
-overwrite conflicting records. All posts and content IDs are validated
-before any database changes are applied.
+Encrypted backup version 2 includes the local identity, owned and
+received posts and text, signed interaction events, and peer public keys
+needed to verify those records. The importer continues to accept version
+1 backups. Import may restore the identity into an empty browser or
+merge records when the same identity is already present. It must not
+replace a different established identity or overwrite conflicting
+records. All records are validated before database changes are applied.
 
 ## 7. Interests and filters
 
@@ -579,6 +585,22 @@ Suggested initial types:
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
 
+Phase 3 peer messages use a strict version-1 JSON envelope over the
+WebRTC DataChannel. `HELLO` contains `node_id` and `public_key`; the
+receiver derives the ID from the key and requires it to match the
+signaling-authenticated peer. After that check, peers exchange batches
+of up to 256 post IDs with `POST_CATALOG` and event IDs with
+`EVENT_CATALOG`. Each requests missing IDs in `POST_REQUEST` or
+`EVENT_REQUEST` batches of up to 16. The client automatically requests
+all missing history in this phase. `POST_DATA` carries a signed post and
+its text; `LIKE_EVENT` and `FLAG_EVENT` carry the signed event. Posts,
+text, and events travel directly over the DataChannel and never through
+the signaling server. Duplicate IDs with identical records are ignored;
+conflicting records are rejected. WebRTC messages are limited to 64
+KiB, outbound buffering to 256 KiB, and inbound messages to 200 per
+second per connection. History synchronization is paced; the client
+offers up to 10,000 records of each kind.
+
 Gossip may propagate announcements, posts, and interaction events, with
 deduplication by ID, hop limits, size limits, and rate control. Do not
 implement unlimited propagation. Catalogs must be exchanged before full
@@ -626,6 +648,16 @@ prevent a node identity copied to multiple devices from producing
 competing updates, but all nodes can converge on the same selected event
 once they have received the same event set. Revisit if real-world
 testing exposes problems.
+
+Like and flag records are signed envelopes named `like_event` and
+`flag_event`. Both payloads contain `event_id` (UUIDv4),
+`target_post_id`, `author`, positive safe-integer `revision`, and
+`created_at` (UTC RFC 3339). A flag also contains a `category` from the
+initial set `hate_speech`, `misinformation`, `spam`, `harassment`,
+`illegal_content`, or `other`. Each author has one stream per target
+post across both event types. Clicking the already active choice is a
+no-op; switching choice creates a higher-revision signed event. Counts
+include only the selected latest event for each author and target.
 
 ## 12. Propagation and local moderation
 
@@ -783,15 +815,16 @@ time; multiple-neighbor management belongs to Phase 4.
 ### Phase 3 --- Content and events
 
 -   Versioned protocol.
--   Post, request, and receive text.
--   Signed likes, flags, and replies.
--   Deduplication and approximate local counts.
+-   Exchange post/event ID catalogs, request missing history, and
+    receive text directly over WebRTC.
+-   Signed likes, flags, and first-class reply posts.
+-   Deduplication and approximate local counts; event revisions resolve
+    concurrent updates as described in Section 11.4.
 
 ### Phase 4 --- Multiple neighbors
 
 -   Connection limit.
--   Post catalog.
--   Selective requests.
+-   Selective requests from catalogs across multiple neighbors.
 -   Bounded replication and gossip.
 -   Reserve neighbor candidates.
 
@@ -865,7 +898,7 @@ through protocol versioning.
 -   **Replies:** first-class posts with an `answer_to` reference.
 -   **Identity loss:** loss of the private seed means permanent loss of
     that identity; the user is responsible for secure backups.
--   **Encrypted local backup v1:** JSON container `vanilla-backup`,
+-   **Encrypted local backup:** JSON container `vanilla-backup`,
     version 1; Argon2id13 with opslimit 2 and memlimit 67,108,864 bytes;
     XSalsa20-Poly1305 via libsodium `crypto_secretbox_easy`; a fresh
     16-byte salt and 24-byte nonce per export; Base64url without padding
@@ -876,8 +909,11 @@ through protocol versioning.
     signatures and content IDs, and merges without replacing a different
     established local identity or conflicting records. A newly
     auto-created identity may be replaced by a restored backup only
-    while it has no local posts or content; the check and replacement
-    occur atomically.
+    while it has no local posts, received posts, or events; the check and
+    replacement occur atomically. Export version 2 includes owned and
+    received posts, their text, signed interaction history, and peer
+    public keys needed to verify received records. Version 1 remains
+    importable.
 -   **Concurrent like/flag updates:** use a per-author/per-target
     revision number; highest revision wins, with lexicographically
     greatest event ID as deterministic tie-breaker. Keep superseded

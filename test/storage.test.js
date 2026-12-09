@@ -4,6 +4,7 @@ import { indexedDB } from 'fake-indexeddb';
 
 import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
+import { createInteractionEvent } from '../src/events.js';
 import {
   getLocalIdentity,
   getLocalIdentityRecord,
@@ -11,12 +12,17 @@ import {
   getNodeSettings,
   getOrCreateLocalIdentity,
   getPostText,
+  getPostRecord,
+  listAllPosts,
+  listInteractionEvents,
   listOwnPosts,
   openLocalDatabase,
   saveLocalIdentity,
   saveNetworkSettings,
   saveNodeSettings,
   saveOwnPost,
+  saveReceivedPost,
+  saveInteractionEvent,
 } from '../src/storage.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
@@ -115,6 +121,44 @@ test('persists signed posts and deduplicates text content by content ID', async 
     const posts = await listOwnPosts(database);
     assert.deepEqual(posts.map((post) => post.payload.post_id), [second.payload.post_id, first.payload.post_id]);
     assert.equal(await getPostText(database, first.payload.content_id), 'same text');
+  } finally {
+    database.close();
+  }
+});
+
+test('validates, stores, and deduplicates received posts and signed events', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const author = await identityFromSeed(seed);
+    const reply = await createPost(author, 'arrived over the peer link', { answerTo: 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108' });
+    await saveReceivedPost(database, author.publicKey, reply, 'arrived over the peer link');
+    await saveReceivedPost(database, author.publicKey, reply, 'arrived over the peer link');
+    assert.equal((await listAllPosts(database)).length, 1);
+    assert.deepEqual(await getPostRecord(database, reply.payload.post_id), { post: reply, text: 'arrived over the peer link' });
+    await assert.rejects(saveReceivedPost(database, author.publicKey, reply, 'tampered text'), /signature or content/u);
+
+    const event = await createInteractionEvent(author, reply.payload.post_id, 'like', 1);
+    await saveInteractionEvent(database, author.publicKey, event);
+    await saveInteractionEvent(database, author.publicKey, event);
+    assert.deepEqual(await listInteractionEvents(database), [event]);
+  } finally {
+    database.close();
+  }
+});
+
+test('rejects a received post ID that conflicts with the local node history', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await identityFromSeed(seed);
+    const remoteSeed = Uint8Array.from(seed, (byte) => byte + 3);
+    const remote = await identityFromSeed(remoteSeed);
+    await saveLocalIdentity(database, owner);
+    const id = 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108';
+    const ownPost = await createPost(owner, 'local', { postId: id });
+    const remotePost = await createPost(remote, 'remote', { postId: id });
+    await saveOwnPost(database, ownPost, 'local');
+    await assert.rejects(saveReceivedPost(database, remote.publicKey, remotePost, 'remote'), /conflicts with an existing local post/u);
+    assert.deepEqual(await listAllPosts(database), [ownPost]);
   } finally {
     database.close();
   }
