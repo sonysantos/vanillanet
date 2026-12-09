@@ -402,6 +402,10 @@ export async function getInteractionEvent(database, eventId) {
   return requestResult(database.transaction('events').objectStore('events').get(eventId));
 }
 
+export async function getPeerIdentity(database, nodeId) {
+  return requestResult(database.transaction('peer-identities').objectStore('peer-identities').get(nodeId));
+}
+
 export async function listPeerIdentities(database) {
   return requestResult(database.transaction('peer-identities').objectStore('peer-identities').getAll());
 }

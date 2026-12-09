@@ -35,7 +35,9 @@ export function parsePeerMessage(data) {
     if (!exactKeys(payload, ['ids']) || !Array.isArray(payload.ids) || payload.ids.length === 0 ||
       payload.ids.length > MAX_REQUEST_ITEMS || !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
   } else if (type === 'POST_DATA') {
-    if (!exactKeys(payload, ['post', 'text']) || typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
+    const validKeys = exactKeys(payload, ['post', 'text']) || exactKeys(payload, ['post', 'text', 'public_key']);
+    if (!validKeys || typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
+      (payload.public_key !== undefined && (typeof payload.public_key !== 'string' || payload.public_key.length > 128)) ||
       !payload.post || typeof payload.post !== 'object' || Array.isArray(payload.post)) throw new TypeError('POST_DATA is invalid.');
   } else if (type === 'LIKE_EVENT' || type === 'FLAG_EVENT') {
     if (!exactKeys(payload, ['event']) || !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||

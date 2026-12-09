@@ -593,7 +593,10 @@ of up to 256 post IDs with `POST_CATALOG` and event IDs with
 `EVENT_CATALOG`. Each requests missing IDs in `POST_REQUEST` or
 `EVENT_REQUEST` batches of up to 16. The client automatically requests
 all missing history in this phase. `POST_DATA` carries a signed post and
-its text; `LIKE_EVENT` and `FLAG_EVENT` carry the signed event. Posts,
+its text. When relaying a received post, it also carries the original
+author's public key; receivers derive the author node ID from that key
+before verifying the post signature. `LIKE_EVENT` and `FLAG_EVENT` carry
+the signed event. Posts,
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64

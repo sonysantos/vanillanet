@@ -1,4 +1,4 @@
-import { createIdentity } from './identity.js';
+import { createIdentity, deriveNodeId } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
 import { createIdenticon } from './identicon.js';
 import { activeInteractions, createInteractionEvent } from './events.js';
@@ -19,6 +19,7 @@ import {
   saveNodeSettings,
   getPostRecord,
   getInteractionEvent,
+  getPeerIdentity,
   listAllPosts,
   listInteractionEvents,
   saveInteractionEvent,
@@ -65,6 +66,8 @@ const elements = {
   characterCount: document.querySelector('#character-count'),
   publish: document.querySelector('#publish-post'),
   postsPanel: document.querySelector('#posts-panel'),
+  postNotFound: document.querySelector('#post-not-found'),
+  postNotFoundId: document.querySelector('#post-not-found-id'),
   postCount: document.querySelector('#post-count'),
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
@@ -89,6 +92,18 @@ let automaticConnectionEnabled = true;
 let peerAttemptPending = false;
 const peerStates = new Map();
 const peerRetryAfter = new Map();
+const routePostId = (() => {
+  const match = window.location.pathname.match(/^\/posts\/([^/]+)\/?$/u);
+  if (!match) return null;
+  try {
+    const id = decodeURIComponent(match[1]);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)
+      ? id.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+})();
+let postLookup = null;
 
 function report(message, isError = false) {
   elements.status.textContent = message;
@@ -296,7 +311,14 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   } else if (message.type === 'POST_REQUEST') {
     for (const id of ids) {
       const record = await getPostRecord(database, id);
-      if (record?.text !== null && record?.post) peerConnections.sendMessage(nodeId, 'POST_DATA', record);
+      if (record?.text !== null && record?.post) {
+        const author = record.post.payload.author;
+        const authorIdentity = author === identity.nodeId ? identity : await getPeerIdentity(database, author);
+        if (authorIdentity?.publicKey) {
+          const payload = { ...record, public_key: authorIdentity.publicKey };
+          peerConnections.sendMessage(nodeId, 'POST_DATA', payload);
+        }
+      }
     }
   } else if (message.type === 'EVENT_REQUEST') {
     for (const id of ids) {
@@ -304,8 +326,16 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       if (event) peerConnections.sendMessage(nodeId, event.type === 'like_event' ? 'LIKE_EVENT' : 'FLAG_EVENT', { event });
     }
   } else if (message.type === 'POST_DATA') {
-    if (message.payload.post.payload?.author !== nodeId) throw new TypeError('Post author does not match the authenticated peer.');
-    await saveReceivedPost(database, publicKey, message.payload.post, message.payload.text);
+    const author = message.payload.post.payload?.author;
+    const authorPublicKey = message.payload.public_key ?? (author === nodeId ? publicKey : null);
+    if (!authorPublicKey || await deriveNodeId(authorPublicKey) !== author) {
+      throw new TypeError('Post author key does not match the signed post.');
+    }
+    await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
+    if (postLookup?.id === message.payload.post.payload.post_id) {
+      postLookup.resolve(true);
+      postLookup = null;
+    }
     await renderPosts();
   } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT') {
     if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
@@ -411,11 +441,22 @@ async function renderPosts() {
     const parentId = post.payload.answer_to;
     if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
   }
+  const visiblePosts = routePostId ? posts.filter((post) => post.payload.post_id === routePostId) : posts;
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(posts.length);
-  elements.emptyPosts.hidden = posts.length > 0;
+  elements.emptyPosts.hidden = posts.length > 0 || Boolean(routePostId);
+  elements.postNotFound.hidden = true;
+  if (routePostId) {
+    elements.composer.hidden = true;
+    elements.postsPanel.hidden = false;
+    elements.postsPanel.querySelector('.section-heading').hidden = true;
+    elements.postList.hidden = false;
+  } else {
+    elements.postsPanel.querySelector('.section-heading').hidden = false;
+    elements.postList.hidden = false;
+  }
 
-  for (const post of posts) {
+  for (const post of visiblePosts) {
     const item = document.createElement('li');
     item.className = 'post-card';
 
@@ -464,8 +505,10 @@ async function renderPosts() {
 
     const footer = document.createElement('div');
     footer.className = 'post-footer';
-    const postId = document.createElement('code');
+    const postId = document.createElement('a');
+    postId.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
     postId.textContent = post.payload.post_id;
+    postId.title = 'Open this post';
     const copy = document.createElement('button');
     copy.className = 'button button-quiet button-small';
     copy.type = 'button';
@@ -483,6 +526,65 @@ async function renderPosts() {
     item.append(meta, body, actions, footer);
     elements.postList.append(item);
   }
+}
+
+async function loadPostRoute() {
+  if (routePostId === null) return;
+  document.title = routePostId ? 'Post | Vanilla' : 'Post not found | Vanilla';
+  elements.composer.hidden = true;
+  elements.postsPanel.hidden = false;
+  elements.postsPanel.querySelector('.section-heading').hidden = true;
+  if (!routePostId) {
+    showPostNotFound('This post ID is not valid.');
+    return;
+  }
+  const local = await getPostRecord(database, routePostId);
+  if (local?.post && local.text !== null) {
+    await renderPosts();
+    return;
+  }
+  if (!(peerConnections?.peers.size) && (!networkSettings.autoConnect || !automaticConnectionEnabled)) {
+    showPostNotFound('This post was not found on this device, and network search is paused.');
+    return;
+  }
+
+  report('Searching connected nodes for this post…');
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline && ![...peerStates.values()].includes('connected')) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const peerIds = [...peerStates]
+    .filter(([, state]) => state === 'connected')
+    .map(([nodeId]) => nodeId);
+  if (!peerIds.length) {
+    showPostNotFound('The post was not found on this device or among connected nodes.');
+    return;
+  }
+
+  let resolveFound;
+  const found = new Promise((resolve) => { resolveFound = resolve; });
+  postLookup = { id: routePostId, resolve: resolveFound };
+  const lookupTimeout = setTimeout(() => {
+    if (postLookup?.id === routePostId) postLookup = null;
+    resolveFound(false);
+  }, 8_000);
+  for (const nodeId of peerIds) {
+    try { peerConnections.sendMessage(nodeId, 'POST_REQUEST', { ids: [routePostId] }); } catch {}
+  }
+  const wasFound = await found;
+  clearTimeout(lookupTimeout);
+  if (wasFound) return;
+  showPostNotFound('The post was not found on this device or among connected nodes.');
+}
+
+function showPostNotFound(message) {
+  document.title = 'Post not found | Vanilla';
+  elements.postList.hidden = true;
+  elements.postNotFound.hidden = false;
+  elements.postNotFoundId.textContent = routePostId || 'invalid ID';
+  elements.postNotFound.querySelector('#post-not-found-message').textContent = message;
+  elements.postCount.textContent = '404';
+  report('Post not found.', true);
 }
 
 function beginReply(post) {
@@ -543,6 +645,7 @@ async function initialize() {
     automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
     await renderPosts();
+    void loadPostRoute();
     if (networkSettings.autoConnect) {
       report('Your local node is ready. Connecting to its signaling server…');
       void connectToSignaling({ automatic: true });
