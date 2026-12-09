@@ -9,145 +9,60 @@
   </head>
   <body>
     <main class="page-shell">
-      <header class="site-header">
-        <a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a>
-        <span class="local-badge"><span class="status-dot"></span>Local node</span>
-      </header>
-
-      <section class="intro" aria-labelledby="page-title">
-        <p class="eyebrow">A small, independent presence</p>
-        <h1 id="page-title">Your node, your words.</h1>
-        <p class="intro-copy">Write short posts and keep them on this device. Your node identity and posts stay in this browser.</p>
-      </section>
-
+      <header class="site-header"><div class="header-brand"><button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu">☰</button><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
+      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts and keep them on this device. Your node identity and posts stay in this browser.</p></section>
       <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
 
-      <section id="identity-setup" class="panel setup-panel" aria-labelledby="setup-title" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">First step</p>
-            <h2 id="setup-title">Create a node identity</h2>
-          </div>
-          <span class="step-number">01</span>
-        </div>
-        <p>This creates a cryptographic identity for this browser. There is no account recovery, so create an encrypted backup after setting up your node.</p>
-        <button id="create-identity" class="button button-primary" type="button">Create local identity <span aria-hidden="true">↗</span></button>
-      </section>
+      <div class="workspace">
+        <section class="feed-column" aria-label="Posts">
+          <section id="composer-panel" class="panel composer-panel" aria-labelledby="composer-title" hidden>
+            <div class="panel-heading"><div><p class="eyebrow">Write locally</p><h2 id="composer-title">A new post</h2></div></div>
+            <form id="post-form"><label class="visually-hidden" for="post-text">Post text</label><textarea id="post-text" name="text" rows="4" placeholder="What would you like to share?" required></textarea><div class="composer-footer"><span id="character-count" class="character-count">0 / 255 code points</span><button id="publish-post" class="button button-primary" type="submit" disabled>Publish on this device</button></div></form>
+          </section>
+          <section id="posts-panel" class="posts-section" aria-labelledby="posts-title" hidden>
+            <div class="section-heading"><div><p class="eyebrow">Stored in this browser</p><h2 id="posts-title">Your posts <span id="post-count" class="count-pill">0</span></h2></div></div>
+            <div id="empty-posts" class="empty-state"><span class="empty-mark" aria-hidden="true">✳</span><p>Your first post will appear here.</p></div><ol id="post-list" class="post-list" aria-live="polite"></ol>
+          </section>
+        </section>
 
-      <section id="backup-panel" class="panel backup-panel" aria-labelledby="backup-title" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Local data</p>
-            <h2 id="backup-title">Backup and restore</h2>
-          </div>
-          <span class="step-number">↗</span>
-        </div>
-        <p class="backup-note">Backups include your private identity key and local posts. Choose a strong passphrase and keep it separate from the backup file. Losing the passphrase means the backup cannot be restored.</p>
-        <form id="export-form" class="backup-form" hidden>
-          <label for="export-passphrase">Passphrase for the new backup</label>
-          <div class="backup-controls">
-            <input id="export-passphrase" type="password" autocomplete="off" required />
-            <button id="export-backup" class="button button-primary" type="submit">Download encrypted backup</button>
-          </div>
-        </form>
-        <form id="import-form" class="backup-form">
-          <label for="import-file">Restore from a backup file</label>
-          <input id="import-file" type="file" accept=".json,application/json" required />
-          <div class="backup-controls">
-            <input id="import-passphrase" type="password" autocomplete="off" placeholder="Backup passphrase" required />
-            <button id="import-backup" class="button button-quiet" type="submit">Restore backup</button>
-          </div>
-          <p class="quiet-note">Restore merges posts for the same identity. It will not replace a different identity or overwrite conflicting records.</p>
-        </form>
-      </section>
-
-      <section id="node-panel" class="panel node-panel" aria-labelledby="node-title" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">This browser</p>
-            <h2 id="node-title">Node identity</h2>
-          </div>
-          <span class="step-number">01</span>
-        </div>
-        <div class="node-id-row">
-          <code id="node-id"></code>
-          <button id="copy-node-id" class="button button-quiet" type="button">Copy</button>
-        </div>
-        <p class="quiet-note">Keep this browser's data safe. Clearing site data can permanently remove the identity.</p>
-      </section>
-
-      <section id="network-panel" class="panel network-panel" aria-labelledby="network-title" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Connection setup</p>
-            <h2 id="network-title">Find another node</h2>
-          </div>
-          <span class="step-number">04</span>
-        </div>
-        <p class="quiet-note">The signaling server sees connection setup metadata, including SDP and ICE candidates. Posts remain local in this phase.</p>
-        <form id="signaling-form" class="network-form">
-          <label for="signaling-url">WebSocket server</label>
-          <div class="network-controls">
-            <input id="signaling-url" type="url" value="ws://localhost:8787" required />
-            <input id="signaling-server-id" type="text" value="vanilla-local" maxlength="128" aria-label="Signaling server ID" placeholder="Server ID" required />
-            <button id="signaling-connect" class="button button-primary" type="submit">Connect</button>
-            <button id="signaling-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button>
-          </div>
-          <label for="ice-servers">Optional STUN/TURN configuration (JSON)</label>
-          <textarea id="ice-servers" rows="2" spellcheck="false" placeholder='[{"urls":"stun:stun.example.net:3478"}]'></textarea>
-        </form>
-        <div class="network-columns">
-          <div>
-            <h3>Available nodes</h3>
-            <p id="signaling-status" class="quiet-note">Not connected to a signaling server.</p>
-            <ul id="available-nodes" class="network-list"></ul>
-          </div>
-          <div>
-            <h3>Peer connections</h3>
-            <ul id="peer-connections" class="network-list"></ul>
-          </div>
-        </div>
-      </section>
-
-      <section id="composer-panel" class="panel composer-panel" aria-labelledby="composer-title" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Write locally</p>
-            <h2 id="composer-title">A new post</h2>
-          </div>
-          <span class="step-number">02</span>
-        </div>
-        <form id="post-form">
-          <label class="visually-hidden" for="post-text">Post text</label>
-          <textarea id="post-text" name="text" rows="4" placeholder="What would you like to share?" required></textarea>
-          <div class="composer-footer">
-            <span id="character-count" class="character-count">0 / 255 code points</span>
-            <button id="publish-post" class="button button-primary" type="submit" disabled>Publish on this device <span aria-hidden="true">↗</span></button>
-          </div>
-        </form>
-      </section>
-
-      <section id="posts-panel" class="posts-section" aria-labelledby="posts-title" hidden>
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">Stored in this browser</p>
-            <h2 id="posts-title">Your posts <span id="post-count" class="count-pill">0</span></h2>
-          </div>
-          <span class="step-number">03</span>
-        </div>
-        <div id="empty-posts" class="empty-state">
-          <span class="empty-mark" aria-hidden="true">✳</span>
-          <p>Your first post will appear here.</p>
-        </div>
-        <ol id="post-list" class="post-list" aria-live="polite"></ol>
-      </section>
-
-      <footer class="site-footer">
-        <span>Vanilla is an experiment in local-first, distributed publishing.</span>
-        <span>Signaling carries connection setup only; post exchange comes in a later phase.</span>
-      </footer>
+      </div>
+      <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><span>Signaling carries connection setup only; post exchange comes in a later phase.</span></footer>
     </main>
-
+    <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close node menu" hidden></button>
+    <aside id="technical-sidebar" class="technical-sidebar" aria-label="Node settings and tools" aria-hidden="true" inert>
+          <details class="sidebar-group"><summary>Node settings</summary><div class="sidebar-content">
+            <p class="quiet-note">Local preferences. Some affect features planned for later phases.</p>
+            <label class="range-setting" for="max-connections">Maximum connections <output id="max-connections-value">10</output><input id="max-connections" type="range" min="1" max="50" step="1" value="10" /></label>
+            <label class="range-setting" for="affinity-share">Affinity share <output id="affinity-share-value">70%</output><input id="affinity-share" type="range" min="0" max="100" step="1" value="70" /><span>Exploration share <output id="exploration-share-value">30%</output></span></label>
+            <h3>Retention score weights</h3>
+            <label class="range-setting" for="retention-age-weight">Age <output id="retention-age-weight-value">40%</output><input id="retention-age-weight" type="range" min="0" max="100" step="1" value="40" /></label>
+            <label class="range-setting" for="retention-likes-weight">Likes <output id="retention-likes-weight-value">25%</output><input id="retention-likes-weight" type="range" min="0" max="100" step="1" value="25" /></label>
+            <label class="range-setting" for="retention-replies-weight">Replies <output id="retention-replies-weight-value">20%</output><input id="retention-replies-weight" type="range" min="0" max="100" step="1" value="20" /></label>
+            <label class="range-setting" for="retention-flags-weight">Flags <output id="retention-flags-weight-value">15%</output><input id="retention-flags-weight" type="range" min="0" max="100" step="1" value="15" /></label>
+            <label class="range-setting" for="temporary-storage-limit">Temporary storage (MB) <output id="temporary-storage-limit-value">1</output><input id="temporary-storage-limit" type="range" min="0" max="100" step="1" value="1" /></label>
+            <label class="range-setting" for="minimum-flags">Minimum flags <output id="minimum-flags-value">100</output><input id="minimum-flags" type="range" min="0" max="1000" step="10" value="100" /></label>
+            <label class="range-setting" for="reduce-ratio">Reduce ratio <output id="reduce-ratio-value">1.1</output><input id="reduce-ratio" type="range" min="0" max="5" step="0.1" value="1.1" /></label>
+            <label class="range-setting" for="suppress-ratio">Suppress ratio <output id="suppress-ratio-value">2</output><input id="suppress-ratio" type="range" min="0" max="5" step="0.1" value="2" /></label>
+            <button id="save-node-settings" class="button button-quiet" type="button">Save node settings</button><p id="node-settings-status" class="quiet-note" role="status"></p>
+          </div></details>
+          <details class="sidebar-group"><summary>Identity</summary><div class="sidebar-content">
+            <section id="identity-setup" class="setup-panel" aria-labelledby="setup-title" hidden><h2 id="setup-title">Create a node identity</h2><p>A local identity is created automatically when this browser has none.</p><button id="create-identity" class="button button-primary" type="button" hidden>Create identity now</button></section>
+            <section id="node-panel" aria-labelledby="node-title" hidden><h2 id="node-title">Node identity</h2><div class="node-id-row"><code id="node-id"></code><button id="copy-node-id" class="button button-quiet" type="button">Copy</button></div><p class="quiet-note">Clearing site data can permanently remove the identity.</p></section>
+          </div></details>
+          <details class="sidebar-group"><summary>Backup and restore</summary><div class="sidebar-content">
+            <section id="backup-panel" aria-labelledby="backup-title" hidden><h2 id="backup-title">Local data</h2><p class="backup-note">Backups include your private identity key and local posts. Keep the passphrase safe.</p>
+              <form id="export-form" class="backup-form" hidden><label for="export-passphrase">Passphrase for the new backup</label><div class="backup-controls"><input id="export-passphrase" type="password" autocomplete="off" required /><button id="export-backup" class="button button-primary" type="submit">Download encrypted backup</button></div></form>
+              <form id="import-form" class="backup-form"><label for="import-file">Restore from a backup file</label><input id="import-file" type="file" accept=".json,application/json" required /><div class="backup-controls"><input id="import-passphrase" type="password" autocomplete="off" placeholder="Backup passphrase" required /><button id="import-backup" class="button button-quiet" type="submit">Restore backup</button></div><p class="quiet-note">An unused automatic identity can be replaced during restore.</p></form>
+            </section>
+          </div></details>
+          <details class="sidebar-group"><summary>Network</summary><div class="sidebar-content">
+            <section id="network-panel" aria-labelledby="network-title" hidden><h2 id="network-title">Find another node</h2><p class="quiet-note">Signaling sees setup metadata. Posts remain local in this phase.</p>
+              <form id="signaling-form" class="network-form"><label for="signaling-url">WebSocket server</label><input id="signaling-url" type="url" value="ws://localhost:8787" required /><label for="signaling-server-id">Server ID</label><input id="signaling-server-id" type="text" value="vanilla-local" maxlength="128" required /><div class="network-controls"><button id="signaling-connect" class="button button-primary" type="submit">Connect</button><button id="signaling-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button></div>
+                <label class="network-auto-option" for="auto-connect"><input id="auto-connect" type="checkbox" checked />Automatic reconnect and peer connection</label><label for="ice-servers">Optional STUN/TURN configuration (JSON)</label><textarea id="ice-servers" rows="2" spellcheck="false" placeholder='[{"urls":"stun:stun.example.net:3478"}]'></textarea><p class="quiet-note">Settings, including TURN credentials, are local and excluded from backups.</p>
+              </form><h3>Available nodes</h3><p id="signaling-status" class="quiet-note">Not connected to a signaling server.</p><ul id="available-nodes" class="network-list"></ul><h3>Peer connections</h3><ul id="peer-connections" class="network-list"></ul>
+            </section>
+          </div></details>
+    </aside>
     <script type="module" src="/src/app.js"></script>
   </body>
 </html>

@@ -32,11 +32,13 @@ npm run dev
 
 For two local nodes, use separate browser profiles (each profile has its
 own IndexedDB). Run the signaling server and Vite in separate terminals,
-open the Vite URL in both profiles, create an identity in each, and
-connect both to `ws://localhost:8787` using server ID `vanilla-local`.
-The node ID that sorts first can initiate the DataChannel; the other node
-will receive it. Both should show a connected peer after `HELLO`/`PING`/
-`PONG` checks.
+then open the Vite URL in both profiles. Each profile creates and stores
+its identity on first launch, connects to `ws://localhost:8787` with
+server ID `vanilla-local`, discovers the other node, and starts the
+DataChannel connection automatically when its node ID sorts first. Both
+should show a connected peer after `HELLO`/`PING`/`PONG` checks. The
+connection settings are saved per browser; use the connection panel to
+pause automatic connection or configure another signaling server.
 
 The signaling process binds to `127.0.0.1` by default. For remote use,
 deploy behind a TLS-terminating proxy that provides WSS, configure its

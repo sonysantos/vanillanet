@@ -11,6 +11,11 @@ import {
   openLocalDatabase,
   saveLocalIdentity,
   saveOwnPost,
+  getOrCreateLocalIdentity,
+  getNetworkSettings,
+  saveNetworkSettings,
+  getNodeSettings,
+  saveNodeSettings,
 } from './storage.js';
 
 const elements = {
@@ -33,6 +38,12 @@ const elements = {
   signalingServerId: document.querySelector('#signaling-server-id'),
   signalingConnect: document.querySelector('#signaling-connect'),
   signalingDisconnect: document.querySelector('#signaling-disconnect'),
+  autoConnect: document.querySelector('#auto-connect'),
+  sidebarToggle: document.querySelector('#sidebar-toggle'),
+  technicalSidebar: document.querySelector('#technical-sidebar'),
+  sidebarBackdrop: document.querySelector('#sidebar-backdrop'),
+  saveNodeSettings: document.querySelector('#save-node-settings'),
+  nodeSettingsStatus: document.querySelector('#node-settings-status'),
   iceServers: document.querySelector('#ice-servers'),
   signalingStatus: document.querySelector('#signaling-status'),
   availableNodes: document.querySelector('#available-nodes'),
@@ -54,7 +65,15 @@ let identity;
 let signaling;
 let peerConnections;
 let networkGeneration = 0;
+let networkSettings;
+let nodeSettings;
+let signalingRetryTimer;
+let peerRetryTimer;
+let signalingRetryAttempt = 0;
+let automaticConnectionEnabled = true;
+let peerAttemptPending = false;
 const peerStates = new Map();
+const peerRetryAfter = new Map();
 
 function report(message, isError = false) {
   elements.status.textContent = message;
@@ -113,18 +132,168 @@ function renderPeerStates() {
   }
 }
 
-function disconnectNetwork() {
+function stopNetwork({ disableAuto = false } = {}) {
   networkGeneration += 1;
-  peerConnections?.close();
+  clearTimeout(signalingRetryTimer);
+  clearTimeout(peerRetryTimer);
+  signalingRetryTimer = null;
+  peerRetryTimer = null;
+  if (disableAuto) automaticConnectionEnabled = false;
+  const oldPeers = peerConnections;
   peerConnections = null;
-  signaling?.disconnect();
+  oldPeers?.close();
+  const oldSignaling = signaling;
   signaling = null;
   peerStates.clear();
+  peerRetryAfter.clear();
+  peerAttemptPending = false;
+  oldSignaling?.disconnect();
   renderNetworkNodes([]);
   renderPeerStates();
   elements.signalingConnect.disabled = false;
   elements.signalingDisconnect.disabled = true;
   elements.signalingStatus.textContent = 'Not connected to a signaling server.';
+}
+
+function scheduleSignalingReconnect() {
+  if (!automaticConnectionEnabled || !networkSettings?.autoConnect || signalingRetryTimer) return;
+  const delay = Math.min(30_000, 1_000 * (2 ** Math.min(signalingRetryAttempt, 5)));
+  signalingRetryAttempt += 1;
+  elements.signalingConnect.disabled = false;
+  elements.signalingDisconnect.disabled = true;
+  elements.signalingStatus.textContent = `Signaling server unavailable. Retrying in ${Math.ceil(delay / 1000)} seconds.`;
+  signalingRetryTimer = setTimeout(() => {
+    signalingRetryTimer = null;
+    void connectToSignaling({ automatic: true });
+  }, delay);
+}
+
+function schedulePeerRetry(delay = 5_000) {
+  if (!automaticConnectionEnabled || !networkSettings?.autoConnect || peerRetryTimer) return;
+  peerRetryTimer = setTimeout(() => {
+    peerRetryTimer = null;
+    maybeConnectToPeer();
+  }, delay);
+}
+
+function maybeConnectToPeer() {
+  if (!automaticConnectionEnabled || !networkSettings?.autoConnect || !signaling?.authenticated ||
+    !peerConnections || peerAttemptPending || peerConnections.peers.size > 0) return;
+  const now = Date.now();
+  const candidates = [...signaling.nodes]
+    .filter((nodeId) => identity.nodeId < nodeId)
+    .sort();
+  const candidate = candidates.find((nodeId) => (peerRetryAfter.get(nodeId) ?? 0) <= now);
+  if (!candidate) {
+    const nextRetry = candidates.reduce((earliest, nodeId) => Math.min(earliest, peerRetryAfter.get(nodeId) ?? Infinity), Infinity);
+    if (Number.isFinite(nextRetry)) schedulePeerRetry(Math.max(250, nextRetry - now));
+    return;
+  }
+
+  peerAttemptPending = true;
+  const attemptGeneration = networkGeneration;
+  peerStates.set(candidate, 'connecting');
+  renderPeerStates();
+  renderNetworkNodes();
+  peerConnections.connect(candidate).catch((error) => {
+    elements.signalingStatus.textContent = error.message || 'Could not connect to the available node.';
+  }).finally(() => {
+    if (attemptGeneration !== networkGeneration) return;
+    peerAttemptPending = false;
+    maybeConnectToPeer();
+  });
+}
+
+function attachSignalingHandlers(activeSignaling) {
+  activeSignaling.addEventListener('nodes', (event) => {
+    if (signaling !== activeSignaling) return;
+    renderNetworkNodes(event.detail);
+    maybeConnectToPeer();
+  });
+  activeSignaling.addEventListener('signal', (event) => {
+    if (signaling !== activeSignaling) return;
+    if (event.detail.kind === 'offer' && !peerStates.has(event.detail.from_node_id)) {
+      peerStates.set(event.detail.from_node_id, 'negotiating');
+      renderPeerStates();
+    }
+  });
+  activeSignaling.addEventListener('unavailable', () => {
+    if (signaling !== activeSignaling) return;
+    elements.signalingStatus.textContent = 'The target node is no longer available.';
+  });
+  activeSignaling.addEventListener('disconnected', () => {
+    if (signaling !== activeSignaling) return;
+    elements.signalingConnect.disabled = false;
+    elements.signalingDisconnect.disabled = true;
+    elements.signalingStatus.textContent = 'Signaling server disconnected. Established peer channels may remain open.';
+    renderNetworkNodes([]);
+    scheduleSignalingReconnect();
+  });
+}
+
+function attachPeerHandlers(activePeerConnections) {
+  activePeerConnections.addEventListener('peer-state', (event) => {
+    if (peerConnections !== activePeerConnections) return;
+    const { nodeId, state } = event.detail;
+    if (state === 'failed' || state === 'timeout' || state === 'closed') {
+      peerStates.set(nodeId, 'retrying');
+      peerRetryAfter.set(nodeId, Date.now() + 5_000);
+      schedulePeerRetry();
+    } else {
+      peerStates.set(nodeId, state);
+    }
+    renderPeerStates();
+    renderNetworkNodes();
+  });
+  activePeerConnections.addEventListener('peer-message', (event) => {
+    if (peerConnections !== activePeerConnections) return;
+    if (event.detail.type === 'PONG') {
+      elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${event.detail.nodeId.slice(0, 20)}…`;
+    }
+  });
+}
+
+async function connectToSignaling({ automatic = false } = {}) {
+  if (!automatic) stopNetwork();
+  const generation = ++networkGeneration;
+  clearTimeout(signalingRetryTimer);
+  signalingRetryTimer = null;
+  elements.signalingConnect.disabled = true;
+  elements.signalingStatus.textContent = 'Connecting and authenticating…';
+
+  const activeSignaling = new SignalingClient({
+    url: networkSettings.signalingUrl,
+    serverId: networkSettings.serverId,
+    identity,
+  });
+  signaling = activeSignaling;
+  if (peerConnections) {
+    peerConnections.setSignaling(activeSignaling);
+  } else {
+    peerConnections = new PeerConnections({
+      nodeId: identity.nodeId,
+      signaling: activeSignaling,
+      iceServers: networkSettings.iceServers,
+    });
+    attachPeerHandlers(peerConnections);
+  }
+  attachSignalingHandlers(activeSignaling);
+
+  try {
+    await activeSignaling.connect();
+    if (generation !== networkGeneration) return;
+    signalingRetryAttempt = 0;
+    elements.signalingStatus.textContent = `Authenticated with ${activeSignaling.serverId}. Searching for nodes…`;
+    elements.signalingConnect.disabled = true;
+    elements.signalingDisconnect.disabled = false;
+    maybeConnectToPeer();
+  } catch (error) {
+    if (generation !== networkGeneration) return;
+    if (signaling === activeSignaling) signaling = null;
+    activeSignaling.disconnect();
+    elements.signalingStatus.textContent = error.message || 'Could not connect to the signaling server.';
+    scheduleSignalingReconnect();
+  }
 }
 
 async function renderPosts() {
@@ -184,17 +353,94 @@ async function initialize() {
       elements.setup.hidden = false;
       elements.backupPanel.hidden = false;
       elements.exportForm.hidden = true;
-      report('No identity exists in this browser yet.');
-      return;
+      report('Creating a local node identity…');
+      identity = await getOrCreateLocalIdentity(database);
     }
 
+    networkSettings = await getNetworkSettings(database);
+    nodeSettings = await getNodeSettings(database);
+    applyNodeSettings(nodeSettings);
+    elements.signalingUrl.value = networkSettings.signalingUrl;
+    elements.signalingServerId.value = networkSettings.serverId;
+    elements.iceServers.value = JSON.stringify(networkSettings.iceServers);
+    elements.autoConnect.checked = networkSettings.autoConnect;
+    automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
     await renderPosts();
-    report('Your local node is ready.');
+    if (networkSettings.autoConnect) {
+      report('Your local node is ready. Connecting to its signaling server…');
+      void connectToSignaling({ automatic: true });
+    } else {
+      report('Your local node is ready. Automatic connection is paused.');
+      elements.signalingStatus.textContent = 'Automatic connection is paused. Press Connect to resume.';
+    }
   } catch (error) {
+    elements.setup.hidden = false;
+    elements.createIdentity.hidden = false;
     report(error.message || 'The local application could not start.', true);
   }
 }
+
+const nodeSettingControls = {
+  maxConnections: ['max-connections', 'max-connections-value', (value) => String(value)],
+  affinityShare: ['affinity-share', 'affinity-share-value', (value) => `${Math.round(value * 100)}%`],
+  retentionAgeWeight: ['retention-age-weight', 'retention-age-weight-value', (value) => `${Math.round(value * 100)}%`],
+  retentionLikesWeight: ['retention-likes-weight', 'retention-likes-weight-value', (value) => `${Math.round(value * 100)}%`],
+  retentionRepliesWeight: ['retention-replies-weight', 'retention-replies-weight-value', (value) => `${Math.round(value * 100)}%`],
+  retentionFlagsWeight: ['retention-flags-weight', 'retention-flags-weight-value', (value) => `${Math.round(value * 100)}%`],
+  temporaryStorageLimit: ['temporary-storage-limit', 'temporary-storage-limit-value', (value) => String(value)],
+  minimumFlags: ['minimum-flags', 'minimum-flags-value', (value) => String(value)],
+  reduceRatio: ['reduce-ratio', 'reduce-ratio-value', (value) => Number(value).toFixed(1)],
+  suppressRatio: ['suppress-ratio', 'suppress-ratio-value', (value) => Number(value).toFixed(1)],
+};
+
+function applyNodeSettings(settings) {
+  for (const [key, [inputId, outputId, format]] of Object.entries(nodeSettingControls)) {
+    const input = document.querySelector(`#${inputId}`);
+    input.value = String(key === 'affinityShare' ? Math.round(settings[key] * 100) : settings[key]);
+    document.querySelector(`#${outputId}`).value = format(settings[key]);
+    input.oninput = () => {
+      const value = Number(input.value);
+      document.querySelector(`#${outputId}`).value = format(key === 'affinityShare' ? value / 100 : value);
+      if (key === 'affinityShare') document.querySelector('#exploration-share-value').value = `${100 - value}%`;
+    };
+  }
+  document.querySelector('#exploration-share-value').value = `${Math.round((1 - settings.affinityShare) * 100)}%`;
+}
+
+function setSidebarOpen(open) {
+  elements.technicalSidebar.classList.toggle('is-open', open);
+  elements.technicalSidebar.setAttribute('aria-hidden', String(!open));
+  elements.technicalSidebar.inert = !open;
+  elements.sidebarBackdrop.hidden = !open;
+  elements.sidebarToggle.setAttribute('aria-expanded', String(open));
+  elements.sidebarToggle.setAttribute('aria-label', open ? 'Close node menu' : 'Open node menu');
+  document.body.classList.toggle('sidebar-open', open);
+  if (open) elements.technicalSidebar.querySelector('summary')?.focus();
+  else elements.sidebarToggle.focus();
+}
+
+elements.sidebarToggle.addEventListener('click', () => {
+  setSidebarOpen(elements.sidebarToggle.getAttribute('aria-expanded') !== 'true');
+});
+elements.sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && elements.sidebarToggle.getAttribute('aria-expanded') === 'true') setSidebarOpen(false);
+});
+
+elements.saveNodeSettings.addEventListener('click', async () => {
+  try {
+    const values = Object.fromEntries(Object.entries(nodeSettingControls).map(([key, [inputId]]) => {
+      const raw = Number(document.querySelector(`#${inputId}`).value);
+      return [key, key === 'affinityShare' ? raw / 100 : raw];
+    }));
+    nodeSettings = await saveNodeSettings(database, values);
+    applyNodeSettings(nodeSettings);
+    elements.nodeSettingsStatus.textContent = 'Node settings saved on this device.';
+  } catch (error) {
+    elements.nodeSettingsStatus.textContent = error.message || 'Could not save node settings.';
+  }
+});
 
 elements.createIdentity.addEventListener('click', async () => {
   elements.createIdentity.disabled = true;
@@ -203,7 +449,10 @@ elements.createIdentity.addEventListener('click', async () => {
     await saveLocalIdentity(database, identity);
     showNode();
     await renderPosts();
+    networkSettings ??= await getNetworkSettings(database);
+    automaticConnectionEnabled = networkSettings.autoConnect;
     report('Identity created and stored in this browser.');
+    if (networkSettings.autoConnect) void connectToSignaling({ automatic: true });
   } catch (error) {
     report(error.message || 'Could not create the local identity.', true);
     elements.createIdentity.disabled = false;
@@ -278,14 +527,25 @@ elements.importForm.addEventListener('submit', async (event) => {
   }
 
   elements.importButton.disabled = true;
+  const resumeConnection = Boolean(signaling) || Boolean(networkSettings?.autoConnect);
+  stopNetwork({ disableAuto: true });
   try {
     await importLocalBackup(database, await file.text(), elements.importPassphrase.value);
     identity = await getLocalIdentity(database);
     showNode();
     await renderPosts();
     report('Backup restored for this node.');
+    if (resumeConnection) {
+      automaticConnectionEnabled = true;
+      elements.autoConnect.checked = networkSettings.autoConnect;
+      void connectToSignaling({ automatic: true });
+    }
   } catch (error) {
     report(error.message || 'Could not restore this backup.', true);
+    if (resumeConnection) {
+      automaticConnectionEnabled = true;
+      void connectToSignaling({ automatic: true });
+    }
   } finally {
     elements.importPassphrase.value = '';
     elements.importFile.value = '';
@@ -295,69 +555,40 @@ elements.importForm.addEventListener('submit', async (event) => {
 
 elements.signalingForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  disconnectNetwork();
-  const generation = networkGeneration;
   elements.signalingConnect.disabled = true;
-  elements.signalingStatus.textContent = 'Connecting and authenticating…';
   try {
     let iceServers = [];
     if (elements.iceServers.value.trim()) {
       iceServers = JSON.parse(elements.iceServers.value);
       if (!Array.isArray(iceServers)) throw new TypeError('STUN/TURN configuration must be a JSON array.');
     }
-    signaling = new SignalingClient({
-      url: elements.signalingUrl.value,
+    networkSettings = await saveNetworkSettings(database, {
+      signalingUrl: elements.signalingUrl.value.trim(),
       serverId: elements.signalingServerId.value,
-      identity,
+      iceServers,
+      autoConnect: elements.autoConnect.checked,
     });
-    peerConnections = new PeerConnections({ nodeId: identity.nodeId, signaling, iceServers });
-    const activeSignaling = signaling;
-    const activePeerConnections = peerConnections;
-    signaling.addEventListener('nodes', (event) => {
-      if (signaling === activeSignaling) renderNetworkNodes(event.detail);
-    });
-    signaling.addEventListener('signal', (event) => {
-      if (signaling !== activeSignaling) return;
-      if (event.detail.kind === 'offer' && !peerStates.has(event.detail.from_node_id)) {
-        peerStates.set(event.detail.from_node_id, 'negotiating');
-        renderPeerStates();
-      }
-    });
-    signaling.addEventListener('unavailable', () => {
-      if (signaling !== activeSignaling) return;
-      elements.signalingStatus.textContent = 'The target node is no longer available.';
-    });
-    signaling.addEventListener('disconnected', () => {
-      if (signaling !== activeSignaling) return;
-      elements.signalingConnect.disabled = false;
-      elements.signalingDisconnect.disabled = true;
-      elements.signalingStatus.textContent = 'Signaling server disconnected. Established peer channels may remain open.';
-      renderNetworkNodes([]);
-    });
-    peerConnections.addEventListener('peer-state', (event) => {
-      if (peerConnections !== activePeerConnections) return;
-      const { nodeId, state } = event.detail;
-      if (state === 'closed' || state === 'failed' || state === 'timeout') peerStates.delete(nodeId);
-      else peerStates.set(nodeId, state);
-      renderPeerStates();
-      renderNetworkNodes();
-    });
-    peerConnections.addEventListener('peer-message', (event) => {
-      if (peerConnections !== activePeerConnections) return;
-      if (event.detail.type === 'PONG') elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${event.detail.nodeId.slice(0, 20)}…`;
-    });
-    await signaling.connect();
-    if (generation !== networkGeneration) return;
-    elements.signalingStatus.textContent = `Authenticated with ${signaling.serverId}. Posts are not sent in this phase.`;
-    elements.signalingConnect.disabled = true;
-    elements.signalingDisconnect.disabled = false;
+    automaticConnectionEnabled = networkSettings.autoConnect;
+    signalingRetryAttempt = 0;
+    await connectToSignaling();
   } catch (error) {
-    if (generation !== networkGeneration) return;
-    disconnectNetwork();
-    elements.signalingStatus.textContent = error.message || 'Could not connect to the signaling server.';
+    elements.signalingConnect.disabled = false;
+    elements.signalingStatus.textContent = error.message || 'Could not save connection settings.';
   }
 });
 
-elements.signalingDisconnect.addEventListener('click', disconnectNetwork);
+elements.signalingDisconnect.addEventListener('click', async () => {
+  try {
+    networkSettings = await saveNetworkSettings(database, {
+      ...networkSettings,
+      autoConnect: false,
+    });
+    elements.autoConnect.checked = false;
+    stopNetwork({ disableAuto: true });
+    elements.signalingStatus.textContent = 'Disconnected. Automatic connection is paused.';
+  } catch (error) {
+    report(error.message || 'Could not pause automatic connection.', true);
+  }
+});
 
 initialize();

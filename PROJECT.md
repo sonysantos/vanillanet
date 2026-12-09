@@ -217,6 +217,18 @@ and network state. The application should request persistent storage
 when supported (`navigator.storage.persist()`), without assuming this
 prevents the browser or user from deleting data.
 
+On first launch, a browser without an identity creates one locally
+without a setup click. The generated key stays in that browser's
+IndexedDB; opening the same profile reuses it. The app uses the saved
+signaling endpoint and server ID to authenticate and search for nodes
+automatically. The lower `node_id` initiates the single Phase 2 peer
+connection when an eligible node appears. Signaling reconnects use a
+bounded backoff, and failed peer attempts are retried after a cooldown.
+Owners can pause automatic connection or disconnect. Endpoint, ICE
+server, and auto-connect preferences are local operational settings;
+they are not included in encrypted backups. ICE credentials are stored
+in the browser's local database.
+
 ### 5.1 Post classes
 
 1.  **Own:** created by the local node. Permanent and excluded from
@@ -626,6 +638,18 @@ preferences. Hard protocol safety limits (such as maximum accepted frame
 size and schema constraints) must still be enforced by every
 implementation and must not be disabled through local settings.
 
+The local application exposes node preferences in a collapsible sidebar
+beside the post feed. Its bounded controls use these initial UI ranges:
+maximum connections 1--50; affinity share 0--100 percent, with
+exploration as the complementary share; temporary storage 0--100 MB;
+minimum flags 0--1000; moderation ratios 0--5; and retention weights
+0--100 percent per factor. These bounds are local interface limits, not
+protocol constraints. Settings are stored in IndexedDB and are not
+included in encrypted backups. Until the relevant phases are
+implemented, controls for connection selection, retention, and
+moderation store preferences only; Phase 2 still permits one active
+peer.
+
 ## 12. Propagation and local moderation
 
 Moderation is configurable by each node owner. There is no mandatory
@@ -850,7 +874,10 @@ through protocol versioning.
     maximum container file size is 32 MiB. The importer accepts only
     these fixed parameters, authenticates/decrypts before parsing, checks
     signatures and content IDs, and merges without replacing a different
-    local identity or conflicting records.
+    established local identity or conflicting records. A newly
+    auto-created identity may be replaced by a restored backup only
+    while it has no local posts or content; the check and replacement
+    occur atomically.
 -   **Concurrent like/flag updates:** use a per-author/per-target
     revision number; highest revision wins, with lexicographically
     greatest event ID as deterministic tie-breaker. Keep superseded

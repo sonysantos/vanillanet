@@ -8,6 +8,7 @@ import { createPost } from '../src/posts.js';
 import {
   exportLocalBackup,
   getLocalIdentity,
+  getOrCreateLocalIdentity,
   listOwnPosts,
   openLocalDatabase,
   saveLocalIdentity,
@@ -88,6 +89,48 @@ test('rejects a different identity without modifying the destination', async () 
     );
     assert.equal((await getLocalIdentity(destination.database)).nodeId, otherIdentity.nodeId);
     assert.deepEqual(await listOwnPosts(destination.database), []);
+  } finally {
+    source.database.close();
+    destination.database.close();
+  }
+});
+
+test('restores a backup over an unused automatically created identity', async () => {
+  const source = await createTestDatabase();
+  const destination = await createTestDatabase();
+  try {
+    const identity = await identityFromSeed(seed);
+    await saveLocalIdentity(source.database, identity);
+    const backup = await exportLocalBackup(source.database, passphrase);
+    await getOrCreateLocalIdentity(destination.database);
+
+    const restored = await importLocalBackup(destination.database, backup, passphrase);
+    assert.equal(restored.nodeId, identity.nodeId);
+    assert.deepEqual(await getLocalIdentity(destination.database), identity);
+  } finally {
+    source.database.close();
+    destination.database.close();
+  }
+});
+
+test('does not replace an automatic identity once it has local posts', async () => {
+  const source = await createTestDatabase();
+  const destination = await createTestDatabase();
+  try {
+    const identity = await identityFromSeed(seed);
+    await saveLocalIdentity(source.database, identity);
+    const backup = await exportLocalBackup(source.database, passphrase);
+
+    const autoIdentity = await getOrCreateLocalIdentity(destination.database);
+    const post = await createPost(autoIdentity, 'keep this automatic identity');
+    await saveOwnPost(destination.database, post, 'keep this automatic identity');
+
+    await assert.rejects(
+      importLocalBackup(destination.database, backup, passphrase),
+      /already has local data/u,
+    );
+    assert.equal((await getLocalIdentity(destination.database)).nodeId, autoIdentity.nodeId);
+    assert.deepEqual(await listOwnPosts(destination.database), [post]);
   } finally {
     source.database.close();
     destination.database.close();

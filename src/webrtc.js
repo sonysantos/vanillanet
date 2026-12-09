@@ -17,12 +17,18 @@ export class PeerConnections extends EventTarget {
     if (!validNodeId(nodeId)) throw new TypeError('Local node ID is invalid.');
     if (!Array.isArray(iceServers) || iceServers.length > 8) throw new TypeError('At most 8 ICE server entries are allowed.');
     this.nodeId = nodeId;
-    this.signaling = signaling;
+    this.signaling = null;
     this.iceServers = iceServers;
     this.peers = new Map();
     this.pendingIce = new Map();
     this.onSignal = (event) => this.#receiveSignal(event.detail).catch((error) => this.#failConnection(event.detail.from_node_id, error));
-    signaling.addEventListener('signal', this.onSignal);
+    this.setSignaling(signaling);
+  }
+
+  setSignaling(signaling) {
+    this.signaling?.removeEventListener('signal', this.onSignal);
+    this.signaling = signaling;
+    this.signaling?.addEventListener('signal', this.onSignal);
   }
 
   async connect(nodeId) {
@@ -47,7 +53,7 @@ export class PeerConnections extends EventTarget {
   }
 
   close() {
-    this.signaling.removeEventListener('signal', this.onSignal);
+    this.signaling?.removeEventListener('signal', this.onSignal);
     for (const [nodeId, connection] of this.peers) {
       clearTimeout(connection.timeout);
       connection.peer.close();
@@ -146,7 +152,11 @@ export class PeerConnections extends EventTarget {
         channel.close();
       }
     };
-    channel.onclose = () => this.#emitState(nodeId, 'closed');
+    channel.onclose = () => {
+      const connection = this.peers.get(nodeId);
+      if (connection && connection.peer.connectionState !== 'closed') connection.peer.close();
+      this.#emitState(nodeId, 'closed');
+    };
     channel.onerror = () => this.#emitState(nodeId, 'failed', 'DataChannel failed.');
   }
 

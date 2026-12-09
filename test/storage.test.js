@@ -6,10 +6,16 @@ import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
 import {
   getLocalIdentity,
+  getLocalIdentityRecord,
+  getNetworkSettings,
+  getNodeSettings,
+  getOrCreateLocalIdentity,
   getPostText,
   listOwnPosts,
   openLocalDatabase,
   saveLocalIdentity,
+  saveNetworkSettings,
+  saveNodeSettings,
   saveOwnPost,
 } from '../src/storage.js';
 
@@ -27,6 +33,63 @@ test('persists and reloads the local identity', async () => {
     await saveLocalIdentity(database, identity);
 
     assert.deepEqual(await getLocalIdentity(database), identity);
+  } finally {
+    database.close();
+  }
+});
+
+test('creates one stable automatic identity when multiple tabs start together', async () => {
+  const { name, database } = await createTestDatabase();
+  const secondTab = await openLocalDatabase({ indexedDB, name });
+  try {
+    const [first, second] = await Promise.all([
+      getOrCreateLocalIdentity(database),
+      getOrCreateLocalIdentity(secondTab),
+    ]);
+    assert.deepEqual(first, second);
+    assert.equal((await getLocalIdentityRecord(database)).autoCreated, true);
+  } finally {
+    database.close();
+    secondTab.close();
+  }
+});
+
+test('persists validated automatic network settings', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.deepEqual(await getNetworkSettings(database), {
+      signalingUrl: 'ws://localhost:8787',
+      serverId: 'vanilla-local',
+      iceServers: [],
+      autoConnect: true,
+    });
+    const saved = await saveNetworkSettings(database, {
+      signalingUrl: 'wss://signal.example.net',
+      serverId: 'community-server',
+      iceServers: [{ urls: 'stun:stun.example.net:3478' }],
+      autoConnect: false,
+    });
+    assert.deepEqual(await getNetworkSettings(database), saved);
+    await assert.rejects(saveNetworkSettings(database, {
+      signalingUrl: 'ws://signal.example.net',
+      serverId: 'community-server',
+      iceServers: [],
+      autoConnect: true,
+    }), /ws:\/\/ locally/u);
+  } finally {
+    database.close();
+  }
+});
+
+test('persists bounded local node preferences', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const defaults = await getNodeSettings(database);
+    assert.equal(defaults.affinityShare, 0.7);
+    const settings = { ...defaults, affinityShare: 0.8, maxConnections: 20, retentionAgeWeight: 0.5 };
+    assert.deepEqual(await saveNodeSettings(database, settings), settings);
+    assert.deepEqual(await getNodeSettings(database), settings);
+    await assert.rejects(saveNodeSettings(database, { ...settings, affinityShare: 1.1 }), /affinityShare/u);
   } finally {
     database.close();
   }
