@@ -32,13 +32,24 @@ export function parsePeerMessage(data) {
     if (!exactKeys(payload, ['ids']) || !Array.isArray(payload.ids) || payload.ids.length > MAX_CATALOG_ITEMS ||
       !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
   } else if (type === 'POST_REQUEST' || type === 'EVENT_REQUEST') {
-    if (!exactKeys(payload, ['ids']) || !Array.isArray(payload.ids) || payload.ids.length === 0 ||
+    const validKeys = exactKeys(payload, ['ids']) ||
+      (type === 'POST_REQUEST' && exactKeys(payload, ['ids', 'request_id']));
+    if (!validKeys || (payload.request_id !== undefined &&
+      (!UUID_V4.test(payload.request_id) || payload.request_id !== payload.request_id.toLowerCase())) ||
+      !Array.isArray(payload.ids) || payload.ids.length === 0 ||
       payload.ids.length > MAX_REQUEST_ITEMS || !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
   } else if (type === 'POST_DATA') {
-    const validKeys = exactKeys(payload, ['post', 'text']) || exactKeys(payload, ['post', 'text', 'public_key']);
+    const optionalKeys = ['public_key', 'request_id'].filter((key) => payload[key] !== undefined);
+    const validKeys = exactKeys(payload, ['post', 'text', ...optionalKeys]);
     if (!validKeys || typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
       (payload.public_key !== undefined && (typeof payload.public_key !== 'string' || payload.public_key.length > 128)) ||
+      (payload.request_id !== undefined &&
+        (!UUID_V4.test(payload.request_id) || payload.request_id !== payload.request_id.toLowerCase())) ||
       !payload.post || typeof payload.post !== 'object' || Array.isArray(payload.post)) throw new TypeError('POST_DATA is invalid.');
+  } else if (type === 'POST_NOT_FOUND') {
+    if (!exactKeys(payload, ['request_id', 'post_id']) || !UUID_V4.test(payload.request_id) ||
+      !UUID_V4.test(payload.post_id) || payload.request_id !== payload.request_id.toLowerCase() ||
+      payload.post_id !== payload.post_id.toLowerCase()) throw new TypeError('POST_NOT_FOUND is invalid.');
   } else if (type === 'LIKE_EVENT' || type === 'FLAG_EVENT') {
     if (!exactKeys(payload, ['event']) || !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||
       payload.event.type !== (type === 'LIKE_EVENT' ? 'like_event' : 'flag_event')) {

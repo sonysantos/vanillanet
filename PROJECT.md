@@ -575,6 +575,8 @@ Suggested initial types:
 -   `POST_REQUEST`: request for one or more posts.
 -   `POST_DATA`: post content and metadata, including first-class
     replies.
+-   `POST_NOT_FOUND`: a correlated response that the requested post is
+    not available from this node.
 -   `POST_ANNOUNCE`: announcement of a new post.
 -   `LIKE_EVENT`: like event.
 -   `FLAG_EVENT`: flag event.
@@ -595,8 +597,14 @@ of up to 256 post IDs with `POST_CATALOG` and event IDs with
 all missing history in this phase. `POST_DATA` carries a signed post and
 its text. When relaying a received post, it also carries the original
 author's public key; receivers derive the author node ID from that key
-before verifying the post signature. `LIKE_EVENT` and `FLAG_EVENT` carry
-the signed event. Posts,
+before verifying the post signature. `POST_REQUEST` includes a random
+UUIDv4 `request_id`; `POST_DATA` echoes it, while `POST_NOT_FOUND`
+includes it together with the missing `post_id`. A requester ignores
+responses for unknown request IDs. It searches only currently connected
+peers; if none are connected, it reports a miss immediately. Otherwise,
+it reports a miss after every queried peer responds negatively or the
+lookup timeout expires.
+`LIKE_EVENT` and `FLAG_EVENT` carry the signed event. Posts,
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64

@@ -103,7 +103,7 @@ const routePostId = (() => {
     return '';
   }
 })();
-let postLookup = null;
+const pendingPostLookups = new Map();
 
 function report(message, isError = false) {
   elements.status.textContent = message;
@@ -281,7 +281,9 @@ async function sendCatalog(nodeId) {
 function queueSyncRequests(nodeId, type, ids) {
   syncRequestChain = syncRequestChain.then(async () => {
     for (let index = 0; index < ids.length; index += 16) {
-      peerConnections.sendMessage(nodeId, type, { ids: ids.slice(index, index + 16) });
+      const payload = { ids: ids.slice(index, index + 16) };
+      if (type === 'POST_REQUEST') payload.request_id = crypto.randomUUID();
+      peerConnections.sendMessage(nodeId, type, payload);
       await new Promise((resolve) => setTimeout(resolve, 125));
     }
   }).catch((error) => {
@@ -309,6 +311,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     for (const id of ids) if (!(await getInteractionEvent(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'EVENT_REQUEST', missing);
   } else if (message.type === 'POST_REQUEST') {
+    const requestId = message.payload.request_id;
     for (const id of ids) {
       const record = await getPostRecord(database, id);
       if (record?.text !== null && record?.post) {
@@ -316,8 +319,13 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
         const authorIdentity = author === identity.nodeId ? identity : await getPeerIdentity(database, author);
         if (authorIdentity?.publicKey) {
           const payload = { ...record, public_key: authorIdentity.publicKey };
+          if (requestId) payload.request_id = requestId;
           peerConnections.sendMessage(nodeId, 'POST_DATA', payload);
+        } else if (requestId) {
+          peerConnections.sendMessage(nodeId, 'POST_NOT_FOUND', { request_id: requestId, post_id: id });
         }
+      } else if (requestId) {
+        peerConnections.sendMessage(nodeId, 'POST_NOT_FOUND', { request_id: requestId, post_id: id });
       }
     }
   } else if (message.type === 'EVENT_REQUEST') {
@@ -332,11 +340,26 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       throw new TypeError('Post author key does not match the signed post.');
     }
     await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
-    if (postLookup?.id === message.payload.post.payload.post_id) {
-      postLookup.resolve(true);
-      postLookup = null;
+    const postId = message.payload.post.payload.post_id;
+    const lookupEntry = message.payload.request_id
+      ? [message.payload.request_id, pendingPostLookups.get(message.payload.request_id)]
+      : [...pendingPostLookups].find(([, pending]) => pending.postId === postId && pending.awaitingPeers.has(nodeId));
+    const [requestId, lookup] = lookupEntry ?? [];
+    if (lookup?.postId === postId && lookup.awaitingPeers.has(nodeId)) {
+      clearTimeout(lookup.timeout);
+      pendingPostLookups.delete(requestId);
+      lookup.resolve(true);
     }
     await renderPosts();
+  } else if (message.type === 'POST_NOT_FOUND') {
+    const { request_id: requestId, post_id: postId } = message.payload;
+    const lookup = pendingPostLookups.get(requestId);
+    if (!lookup || lookup.postId !== postId || !lookup.awaitingPeers.delete(nodeId)) return;
+    if (lookup.awaitingPeers.size === 0) {
+      clearTimeout(lookup.timeout);
+      pendingPostLookups.delete(requestId);
+      lookup.resolve(false);
+    }
   } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT') {
     if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
     await saveInteractionEvent(database, publicKey, message.payload.event);
@@ -362,6 +385,14 @@ function attachPeerHandlers(activePeerConnections) {
     if (peerConnections !== activePeerConnections) return;
     const { nodeId, state } = event.detail;
     if (state === 'failed' || state === 'timeout' || state === 'closed') {
+      for (const [requestId, lookup] of pendingPostLookups) {
+        lookup.awaitingPeers.delete(nodeId);
+        if (lookup.awaitingPeers.size === 0) {
+          clearTimeout(lookup.timeout);
+          pendingPostLookups.delete(requestId);
+          lookup.resolve(false);
+        }
+      }
       peerStates.set(nodeId, 'retrying');
       peerRetryAfter.set(nodeId, Date.now() + 5_000);
       schedulePeerRetry();
@@ -543,36 +574,37 @@ async function loadPostRoute() {
     await renderPosts();
     return;
   }
-  if (!(peerConnections?.peers.size) && (!networkSettings.autoConnect || !automaticConnectionEnabled)) {
-    showPostNotFound('This post was not found on this device, and network search is paused.');
-    return;
-  }
-
   report('Searching connected nodes for this post…');
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && ![...peerStates.values()].includes('connected')) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
   const peerIds = [...peerStates]
     .filter(([, state]) => state === 'connected')
     .map(([nodeId]) => nodeId);
   if (!peerIds.length) {
-    showPostNotFound('The post was not found on this device or among connected nodes.');
+    showPostNotFound('This post was not found on this device, and there are no connected nodes to ask.');
     return;
   }
 
+  const requestId = crypto.randomUUID();
   let resolveFound;
   const found = new Promise((resolve) => { resolveFound = resolve; });
-  postLookup = { id: routePostId, resolve: resolveFound };
-  const lookupTimeout = setTimeout(() => {
-    if (postLookup?.id === routePostId) postLookup = null;
+  const lookup = { postId: routePostId, awaitingPeers: new Set(peerIds), resolve: resolveFound, timeout: null };
+  lookup.timeout = setTimeout(() => {
+    if (pendingPostLookups.get(requestId) === lookup) pendingPostLookups.delete(requestId);
     resolveFound(false);
   }, 8_000);
+  pendingPostLookups.set(requestId, lookup);
   for (const nodeId of peerIds) {
-    try { peerConnections.sendMessage(nodeId, 'POST_REQUEST', { ids: [routePostId] }); } catch {}
+    try {
+      peerConnections.sendMessage(nodeId, 'POST_REQUEST', { ids: [routePostId], request_id: requestId });
+    } catch {
+      lookup.awaitingPeers.delete(nodeId);
+    }
+  }
+  if (lookup.awaitingPeers.size === 0) {
+    clearTimeout(lookup.timeout);
+    pendingPostLookups.delete(requestId);
+    resolveFound(false);
   }
   const wasFound = await found;
-  clearTimeout(lookupTimeout);
   if (wasFound) return;
   showPostNotFound('The post was not found on this device or among connected nodes.');
 }
