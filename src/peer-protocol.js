@@ -3,6 +3,8 @@ import { parseJsonMessage, utf8Length } from './signaling-protocol.js';
 export const MAX_PEER_MESSAGE_BYTES = 64 * 1024;
 export const MAX_CATALOG_ITEMS = 256;
 export const MAX_REQUEST_ITEMS = 16;
+export const PEER_PROTOCOL_VERSION = 2;
+export const MAX_GOSSIP_HOPS = 5;
 const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -14,13 +16,13 @@ function exactKeys(value, expected) {
 }
 
 export function peerEnvelope(type, payload) {
-  return { protocol: 'vanilla', version: 1, type, payload };
+  return { protocol: 'vanilla', version: PEER_PROTOCOL_VERSION, type, payload };
 }
 
 export function parsePeerMessage(data) {
   const message = parseJsonMessage(data, MAX_PEER_MESSAGE_BYTES);
   if (!exactKeys(message, ['protocol', 'version', 'type', 'payload']) || message.protocol !== 'vanilla' ||
-    message.version !== 1 || typeof message.type !== 'string' || !message.payload || typeof message.payload !== 'object' ||
+    message.version !== PEER_PROTOCOL_VERSION || typeof message.type !== 'string' || !message.payload || typeof message.payload !== 'object' ||
     Array.isArray(message.payload)) throw new TypeError('Peer message envelope is invalid.');
   const { type, payload } = message;
   if (type === 'HELLO') {
@@ -40,12 +42,31 @@ export function parsePeerMessage(data) {
       payload.ids.length > MAX_REQUEST_ITEMS || !payload.ids.every((id) => UUID_V4.test(id) && id === id.toLowerCase())) throw new TypeError(`${type} is invalid.`);
   } else if (type === 'POST_DATA') {
     const optionalKeys = ['public_key', 'request_id'].filter((key) => payload[key] !== undefined);
-    const validKeys = exactKeys(payload, ['post', 'text', ...optionalKeys]);
+    const validKeys = exactKeys(payload, ['hop_count', 'post', 'text', ...optionalKeys]);
     if (!validKeys || typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
+      !Number.isSafeInteger(payload.hop_count) || payload.hop_count < 0 || payload.hop_count > MAX_GOSSIP_HOPS ||
       (payload.public_key !== undefined && (typeof payload.public_key !== 'string' || payload.public_key.length > 128)) ||
       (payload.request_id !== undefined &&
         (!UUID_V4.test(payload.request_id) || payload.request_id !== payload.request_id.toLowerCase())) ||
       !payload.post || typeof payload.post !== 'object' || Array.isArray(payload.post)) throw new TypeError('POST_DATA is invalid.');
+  } else if (type === 'GOSSIP_POST') {
+    if (!exactKeys(payload, ['hop_count', 'post', 'public_key', 'text']) ||
+      !Number.isSafeInteger(payload.hop_count) || payload.hop_count < 1 || payload.hop_count > MAX_GOSSIP_HOPS ||
+      typeof payload.public_key !== 'string' || payload.public_key.length > 128 ||
+      typeof payload.text !== 'string' || utf8Length(payload.text) > 2048 ||
+      !payload.post || typeof payload.post !== 'object' || Array.isArray(payload.post) ||
+      !UUID_V4.test(payload.post.payload?.post_id ?? '') || payload.post.payload.post_id !== payload.post.payload.post_id.toLowerCase()) {
+      throw new TypeError('GOSSIP_POST is invalid.');
+    }
+  } else if (type === 'GOSSIP_EVENT') {
+    if (!exactKeys(payload, ['event', 'hop_count', 'public_key']) ||
+      !Number.isSafeInteger(payload.hop_count) || payload.hop_count < 1 || payload.hop_count > MAX_GOSSIP_HOPS ||
+      typeof payload.public_key !== 'string' || payload.public_key.length > 128 ||
+      !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||
+      !['like_event', 'flag_event', 'share_event', 'clear_event'].includes(payload.event.type) ||
+      !UUID_V4.test(payload.event.payload?.event_id ?? '') || payload.event.payload.event_id !== payload.event.payload.event_id.toLowerCase()) {
+      throw new TypeError('GOSSIP_EVENT is invalid.');
+    }
   } else if (type === 'POST_NOT_FOUND') {
     if (!exactKeys(payload, ['request_id', 'post_id']) || !UUID_V4.test(payload.request_id) ||
       !UUID_V4.test(payload.post_id) || payload.request_id !== payload.request_id.toLowerCase() ||

@@ -8,7 +8,7 @@ const id = 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108';
 test('accepts bounded catalog and data messages', () => {
   const catalog = serializePeerMessage('POST_CATALOG', { ids: [id] });
   assert.deepEqual(parsePeerMessage(catalog).payload.ids, [id]);
-  const data = serializePeerMessage('POST_DATA', { post: { payload: {} }, text: 'hello' });
+  const data = serializePeerMessage('POST_DATA', { hop_count: 0, post: { payload: {} }, text: 'hello' });
   assert.equal(parsePeerMessage(data).payload.text, 'hello');
   const share = serializePeerMessage('SHARE_EVENT', { event: { type: 'share_event', payload: {} } });
   assert.equal(parsePeerMessage(share).payload.event.type, 'share_event');

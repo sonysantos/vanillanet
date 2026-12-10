@@ -5,15 +5,26 @@ function validNodeId(value) {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/u.test(value);
 }
 
+function allowMessageRate(timestamps, now) {
+  while (timestamps.length && now - timestamps[0] >= 1000) timestamps.shift();
+  if (timestamps.length >= 200) return false;
+  timestamps.push(now);
+  return true;
+}
+
 export class PeerConnections extends EventTarget {
-  constructor({ nodeId, publicKey, signaling, iceServers = [] }) {
+  constructor({ nodeId, publicKey, signaling, iceServers = [], maxConnections = 1 }) {
     super();
     if (!validNodeId(nodeId)) throw new TypeError('Local node ID is invalid.');
     if (!Array.isArray(iceServers) || iceServers.length > 8) throw new TypeError('At most 8 ICE server entries are allowed.');
+    if (!Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 50) {
+      throw new RangeError('Maximum peer connections must be between 1 and 50.');
+    }
     this.nodeId = nodeId;
     this.publicKey = publicKey;
     this.signaling = null;
     this.iceServers = iceServers;
+    this.maxConnections = maxConnections;
     this.peers = new Map();
     this.pendingIce = new Map();
     this.onSignal = (event) => this.#receiveSignal(event.detail).catch((error) => this.#failConnection(event.detail.from_node_id, error));
@@ -26,11 +37,33 @@ export class PeerConnections extends EventTarget {
     this.signaling?.addEventListener('signal', this.onSignal);
   }
 
+  setMaxConnections(maxConnections) {
+    if (!Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 50) {
+      throw new RangeError('Maximum peer connections must be between 1 and 50.');
+    }
+    this.maxConnections = maxConnections;
+    const newestFirst = [...this.peers].sort((left, right) => right[1].createdAt - left[1].createdAt);
+    while (this.peers.size > this.maxConnections) {
+      const [nodeId, connection] = newestFirst.shift();
+      clearTimeout(connection.timeout);
+      this.peers.delete(nodeId);
+      connection.limitClosing = true;
+      connection.peer.close();
+      this.#emitState(nodeId, 'limit');
+    }
+  }
+
   async connect(nodeId) {
     if (!validNodeId(nodeId) || nodeId === this.nodeId) throw new TypeError('Peer node ID is invalid.');
     if (this.nodeId > nodeId) throw new Error('Wait for the lower node ID to initiate the connection.');
     let connection = this.peers.get(nodeId);
-    if (!connection) connection = this.#createConnection(nodeId);
+    if (!connection) {
+      if (this.peers.size >= this.maxConnections) {
+        if (this.maxConnections === 1) throw new Error('This phase supports one active peer connection at a time.');
+        throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
+      }
+      connection = this.#createConnection(nodeId);
+    }
     if (!connection.channel) connection.channel = connection.peer.createDataChannel('vanilla-v1', { ordered: true });
     this.#bindChannel(connection, connection.channel);
     connection.makingOffer = true;
@@ -57,6 +90,9 @@ export class PeerConnections extends EventTarget {
     if (connection.queuedBytes + connection.channel.bufferedAmount + bytes > 256 * 1024) {
       throw new Error('Peer DataChannel outbound queue is full.');
     }
+    if (!allowMessageRate(connection.outboundWindow, Date.now())) {
+      throw new RangeError('Peer outbound message rate limit exceeded.');
+    }
     connection.outbound.push({ data, bytes });
     connection.queuedBytes += bytes;
     this.#drain(connection);
@@ -75,7 +111,9 @@ export class PeerConnections extends EventTarget {
   }
 
   #createConnection(nodeId) {
-    if (this.peers.size >= 1) throw new Error('This phase supports one active peer connection at a time.');
+    if (this.peers.size >= this.maxConnections) {
+      throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
+    }
     const peer = new RTCPeerConnection({ iceServers: this.iceServers });
     const connection = {
       peer,
@@ -87,7 +125,9 @@ export class PeerConnections extends EventTarget {
       remotePublicKey: null,
       outbound: [],
       queuedBytes: 0,
-      inboundWindow: { start: Date.now(), count: 0 },
+      outboundWindow: [],
+      createdAt: Date.now(),
+      inboundWindow: [],
       polite: nodeId > this.nodeId,
       timeout: setTimeout(() => {
         if (peer.connectionState !== 'connected') {
@@ -115,6 +155,7 @@ export class PeerConnections extends EventTarget {
     };
     peer.onconnectionstatechange = () => {
       const state = peer.connectionState;
+      if (connection.limitClosing && (state === 'closed' || state === 'failed')) return;
       if (state === 'connected' || state === 'closed' || state === 'failed') clearTimeout(connection.timeout);
       this.#emitState(nodeId, state);
       if (state === 'closed' || state === 'failed') {
@@ -142,12 +183,11 @@ export class PeerConnections extends EventTarget {
     };
     channel.onmessage = async (event) => {
       try {
+        if (!allowMessageRate(connection.inboundWindow, Date.now())) {
+          throw new RangeError('Peer message rate limit exceeded.');
+        }
         if (typeof event.data !== 'string') throw new TypeError('Peer messages must be text.');
         const message = parsePeerMessage(event.data);
-        const now = Date.now();
-        if (now - connection.inboundWindow.start >= 1000) connection.inboundWindow = { start: now, count: 0 };
-        connection.inboundWindow.count += 1;
-        if (connection.inboundWindow.count > 200) throw new RangeError('Peer message rate limit exceeded.');
         if (message.type === 'HELLO') {
           if (message.payload.node_id !== nodeId || await deriveNodeId(message.payload.public_key) !== nodeId) {
             throw new TypeError('Peer HELLO identity does not match the signaling sender.');
@@ -166,13 +206,15 @@ export class PeerConnections extends EventTarget {
           if (!connection.remotePublicKey) throw new TypeError('Peer must authenticate with HELLO first.');
           this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, publicKey: connection.remotePublicKey, message } }));
         }
-      } catch {
+      } catch (error) {
+        this.#emitState(nodeId, 'failed', error?.message || 'Peer message was rejected.');
         channel.close();
       }
     };
     channel.onclose = () => {
-      const connection = this.peers.get(nodeId);
-      if (connection && connection.peer.connectionState !== 'closed') connection.peer.close();
+      if (connection.limitClosing) return;
+      const current = this.peers.get(nodeId);
+      if (current && current.peer.connectionState !== 'closed') current.peer.close();
       this.#emitState(nodeId, 'closed');
     };
     channel.onerror = () => this.#emitState(nodeId, 'failed', 'DataChannel failed.');
@@ -192,7 +234,10 @@ export class PeerConnections extends EventTarget {
 
   async #receiveSignal({ from_node_id: nodeId, kind, data }) {
     let connection = this.peers.get(nodeId);
-    if (!connection && kind === 'offer') connection = this.#createConnection(nodeId);
+    if (!connection && kind === 'offer') {
+      if (this.peers.size >= this.maxConnections) return;
+      connection = this.#createConnection(nodeId);
+    }
     if (!connection && kind === 'ice') {
       let pending = this.pendingIce.get(nodeId);
       if (!pending) {

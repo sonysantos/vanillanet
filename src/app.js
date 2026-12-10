@@ -6,6 +6,7 @@ import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingClient } from './signaling-client.js';
 import { PeerConnections } from './webrtc.js';
+import { MAX_GOSSIP_HOPS } from './peer-protocol.js';
 import {
   getLocalIdentity,
   getAllPostContents,
@@ -85,6 +86,7 @@ let networkSettings;
 let nodeSettings;
 let replyTargetId = null;
 let syncRequestChain = Promise.resolve();
+let catalogSendChain = Promise.resolve();
 let signalingRetryTimer;
 let peerRetryTimer;
 let signalingRetryAttempt = 0;
@@ -94,7 +96,9 @@ let shareTipTimeout;
 let statusMessage = '';
 let statusIsError = false;
 const peerStates = new Map();
+const peerErrors = new Map();
 const peerRetryAfter = new Map();
+const seenGossipHops = new Map();
 const routePostId = (() => {
   const match = window.location.pathname.match(/^\/posts\/([^/]+)\/?$/u);
   if (!match) return null;
@@ -107,6 +111,14 @@ const routePostId = (() => {
   }
 })();
 const pendingPostLookups = new Map();
+
+function shouldForwardGossip(id, hopCount) {
+  const previousHopCount = seenGossipHops.get(id);
+  if (previousHopCount !== undefined && previousHopCount <= hopCount) return false;
+  seenGossipHops.set(id, hopCount);
+  if (seenGossipHops.size > 20_000) seenGossipHops.delete(seenGossipHops.keys().next().value);
+  return true;
+}
 
 function renderAppStatus() {
   const connected = [...peerStates.values()].filter((state) => state === 'connected').length;
@@ -144,7 +156,8 @@ function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
     button.type = 'button';
     button.textContent = identity.nodeId < nodeId ? 'Connect' : 'Wait for offer';
     const state = peerStates.get(nodeId);
-    button.disabled = !peerConnections || identity.nodeId > nodeId || state === 'connected' || state === 'connecting';
+    button.disabled = !peerConnections || identity.nodeId > nodeId || state === 'connected' || state === 'connecting' ||
+      peerConnections.peers.size >= peerConnections.maxConnections;
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
@@ -167,7 +180,10 @@ function renderPeerStates() {
     label.textContent = `${nodeId.slice(0, 20)}…${nodeId.slice(-8)}`;
     label.title = nodeId;
     const status = document.createElement('span');
-    status.textContent = state;
+    status.className = 'peer-status';
+    const error = peerErrors.get(nodeId);
+    status.textContent = error ? `${state}: ${error}` : state;
+    if (error) status.title = error;
     item.append(label, status);
     elements.peerConnections.append(item);
   }
@@ -186,6 +202,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   const oldSignaling = signaling;
   signaling = null;
   peerStates.clear();
+  peerErrors.clear();
   peerRetryAfter.clear();
   peerAttemptPending = false;
   oldSignaling?.disconnect();
@@ -220,10 +237,10 @@ function schedulePeerRetry(delay = 5_000) {
 
 function maybeConnectToPeer() {
   if (!automaticConnectionEnabled || !networkSettings?.autoConnect || !signaling?.authenticated ||
-    !peerConnections || peerAttemptPending || peerConnections.peers.size > 0) return;
+    !peerConnections || peerAttemptPending || peerConnections.peers.size >= peerConnections.maxConnections) return;
   const now = Date.now();
   const candidates = [...signaling.nodes]
-    .filter((nodeId) => identity.nodeId < nodeId)
+    .filter((nodeId) => identity.nodeId < nodeId && !peerConnections.peers.has(nodeId))
     .sort();
   const candidate = candidates.find((nodeId) => (peerRetryAfter.get(nodeId) ?? 0) <= now);
   if (!candidate) {
@@ -273,21 +290,26 @@ function attachSignalingHandlers(activeSignaling) {
   });
 }
 
-async function sendCatalog(nodeId) {
-  const posts = (await listAllPosts(database)).slice(0, 10_000);
-  const events = (await listInteractionEvents(database)).slice(0, 10_000);
-  for (let index = 0; index < posts.length; index += 256) {
-    peerConnections.sendMessage(nodeId, 'POST_CATALOG', {
-      ids: posts.slice(index, index + 256).map((post) => post.payload.post_id),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  for (let index = 0; index < events.length; index += 256) {
-    peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', {
-      ids: events.slice(index, index + 256).map((event) => event.payload.event_id),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+function sendCatalog(nodeId) {
+  catalogSendChain = catalogSendChain.then(async () => {
+    const posts = (await listAllPosts(database)).slice(0, 10_000);
+    const events = (await listInteractionEvents(database)).slice(0, 10_000);
+    for (let index = 0; index < posts.length; index += 256) {
+      peerConnections.sendMessage(nodeId, 'POST_CATALOG', {
+        ids: posts.slice(index, index + 256).map((post) => post.payload.post_id),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    for (let index = 0; index < events.length; index += 256) {
+      peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', {
+        ids: events.slice(index, index + 256).map((event) => event.payload.event_id),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }).catch((error) => {
+    elements.signalingStatus.textContent = error.message || 'Could not send peer catalogs.';
+  });
+  return catalogSendChain;
 }
 
 function queueSyncRequests(nodeId, type, ids) {
@@ -313,6 +335,37 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${nodeId.slice(0, 20)}…`;
     return;
   }
+  if (message.type === 'GOSSIP_POST') {
+    const { hop_count: hopCount, post, public_key: authorPublicKey, text } = message.payload;
+    const postId = post.payload?.post_id;
+    const alreadyStored = Boolean(await getPostRecord(database, postId));
+    await saveReceivedPost(database, authorPublicKey, post, text);
+    if (!alreadyStored) await renderPosts();
+    if (shouldForwardGossip(postId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
+      broadcastPeerMessage('GOSSIP_POST', {
+        hop_count: hopCount + 1,
+        post,
+        public_key: authorPublicKey,
+        text,
+      }, { excludeNodeId: nodeId });
+    }
+    return;
+  }
+  if (message.type === 'GOSSIP_EVENT') {
+    const { event, hop_count: hopCount, public_key: authorPublicKey } = message.payload;
+    const eventId = event.payload?.event_id;
+    const alreadyStored = Boolean(await getInteractionEvent(database, eventId));
+    await saveInteractionEvent(database, authorPublicKey, event);
+    if (!alreadyStored) await renderPosts();
+    if (shouldForwardGossip(eventId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
+      broadcastPeerMessage('GOSSIP_EVENT', {
+        event,
+        hop_count: hopCount + 1,
+        public_key: authorPublicKey,
+      }, { excludeNodeId: nodeId });
+    }
+    return;
+  }
   const { ids } = message.payload;
   if (message.type === 'POST_CATALOG') {
     const missing = [];
@@ -330,7 +383,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
         const author = record.post.payload.author;
         const authorIdentity = author === identity.nodeId ? identity : await getPeerIdentity(database, author);
         if (authorIdentity?.publicKey) {
-          const payload = { ...record, public_key: authorIdentity.publicKey };
+          const payload = { ...record, hop_count: MAX_GOSSIP_HOPS, public_key: authorIdentity.publicKey };
           if (requestId) payload.request_id = requestId;
           peerConnections.sendMessage(nodeId, 'POST_DATA', payload);
         } else if (requestId) {
@@ -388,9 +441,10 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   }
 }
 
-function broadcastPeerMessage(type, payload) {
+function broadcastPeerMessage(type, payload, { excludeNodeId } = {}) {
   let sent = false;
   for (const nodeId of peerConnections?.peers.keys() ?? []) {
+    if (nodeId === excludeNodeId) continue;
     try {
       peerConnections.sendMessage(nodeId, type, payload);
       sent = true;
@@ -404,7 +458,13 @@ function broadcastPeerMessage(type, payload) {
 function attachPeerHandlers(activePeerConnections) {
   activePeerConnections.addEventListener('peer-state', (event) => {
     if (peerConnections !== activePeerConnections) return;
-    const { nodeId, state } = event.detail;
+    const { nodeId, state, error } = event.detail;
+    if (error) {
+      peerErrors.set(nodeId, error);
+      elements.signalingStatus.textContent = `Peer ${nodeId.slice(0, 20)}…: ${error}`;
+    } else if (state === 'connected') {
+      peerErrors.delete(nodeId);
+    }
     if (state === 'failed' || state === 'timeout' || state === 'closed') {
       for (const [requestId, lookup] of pendingPostLookups) {
         lookup.awaitingPeers.delete(nodeId);
@@ -423,6 +483,7 @@ function attachPeerHandlers(activePeerConnections) {
     renderPeerStates();
     renderNetworkNodes();
     renderAppStatus();
+    maybeConnectToPeer();
   });
   activePeerConnections.addEventListener('peer-message', (event) => {
     if (peerConnections !== activePeerConnections) return;
@@ -454,6 +515,7 @@ async function connectToSignaling({ automatic = false } = {}) {
       publicKey: identity.publicKey,
       signaling: activeSignaling,
       iceServers: networkSettings.iceServers,
+      maxConnections: nodeSettings.maxConnections,
     });
     attachPeerHandlers(peerConnections);
   }
@@ -672,8 +734,12 @@ async function setInteraction(targetPostId, kind) {
     const nextKind = nextInteractionKind(current, kind);
     const signedEvent = await createInteractionEvent(identity, targetPostId, nextKind, currentRevision + 1);
     await saveInteractionEvent(database, identity.publicKey, signedEvent);
-    const type = nextKind === 'clear' ? 'CLEAR_EVENT' : kind === 'like' ? 'LIKE_EVENT' : 'FLAG_EVENT';
-    const delivered = broadcastPeerMessage(type, { event: signedEvent });
+    const delivered = broadcastPeerMessage('GOSSIP_EVENT', {
+      event: signedEvent,
+      hop_count: 1,
+      public_key: identity.publicKey,
+    });
+    shouldForwardGossip(signedEvent.payload.event_id, 0);
     await renderPosts();
     const actionLabel = nextKind === 'clear' ? `${kind === 'like' ? 'Like' : 'Flag'} removed` : `${kind === 'like' ? 'Like' : 'Flag'} saved`;
     report(delivered ? `${actionLabel} and sent to the connected peer.` : `${actionLabel} on this device.`);
@@ -699,7 +765,8 @@ async function sharePost(targetPostId) {
     copied = true;
     const event = await createShareEvent(identity, targetPostId);
     await saveInteractionEvent(database, identity.publicKey, event);
-    broadcastPeerMessage('SHARE_EVENT', { event });
+    broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: 1, public_key: identity.publicKey });
+    shouldForwardGossip(event.payload.event_id, 0);
     await renderPosts();
     showShareTip(targetPostId);
   } catch (error) {
@@ -778,7 +845,8 @@ function setSidebarOpen(open) {
   elements.technicalSidebar.classList.toggle('is-open', open);
   elements.technicalSidebar.setAttribute('aria-hidden', String(!open));
   elements.technicalSidebar.inert = !open;
-  elements.sidebarBackdrop.hidden = !open;
+  elements.sidebarBackdrop.setAttribute('aria-hidden', String(!open));
+  elements.sidebarBackdrop.inert = !open;
   elements.sidebarToggle.setAttribute('aria-expanded', String(open));
   elements.sidebarToggle.setAttribute('aria-label', open ? 'Close node menu' : 'Open node menu');
   document.body.classList.toggle('sidebar-open', open);
@@ -802,6 +870,8 @@ elements.saveNodeSettings.addEventListener('click', async () => {
     }));
     nodeSettings = await saveNodeSettings(database, values);
     applyNodeSettings(nodeSettings);
+    peerConnections?.setMaxConnections(nodeSettings.maxConnections);
+    maybeConnectToPeer();
     elements.nodeSettingsStatus.textContent = 'Node settings saved on this device.';
   } catch (error) {
     elements.nodeSettingsStatus.textContent = error.message || 'Could not save node settings.';
@@ -850,7 +920,13 @@ elements.form.addEventListener('submit', async (event) => {
   try {
     const post = await createPost(identity, normalizedText, { answerTo: replyTargetId });
     await saveOwnPost(database, post, normalizedText);
-    const delivered = broadcastPeerMessage('POST_DATA', { post, text: normalizedText });
+    const delivered = broadcastPeerMessage('GOSSIP_POST', {
+      hop_count: 1,
+      post,
+      public_key: identity.publicKey,
+      text: normalizedText,
+    });
+    shouldForwardGossip(post.payload.post_id, 0);
     elements.form.reset();
     elements.text.dispatchEvent(new Event('input'));
     cancelReply();

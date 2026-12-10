@@ -594,8 +594,10 @@ Suggested initial types:
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
 
-Phase 3 peer messages use a strict version-1 JSON envelope over the
-WebRTC DataChannel. `HELLO` contains `node_id` and `public_key`; the
+Peer messages use a strict version-2 JSON envelope over the WebRTC
+DataChannel. Version 2 is incompatible with version 1: an older client
+rejects the envelope and closes the DataChannel. `HELLO` contains
+`node_id` and `public_key`; the
 receiver derives the ID from the key and requires it to match the
 signaling-authenticated peer. After that check, peers exchange batches
 of up to 256 post IDs with `POST_CATALOG` and event IDs with
@@ -605,7 +607,8 @@ all missing history in this phase. `POST_DATA` carries a signed post and
 its text. When relaying a received post, it also carries the original
 author's public key; receivers derive the author node ID from that key
 before verifying the post signature. `POST_REQUEST` includes a random
-UUIDv4 `request_id`; `POST_DATA` echoes it, while `POST_NOT_FOUND`
+UUIDv4 `request_id`; `POST_DATA` echoes it and includes a `hop_count`,
+while `POST_NOT_FOUND`
 includes it together with the missing `post_id`. A requester ignores
 responses for unknown request IDs. It searches only currently connected
 peers; if none are connected, it reports a miss immediately. Otherwise,
@@ -615,14 +618,29 @@ lookup timeout expires.
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64
-KiB, outbound buffering to 256 KiB, and inbound messages to 200 per
-second per connection. History synchronization is paced; the client
-offers up to 10,000 records of each kind.
+KiB, outbound buffering to 256 KiB, and inbound and outbound messages
+to 200 per second per connection. History synchronization is paced; the
+client offers up to 10,000 records of each kind.
 
-Gossip may propagate announcements, posts, and interaction events, with
-deduplication by ID, hop limits, size limits, and rate control. Do not
-implement unlimited propagation. Catalogs must be exchanged before full
-content so each node can select what it wants to request.
+Phase 4 permits up to the local `maxConnections` setting (default 10,
+range 1--50). The client keeps currently available signaling nodes as
+candidate neighbors, tries additional candidates when capacity is
+available, and cools a failed candidate down for five seconds before
+retrying it. A node that reaches its local connection limit ignores new
+incoming offers. Catalogs are exchanged separately with every connected
+neighbor and missing records are requested in bounded batches.
+
+`GOSSIP_POST` and `GOSSIP_EVENT` forward newly published or received
+records to connected neighbors other than the sender. The origin starts
+with `hop_count: 1`; each relay increments it, and a record is not
+forwarded beyond five hops. Each browser keeps a bounded, in-memory set
+of 20,000 recently seen record IDs to stop loops. Gossip frames carry the
+original author's public key and are verified before storage or relay.
+History responses use the maximum hop count and are not gossiped again;
+catalog exchange remains the recovery path for requested history.
+All version-1 peer clients must be upgraded before they can connect to
+version-2 clients. Signaling messages and signed post/event envelopes
+remain at their separately defined protocol versions.
 
 ### 11.3 Initial signaling recipient authentication
 
@@ -704,10 +722,10 @@ exploration as the complementary share; temporary storage 0--100 MB;
 minimum flags 0--1000; moderation ratios 0--5; and retention weights
 0--100 percent per factor. These bounds are local interface limits, not
 protocol constraints. Settings are stored in IndexedDB and are not
-included in encrypted backups. Until the relevant phases are
-implemented, controls for connection selection, retention, and
-moderation store preferences only; Phase 2 still permits one active
-peer.
+included in encrypted backups. Phase 4 enforces the configured
+connection limit. Affinity and exploration preferences remain stored
+for later use because nodes do not yet publish interests; retention and
+moderation settings remain preferences until Phase 6.
 
 ## 12. Propagation and local moderation
 
@@ -951,6 +969,11 @@ through protocol versioning.
     target `node_id`. `SIGNAL_AUTH` signs the JCS envelope payload
     `{server_id, node_id, nonce}`. Initial service limits and message
     schemas are defined in Section 9.2.1.
+-   **Phase 4 peer protocol:** JSON envelope version 2, incompatible
+    with version 1; 64 KiB frames; up to 200 incoming and outgoing
+    messages per second per peer; outbound buffer cap of 256 KiB;
+    gossip hop limit of 5; in-memory deduplication window of 20,000
+    record IDs.
 
 ### 19.2 Node-configurable experimental defaults
 
@@ -982,10 +1005,10 @@ and cannot be relaxed by an individual node.
 -   Key rotation, identity migration, and revocation after a key is
     compromised. The initial version uses a stable key and has no
     recovery mechanism.
--   Exact hard limits for message frames, batches, hop counts, gossip
-    rates, timeouts, and backpressure. Establish conservative values
-    during implementation and tests; node settings may impose stricter
-    limits but cannot disable hard limits.
+-   Tune the documented hard limits for frames, batches, hop counts,
+    message rates, timeouts, and backpressure through controlled and
+    real-network testing. Node settings may impose stricter limits but
+    cannot disable protocol safety limits.
 -   Bootstrap/signaling server deployment, discovery, abuse handling,
     and operational guidance.
 -   TURN availability, volunteer operation, and relay costs. The client

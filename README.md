@@ -19,8 +19,9 @@ control its content.
 > signaling server, and establish a WebRTC DataChannel with another
 > browser. Connected nodes exchange missing post history and signed
 > like/share/flag events directly over that channel. Replies are first-class
-> signed posts. Moderation, selective replication, and multi-peer
-> networking remain future work.
+> signed posts. Multi-peer connections, catalog-based replication, and
+> bounded gossip are implemented; interest-based selection, moderation,
+> and retention remain future work.
 
 ## Run locally
 
@@ -37,9 +38,12 @@ own IndexedDB). Run the signaling server and Vite in separate terminals,
 then open the Vite URL in both profiles. Each profile creates and stores
 its identity on first launch, connects to `ws://localhost:8787` with
 server ID `vanilla-local`, discovers the other node, and starts the
-DataChannel connection automatically when its node ID sorts first. Both
-should show each other's posts and interaction counts after the
-connection and history sync complete. Replies, likes, shares, and flags
+DataChannel connection automatically when its node ID sorts first,
+up to its configured connection limit. Both profiles must run a client
+that supports peer protocol version 2; version 1 clients cannot connect
+to them. Nodes exchange catalogs and relay new posts and events up to
+five hops. Both should show each other's posts and interaction counts
+after connection and history sync complete. Replies, likes, shares, and flags
 are signed and sent peer to peer. Click an active Like or Flag again to
 remove it. Share copies the post link and records that action in the
 share count. The connection settings are saved per
