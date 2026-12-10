@@ -50,9 +50,14 @@ export function parsePeerMessage(data) {
     if (!exactKeys(payload, ['request_id', 'post_id']) || !UUID_V4.test(payload.request_id) ||
       !UUID_V4.test(payload.post_id) || payload.request_id !== payload.request_id.toLowerCase() ||
       payload.post_id !== payload.post_id.toLowerCase()) throw new TypeError('POST_NOT_FOUND is invalid.');
-  } else if (type === 'LIKE_EVENT' || type === 'FLAG_EVENT' || type === 'SHARE_EVENT') {
+  } else if (type === 'LIKE_EVENT' || type === 'FLAG_EVENT' || type === 'SHARE_EVENT' || type === 'CLEAR_EVENT') {
     if (!exactKeys(payload, ['event']) || !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||
-      payload.event.type !== ({ LIKE_EVENT: 'like_event', FLAG_EVENT: 'flag_event', SHARE_EVENT: 'share_event' })[type]) {
+      payload.event.type !== ({
+        LIKE_EVENT: 'like_event',
+        FLAG_EVENT: 'flag_event',
+        SHARE_EVENT: 'share_event',
+        CLEAR_EVENT: 'clear_event',
+      })[type]) {
       throw new TypeError(`${type} is invalid.`);
     }
   } else {

@@ -92,9 +92,9 @@ system judgments. Each node owner decides which categories to consider
 in their local policy.
 
 Each node identity may have at most one active like or flag per post.
-The author may change their choice later. A change must be represented
-by a new signed event that logically supersedes that author's previous
-event for that post.
+Clicking the active Like or Flag again removes it. Changing the choice or
+removing it creates a new signed event that logically supersedes the
+author's previous event for that post.
 
 Likes, shares, and flags are signed, immutable distributed events, not
 authoritative counters. Each node identity may have one active like or
@@ -584,6 +584,7 @@ Suggested initial types:
     not available from this node.
 -   `POST_ANNOUNCE`: announcement of a new post.
 -   `LIKE_EVENT`: like event.
+-   `CLEAR_EVENT`: clears the author's current like/flag choice.
 -   `SHARE_EVENT`: share event.
 -   `FLAG_EVENT`: flag event.
 -   `INTERESTS`: interests published by the node.
@@ -610,7 +611,7 @@ responses for unknown request IDs. It searches only currently connected
 peers; if none are connected, it reports a miss immediately. Otherwise,
 it reports a miss after every queried peer responds negatively or the
 lookup timeout expires.
-`LIKE_EVENT`, `SHARE_EVENT`, and `FLAG_EVENT` carry the signed event. Posts,
+`LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, and `SHARE_EVENT` carry the signed event. Posts,
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64
@@ -652,9 +653,10 @@ verification.
 ### 11.4 Initial event conflict rule
 
 For the first implementation, each author has one like/flag
-interaction-state stream per target post. Each like/flag update carries a monotonically
-increasing `revision` within that stream and a unique event ID. The
-active update is the event with the greatest revision; if two valid
+interaction-state stream per target post. Each `like_event`,
+`flag_event`, or `clear_event` carries a monotonically increasing
+`revision` within that stream and a unique event ID. The active update
+is the event with the greatest revision; if two valid
 events have the same revision, choose the lexicographically greatest
 event ID as a deterministic tie-breaker. Keep the signed event history;
 do not delete superseded events. Wall-clock timestamps are not used to
@@ -667,14 +669,16 @@ once they have received the same event set. Revisit if real-world
 testing exposes problems.
 
 Like and flag records are signed envelopes named `like_event` and
-`flag_event`. Their payloads contain `event_id` (UUIDv4),
+`flag_event`; a withdrawal is a `clear_event`. Their payloads contain `event_id` (UUIDv4),
 `target_post_id`, `author`, positive safe-integer `revision`, and
 `created_at` (UTC RFC 3339). A flag also contains a `category` from the
 initial set `hate_speech`, `misinformation`, `spam`, `harassment`,
 `illegal_content`, or `other`. Each author has one stream per target
-post across both event types. Clicking the already active choice is a
-no-op; switching choice creates a higher-revision signed event. Counts
-include only the selected latest event for each author and target.
+post across like, flag, and clear events. Clicking the active Like or
+Flag creates a higher-revision `clear_event`; switching choice creates
+a higher-revision Like or Flag event. A selected clear event contributes
+no like or flag to the counts. Counts include only the selected latest
+event for each author and target.
 Share records are signed `share_event` envelopes with an event ID,
 target post ID, author, and UTC creation time. Each successful copy of a
 post link creates a separate share event; copies do not supersede one

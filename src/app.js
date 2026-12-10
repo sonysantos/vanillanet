@@ -1,7 +1,7 @@
 import { createIdentity, deriveNodeId } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
 import { createIdenticon } from './identicon.js';
-import { activeInteractions, createInteractionEvent, createShareEvent } from './events.js';
+import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingClient } from './signaling-client.js';
@@ -91,6 +91,8 @@ let signalingRetryAttempt = 0;
 let automaticConnectionEnabled = true;
 let peerAttemptPending = false;
 let shareTipTimeout;
+let statusMessage = '';
+let statusIsError = false;
 const peerStates = new Map();
 const peerRetryAfter = new Map();
 const routePostId = (() => {
@@ -106,9 +108,17 @@ const routePostId = (() => {
 })();
 const pendingPostLookups = new Map();
 
+function renderAppStatus() {
+  const connected = [...peerStates.values()].filter((state) => state === 'connected').length;
+  const connectedLabel = `${connected} connected ${connected === 1 ? 'node' : 'nodes'}`;
+  elements.status.textContent = statusMessage ? `${statusMessage} · ${connectedLabel}` : connectedLabel;
+  elements.status.classList.toggle('is-error', statusIsError);
+}
+
 function report(message, isError = false) {
-  elements.status.textContent = message;
-  elements.status.classList.toggle('is-error', isError);
+  statusMessage = message;
+  statusIsError = isError;
+  renderAppStatus();
 }
 
 function showNode() {
@@ -181,6 +191,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   oldSignaling?.disconnect();
   renderNetworkNodes([]);
   renderPeerStates();
+  renderAppStatus();
   elements.signalingConnect.disabled = false;
   elements.signalingDisconnect.disabled = true;
   elements.signalingStatus.textContent = 'Not connected to a signaling server.';
@@ -333,7 +344,12 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     for (const id of ids) {
       const event = await getInteractionEvent(database, id);
       if (event) {
-        const eventType = { like_event: 'LIKE_EVENT', flag_event: 'FLAG_EVENT', share_event: 'SHARE_EVENT' }[event.type];
+        const eventType = {
+          like_event: 'LIKE_EVENT',
+          flag_event: 'FLAG_EVENT',
+          share_event: 'SHARE_EVENT',
+          clear_event: 'CLEAR_EVENT',
+        }[event.type];
         peerConnections.sendMessage(nodeId, eventType, { event });
       }
     }
@@ -364,7 +380,8 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       pendingPostLookups.delete(requestId);
       lookup.resolve(false);
     }
-  } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT' || message.type === 'SHARE_EVENT') {
+  } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT' ||
+    message.type === 'SHARE_EVENT' || message.type === 'CLEAR_EVENT') {
     if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
     await saveInteractionEvent(database, publicKey, message.payload.event);
     await renderPosts();
@@ -405,6 +422,7 @@ function attachPeerHandlers(activePeerConnections) {
     }
     renderPeerStates();
     renderNetworkNodes();
+    renderAppStatus();
   });
   activePeerConnections.addEventListener('peer-message', (event) => {
     if (peerConnections !== activePeerConnections) return;
@@ -528,14 +546,18 @@ async function renderPosts() {
     const like = document.createElement('button');
     like.className = 'button button-quiet button-small';
     like.type = 'button';
-    like.textContent = `${localEvent?.type === 'like_event' ? 'Liked' : 'Like'} · ${counts.likes}`;
-    like.disabled = localEvent?.type === 'like_event';
+    const ownLike = localEvent?.type === 'like_event';
+    like.textContent = `${ownLike ? 'Liked' : 'Like'} · ${counts.likes}`;
+    like.classList.toggle('is-own-interaction', ownLike);
+    like.setAttribute('aria-pressed', String(ownLike));
     like.addEventListener('click', () => void setInteraction(post.payload.post_id, 'like'));
     const flag = document.createElement('button');
     flag.className = 'button button-quiet button-small';
     flag.type = 'button';
-    flag.textContent = `${localEvent?.type === 'flag_event' ? 'Flagged' : 'Flag'} · ${counts.flags}`;
-    flag.disabled = localEvent?.type === 'flag_event';
+    const ownFlag = localEvent?.type === 'flag_event';
+    flag.textContent = `${ownFlag ? 'Flagged' : 'Flag'} · ${counts.flags}`;
+    flag.classList.toggle('is-own-interaction', ownFlag);
+    flag.setAttribute('aria-pressed', String(ownFlag));
     flag.addEventListener('click', () => void setInteraction(post.payload.post_id, 'flag'));
     const reply = document.createElement('button');
     reply.className = 'button button-quiet button-small';
@@ -643,16 +665,18 @@ async function setInteraction(targetPostId, kind) {
     const events = await listInteractionEvents(database);
     const stream = events.filter((event) => event.payload.author === identity.nodeId &&
       event.payload.target_post_id === targetPostId);
-    const revised = stream.filter((event) => event.type === 'like_event' || event.type === 'flag_event');
+    const revised = stream.filter((event) =>
+      event.type === 'like_event' || event.type === 'flag_event' || event.type === 'clear_event');
     const currentRevision = Math.max(0, ...revised.map((event) => event.payload.revision));
     const current = activeInteractions(revised)[0];
-    if (current?.type === `${kind}_event`) return;
-    const signedEvent = await createInteractionEvent(identity, targetPostId, kind, currentRevision + 1);
+    const nextKind = nextInteractionKind(current, kind);
+    const signedEvent = await createInteractionEvent(identity, targetPostId, nextKind, currentRevision + 1);
     await saveInteractionEvent(database, identity.publicKey, signedEvent);
-    const type = kind === 'like' ? 'LIKE_EVENT' : 'FLAG_EVENT';
+    const type = nextKind === 'clear' ? 'CLEAR_EVENT' : kind === 'like' ? 'LIKE_EVENT' : 'FLAG_EVENT';
     const delivered = broadcastPeerMessage(type, { event: signedEvent });
     await renderPosts();
-    report(delivered ? `${kind === 'like' ? 'Like' : 'Flag'} saved and sent to the connected peer.` : `${kind === 'like' ? 'Like' : 'Flag'} saved on this device.`);
+    const actionLabel = nextKind === 'clear' ? `${kind === 'like' ? 'Like' : 'Flag'} removed` : `${kind === 'like' ? 'Like' : 'Flag'} saved`;
+    report(delivered ? `${actionLabel} and sent to the connected peer.` : `${actionLabel} on this device.`);
   } catch (error) {
     report(error.message || 'Could not save this interaction.', true);
   }

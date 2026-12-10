@@ -91,6 +91,10 @@ test('version 2 backup restores received posts and signed interaction history', 
     await saveReceivedPost(source.database, remote.publicKey, remotePost, 'peer content');
     const flag = await createInteractionEvent(remote, remotePost.payload.post_id, 'flag', 1);
     await saveInteractionEvent(source.database, remote.publicKey, flag);
+    const clearFlag = await createInteractionEvent(remote, remotePost.payload.post_id, 'clear', 2, {
+      eventId: 'dbff4bb8-1dd6-44e4-ae31-6b46c410be75',
+    });
+    await saveInteractionEvent(source.database, remote.publicKey, clearFlag);
     const share = await createShareEvent(remote, remotePost.payload.post_id, {
       eventId: 'e4e2c851-013c-4bb2-9187-dbb59601dd4c',
     });
@@ -102,7 +106,7 @@ test('version 2 backup restores received posts and signed interaction history', 
     await importLocalBackup(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
     assert.equal((await getLocalIdentity(destination.database)).nodeId, owner.nodeId);
-    const expectedEvents = [flag, share].sort((left, right) => left.payload.event_id.localeCompare(right.payload.event_id));
+    const expectedEvents = [flag, clearFlag, share].sort((left, right) => left.payload.event_id.localeCompare(right.payload.event_id));
     assert.deepEqual(await listInteractionEvents(destination.database), expectedEvents);
     await importLocalBackup(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);

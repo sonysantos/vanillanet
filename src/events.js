@@ -9,7 +9,7 @@ export async function createInteractionEvent(identity, targetPostId, kind, revis
   category = 'other',
 } = {}) {
   if (!UUID_V4.test(targetPostId) || !UUID_V4.test(eventId)) throw new TypeError('Event and target IDs must be UUIDv4 values.');
-  if (!['like', 'flag'].includes(kind)) throw new TypeError('Interaction type must be like or flag.');
+  if (!['like', 'flag', 'clear'].includes(kind)) throw new TypeError('Interaction type must be like, flag, or clear.');
   if (!Number.isSafeInteger(revision) || revision < 1) throw new RangeError('Event revision must be a positive safe integer.');
   if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw new TypeError('Event timestamp is invalid.');
   if (kind === 'flag' && !FLAG_CATEGORIES.has(category)) throw new TypeError('Flag category is not supported.');
@@ -48,10 +48,17 @@ export async function createShareEvent(identity, targetPostId, {
   });
 }
 
+export function nextInteractionKind(current, requestedKind) {
+  if (requestedKind !== 'like' && requestedKind !== 'flag') {
+    throw new TypeError('Interaction choice must be like or flag.');
+  }
+  return current?.type === `${requestedKind}_event` ? 'clear' : requestedKind;
+}
+
 export async function validateInteractionEvent(publicKey, event) {
   try {
     const kind = event?.type === 'like_event' ? 'like' : event?.type === 'flag_event' ? 'flag' :
-      event?.type === 'share_event' ? 'share' : null;
+      event?.type === 'clear_event' ? 'clear' : event?.type === 'share_event' ? 'share' : null;
     const expected = ['author', 'created_at', 'event_id', 'target_post_id'];
     if (kind !== 'share') expected.push('revision');
     if (kind === 'flag') expected.push('category');

@@ -40,8 +40,9 @@ server ID `vanilla-local`, discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first. Both
 should show each other's posts and interaction counts after the
 connection and history sync complete. Replies, likes, shares, and flags
-are signed and sent peer to peer. Share copies the post link and records
-that action in the share count. The connection settings are saved per
+are signed and sent peer to peer. Click an active Like or Flag again to
+remove it. Share copies the post link and records that action in the
+share count. The connection settings are saved per
 browser; use the connection panel to pause automatic connection or
 configure another signaling server.
 

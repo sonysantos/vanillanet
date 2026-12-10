@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { identityFromSeed } from '../src/identity.js';
-import { activeInteractions, createInteractionEvent, createShareEvent, interactionCounts, validateInteractionEvent } from '../src/events.js';
+import { activeInteractions, createInteractionEvent, createShareEvent, interactionCounts, nextInteractionKind, validateInteractionEvent } from '../src/events.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const target = 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108';
+
+test('clicking an active Like or Flag again selects its signed clear event', () => {
+  assert.equal(nextInteractionKind({ type: 'like_event' }, 'like'), 'clear');
+  assert.equal(nextInteractionKind({ type: 'flag_event' }, 'flag'), 'clear');
+  assert.equal(nextInteractionKind({ type: 'like_event' }, 'flag'), 'flag');
+  assert.equal(nextInteractionKind(null, 'like'), 'like');
+});
 
 test('signs and validates like and flag events with revisions', async () => {
   const identity = await identityFromSeed(seed);
@@ -45,6 +52,54 @@ test('counts each signed share independently without superseding the author’s 
 
   assert.deepEqual(activeInteractions([like, firstShare, secondShare]), [like, firstShare, secondShare]);
   assert.deepEqual(interactionCounts([like, firstShare, secondShare], target), { likes: 1, shares: 2, flags: 0 });
+});
+
+test('a signed clear event withdraws the author’s active like or flag', async () => {
+  const identity = await identityFromSeed(seed);
+  const like = await createInteractionEvent(identity, target, 'like', 1, {
+    eventId: '6234198d-25e2-4685-87b4-b479cd8688dc',
+  });
+  const clearLike = await createInteractionEvent(identity, target, 'clear', 2, {
+    eventId: 'e4e2c851-013c-4bb2-9187-dbb59601dd4c',
+  });
+  const flag = await createInteractionEvent(identity, target, 'flag', 3, {
+    eventId: 'a05e12c8-2e6c-4c2e-998e-0bc9f18a0bd1',
+  });
+  const clearFlag = await createInteractionEvent(identity, target, 'clear', 4, {
+    eventId: 'dbff4bb8-1dd6-44e4-ae31-6b46c410be75',
+  });
+
+  assert.equal(await validateInteractionEvent(identity.publicKey, clearLike), true);
+  assert.equal(await validateInteractionEvent(identity.publicKey, clearFlag), true);
+  assert.deepEqual(activeInteractions([like, clearLike]), [clearLike]);
+  assert.deepEqual(interactionCounts([like, clearLike], target), { likes: 0, shares: 0, flags: 0 });
+  assert.deepEqual(activeInteractions([like, clearLike, flag, clearFlag]), [clearFlag]);
+  assert.deepEqual(interactionCounts([like, clearLike, flag, clearFlag], target), { likes: 0, shares: 0, flags: 0 });
+
+  for (const [history, choice, expectedRevision] of [
+    [[like, clearLike], 'like', 3],
+    [[like, clearLike, flag, clearFlag], 'flag', 5],
+  ]) {
+    const revised = history.filter((event) => ['like_event', 'flag_event', 'clear_event'].includes(event.type));
+    const current = activeInteractions(revised)[0];
+    const currentRevision = Math.max(0, ...revised.map((event) => event.payload.revision));
+    assert.equal(nextInteractionKind(current, choice), choice);
+    assert.equal(currentRevision + 1, expectedRevision);
+  }
+});
+
+test('a clear event from another node cannot withdraw the original author’s Like', async () => {
+  const author = await identityFromSeed(seed);
+  const otherNode = await identityFromSeed(Uint8Array.from(seed, (byte) => byte + 1));
+  const like = await createInteractionEvent(author, target, 'like', 1, {
+    eventId: '6234198d-25e2-4685-87b4-b479cd8688dc',
+  });
+  const unrelatedClear = await createInteractionEvent(otherNode, target, 'clear', 1, {
+    eventId: 'e4e2c851-013c-4bb2-9187-dbb59601dd4c',
+  });
+
+  assert.equal(await validateInteractionEvent(otherNode.publicKey, unrelatedClear), true);
+  assert.deepEqual(interactionCounts([like, unrelatedClear], target), { likes: 1, shares: 0, flags: 0 });
 });
 
 test('resolves concurrent interaction revisions deterministically', async () => {
