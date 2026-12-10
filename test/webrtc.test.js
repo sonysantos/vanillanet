@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 
 import { PeerConnections } from '../src/webrtc.js';
 import { createIdentity } from '../src/identity.js';
@@ -43,16 +43,79 @@ class FakePeerConnection {
     return { type: 'offer', sdp: 'v=0\r\n' };
   }
 
-  async setLocalDescription(description) {
-    this.localDescription = { ...description, toJSON: () => ({ ...description }) };
-    this.signalingState = 'have-local-offer';
+  async createAnswer() {
+    return { type: 'answer', sdp: 'v=0\r\n' };
   }
 
+  async setLocalDescription(description) {
+    this.localDescription = { ...description, toJSON: () => ({ ...description }) };
+    this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
+  }
+
+  async setRemoteDescription(description) {
+    this.remoteDescription = description;
+    this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable';
+  }
+
+  async addIceCandidate(candidate) {
+    if (candidate?.candidate === 'invalid') throw new Error('Unknown ufrag');
+    (this.candidates ??= []).push(candidate);
+  }
+
+  // Browsers do not fire connectionstatechange when close() is called locally.
   close() {
     this.connectionState = 'closed';
-    this.onconnectionstatechange?.();
+    this.channel?.close();
   }
 }
+
+function installFakePeerConnection() {
+  const original = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = FakePeerConnection;
+  FakePeerConnection.instances = [];
+  return () => {
+    if (original === undefined) delete globalThis.RTCPeerConnection;
+    else globalThis.RTCPeerConnection = original;
+  };
+}
+
+function fakeSignaling() {
+  const signaling = new EventTarget();
+  signaling.sent = [];
+  signaling.sendSignal = (...args) => signaling.sent.push(args);
+  return signaling;
+}
+
+function recordStates(peers) {
+  const states = [];
+  peers.addEventListener('peer-state', (event) => states.push(event.detail.state));
+  return states;
+}
+
+async function deliverSignal(signaling, fromNodeId, kind, data) {
+  signaling.dispatchEvent(new CustomEvent('signal', { detail: { from_node_id: fromNodeId, kind, data } }));
+  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function openAuthenticatedChannel(peers, local, remote) {
+  await peers.connect(remote.nodeId);
+  const channel = FakePeerConnection.instances.at(-1).channel;
+  channel.onopen();
+  await channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', {
+    node_id: remote.nodeId,
+    public_key: remote.publicKey,
+  })) });
+  return channel;
+}
+
+async function orderedIdentities() {
+  const first = await createIdentity();
+  const second = await createIdentity();
+  return first.nodeId < second.nodeId ? [first, second] : [second, first];
+}
+
+const lowNodeId = `sha256:${'0'.repeat(64)}`;
+const highNodeId = `sha256:${'1'.repeat(64)}`;
 
 test('the lower node ID initiates one offer and phase 2 limits the client to one peer', async () => {
   const originalPeerConnection = globalThis.RTCPeerConnection;
@@ -117,5 +180,134 @@ test('authenticates the DataChannel HELLO key and sends bounded application mess
     peers.close();
     if (originalPeerConnection === undefined) delete globalThis.RTCPeerConnection;
     else globalThis.RTCPeerConnection = originalPeerConnection;
+  }
+});
+
+test('a closed DataChannel releases the peer slot so the node can reconnect', async () => {
+  const restore = installFakePeerConnection();
+  const peers = new PeerConnections({ nodeId: lowNodeId, signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  try {
+    await peers.connect(highNodeId);
+    const first = FakePeerConnection.instances.at(-1);
+    first.channel.close();
+    assert.equal(peers.peers.has(highNodeId), false);
+    assert.equal(first.connectionState, 'closed');
+    assert.deepEqual(states, ['connecting', 'closed']);
+
+    await peers.connect(highNodeId);
+    assert.equal(FakePeerConnection.instances.length, 2);
+    assert.equal(peers.peers.get(highNodeId).peer, FakePeerConnection.instances[1]);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('late events from a replaced connection do not affect the new connection', async () => {
+  const restore = installFakePeerConnection();
+  const peers = new PeerConnections({ nodeId: lowNodeId, signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  try {
+    await peers.connect(highNodeId);
+    const old = FakePeerConnection.instances.at(-1);
+    old.channel.close();
+    await peers.connect(highNodeId);
+    const current = FakePeerConnection.instances.at(-1);
+    states.length = 0;
+
+    old.connectionState = 'failed';
+    old.onconnectionstatechange();
+    old.channel.onclose();
+    old.channel.onerror();
+
+    assert.equal(peers.peers.get(highNodeId).peer, current);
+    assert.notEqual(current.connectionState, 'closed');
+    assert.deepEqual(states, []);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('a rejected message tears down the connection and frees the slot', async () => {
+  const restore = installFakePeerConnection();
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  try {
+    const channel = await openAuthenticatedChannel(peers, local, remote);
+    await channel.onmessage({ data: 'not json' });
+    assert.equal(channel.readyState, 'closed');
+    assert.equal(peers.peers.has(remote.nodeId), false);
+    assert.equal(states.filter((state) => state === 'failed').length, 1);
+    assert.equal(states.includes('closed'), false);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('an unusable ICE candidate does not tear down the connection', async () => {
+  const restore = installFakePeerConnection();
+  const signaling = fakeSignaling();
+  const peers = new PeerConnections({ nodeId: highNodeId, signaling });
+  const states = recordStates(peers);
+  try {
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+    assert.deepEqual(signaling.sent.map(([, kind]) => kind), ['answer']);
+    await deliverSignal(signaling, lowNodeId, 'ice', { candidate: 'invalid', sdpMid: '0' });
+    await deliverSignal(signaling, lowNodeId, 'ice', { candidate: 'valid', sdpMid: '0' });
+
+    const connection = peers.peers.get(lowNodeId);
+    assert.ok(connection);
+    assert.deepEqual(connection.peer.candidates, [{ candidate: 'valid', sdpMid: '0' }]);
+    assert.equal(states.includes('failed'), false);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('a fresh offer replaces a stale connection held by the answering node', async () => {
+  const restore = installFakePeerConnection();
+  const signaling = fakeSignaling();
+  const peers = new PeerConnections({ nodeId: highNodeId, signaling, maxConnections: 1 });
+  const states = recordStates(peers);
+  try {
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+    const stale = peers.peers.get(lowNodeId).peer;
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+
+    const fresh = peers.peers.get(lowNodeId).peer;
+    assert.notEqual(fresh, stale);
+    assert.equal(stale.connectionState, 'closed');
+    assert.deepEqual(signaling.sent.map(([, kind]) => kind), ['answer', 'answer']);
+    assert.deepEqual(states, ['closed']);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('queued messages are drained within the 200 messages per second limit', async () => {
+  const restore = installFakePeerConnection();
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  try {
+    const channel = await openAuthenticatedChannel(peers, local, remote);
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    for (let index = 0; index < 250; index += 1) peers.sendMessage(remote.nodeId, 'POST_CATALOG', { ids: [] });
+
+    // HELLO and PING already used two slots of the one-second window.
+    assert.equal(channel.sent.length, 200);
+    mock.timers.tick(999);
+    assert.equal(channel.sent.length, 200);
+    mock.timers.tick(1);
+    assert.equal(channel.sent.length, 252);
+  } finally {
+    mock.timers.reset();
+    peers.close();
+    restore();
   }
 });
