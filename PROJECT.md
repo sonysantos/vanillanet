@@ -619,7 +619,12 @@ text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64
 KiB, outbound buffering to 256 KiB, and inbound and outbound messages
-to 200 per second per connection. History synchronization is paced; the
+to 200 per second per connection. The outbound rate applies when frames
+leave the send queue. Inbound frames are processed in order at up to 200
+per second; because an ordered DataChannel can deliver a backlog at once
+after packet loss, frames above that rate wait in a bounded inbound queue
+of at most 400 messages and 512 KiB per connection. Overflowing either
+bound closes the DataChannel. History synchronization is paced; the
 client offers up to 10,000 records of each kind.
 
 Phase 4 permits up to the local `maxConnections` setting (default 10,
@@ -971,7 +976,8 @@ through protocol versioning.
     schemas are defined in Section 9.2.1.
 -   **Phase 4 peer protocol:** JSON envelope version 2, incompatible
     with version 1; 64 KiB frames; up to 200 incoming and outgoing
-    messages per second per peer; outbound buffer cap of 256 KiB;
+    messages per second per peer, with incoming bursts held in a bounded
+    queue of 400 messages and 512 KiB; outbound buffer cap of 256 KiB;
     gossip hop limit of 5; in-memory deduplication window of 20,000
     record IDs.
 

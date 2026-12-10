@@ -10,6 +10,7 @@ These instructions apply to the entire Vanilla repository. Read this file before
 4. Do not assume that a discussed idea, technical possibility, or suggestion is an approved decision. Preserve the decisions explicitly documented.
 5. If files conflict, do not silently choose an interpretation. Identify the conflict and ask for guidance, unless it is clearly an editorial error that can be corrected without changing the meaning.
 6. Before starting, inspect the existing structure, relevant files, and Git status. Do not overwrite existing work or discard the user's changes.
+7. NEVER delete the git history.
 
 ## 2. Development principles
 
@@ -107,6 +108,7 @@ If a requirement is ambiguous and the interpretation could affect architecture, 
 
 - Do not commit, push, publish, create a release, or make remote changes unless explicitly requested.
 - Do not discard pre-existing user changes.
+- Preserve Git history: record follow-up changes as new commits instead of amending, rebasing, squashing, or force-pushing existing commits, unless explicitly requested.
 - Do not use commands such as `git reset --hard`, `git clean -fd`, or equivalent destructive commands without explicit authorization.
 - On completion, provide an objective summary of modified files and tests run.
 - Clearly list any limitations, outstanding items, or decisions needed.

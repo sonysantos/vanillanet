@@ -292,11 +292,13 @@ test('a fresh offer replaces a stale connection held by the answering node', asy
 
 test('queued messages are drained within the 200 messages per second limit', async () => {
   const restore = installFakePeerConnection();
+  // Freeze the clock before the handshake so HELLO, PING, and the queued
+  // frames share one timestamp and the window boundary is deterministic.
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const [local, remote] = await orderedIdentities();
   const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
   try {
     const channel = await openAuthenticatedChannel(peers, local, remote);
-    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     for (let index = 0; index < 250; index += 1) peers.sendMessage(remote.nodeId, 'POST_CATALOG', { ids: [] });
 
     // HELLO and PING already used two slots of the one-second window.
@@ -307,6 +309,99 @@ test('queued messages are drained within the 200 messages per second limit', asy
     assert.equal(channel.sent.length, 252);
   } finally {
     mock.timers.reset();
+    peers.close();
+    restore();
+  }
+});
+
+async function flushTasks() {
+  for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function withInboundPeer(run) {
+  const restore = installFakePeerConnection();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  const received = [];
+  peers.addEventListener('peer-message', (event) => {
+    if (event.detail.message) received.push(event.detail.message);
+  });
+  try {
+    const channel = await openAuthenticatedChannel(peers, local, remote);
+    await run({ channel, peers, remote, received, states });
+  } finally {
+    mock.timers.reset();
+    peers.close();
+    restore();
+  }
+}
+
+const catalogFrame = JSON.stringify(peerEnvelope('POST_CATALOG', { ids: [] }));
+
+test('an inbound burst is queued and processed at 200 messages per second', async () => {
+  await withInboundPeer(async ({ channel, peers, remote, received, states }) => {
+    for (let index = 0; index < 250; index += 1) channel.onmessage({ data: catalogFrame });
+    await flushTasks();
+    // HELLO already used one slot of the one-second window.
+    assert.equal(received.length, 199);
+    mock.timers.tick(999);
+    await flushTasks();
+    assert.equal(received.length, 199);
+    mock.timers.tick(1);
+    await flushTasks();
+    assert.equal(received.length, 250);
+    assert.ok(peers.peers.has(remote.nodeId));
+    assert.equal(states.includes('failed'), false);
+  });
+});
+
+test('overflowing the inbound queue by message count closes the connection', async () => {
+  await withInboundPeer(async ({ channel, peers, remote, states }) => {
+    for (let index = 0; index < 199; index += 1) channel.onmessage({ data: catalogFrame });
+    await flushTasks();
+    for (let index = 0; index < 400; index += 1) channel.onmessage({ data: catalogFrame });
+    await flushTasks();
+    assert.ok(peers.peers.has(remote.nodeId));
+    channel.onmessage({ data: catalogFrame });
+    await flushTasks();
+    assert.equal(peers.peers.has(remote.nodeId), false);
+    assert.equal(channel.readyState, 'closed');
+    assert.deepEqual(states.filter((state) => state === 'failed'), ['failed']);
+  });
+});
+
+test('overflowing the inbound queue by bytes closes the connection', async () => {
+  await withInboundPeer(async ({ channel, peers, remote }) => {
+    for (let index = 0; index < 199; index += 1) channel.onmessage({ data: catalogFrame });
+    await flushTasks();
+    const largeFrame = 'x'.repeat(60 * 1024);
+    for (let index = 0; index < 8; index += 1) channel.onmessage({ data: largeFrame });
+    await flushTasks();
+    assert.ok(peers.peers.has(remote.nodeId));
+    channel.onmessage({ data: largeFrame });
+    await flushTasks();
+    assert.equal(peers.peers.has(remote.nodeId), false);
+  });
+});
+
+test('frames that follow HELLO wait for the HELLO key check', async () => {
+  const restore = installFakePeerConnection();
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  const received = [];
+  peers.addEventListener('peer-message', (event) => received.push(event.detail.type ?? event.detail.message.type));
+  try {
+    await peers.connect(remote.nodeId);
+    const channel = FakePeerConnection.instances.at(-1).channel;
+    channel.onopen();
+    channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', { node_id: remote.nodeId, public_key: remote.publicKey })) });
+    await channel.onmessage({ data: catalogFrame });
+    assert.deepEqual(received, ['HELLO', 'POST_CATALOG']);
+    assert.equal(states.includes('failed'), false);
+  } finally {
     peers.close();
     restore();
   }

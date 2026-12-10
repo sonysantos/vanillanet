@@ -1,5 +1,5 @@
 import { deriveNodeId } from './identity.js';
-import { parsePeerMessage, serializePeerMessage } from './peer-protocol.js';
+import { MAX_PEER_MESSAGE_BYTES, parsePeerMessage, serializePeerMessage } from './peer-protocol.js';
 
 function validNodeId(value) {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/u.test(value);
@@ -7,6 +7,9 @@ function validNodeId(value) {
 
 const MAX_MESSAGES_PER_SECOND = 200;
 const MAX_BUFFERED_BYTES = 256 * 1024;
+// About two seconds of traffic at the maximum processing rate.
+const MAX_INBOUND_QUEUE_MESSAGES = 400;
+const MAX_INBOUND_QUEUE_BYTES = 512 * 1024;
 
 function pruneRateWindow(timestamps, now) {
   while (timestamps.length && now - timestamps[0] >= 1000) timestamps.shift();
@@ -129,6 +132,11 @@ export class PeerConnections extends EventTarget {
       outboundWindow: [],
       createdAt: Date.now(),
       inboundWindow: [],
+      inbound: [],
+      inboundBytes: 0,
+      inboundActive: false,
+      inboundDone: Promise.resolve(),
+      inboundTimer: null,
       polite: nodeId > this.nodeId,
       timeout: setTimeout(() => {
         if (peer.connectionState !== 'connected') this.#teardown(connection, 'timeout');
@@ -179,39 +187,94 @@ export class PeerConnections extends EventTarget {
       this.#sendControl(connection, 'HELLO', { node_id: this.nodeId, public_key: this.publicKey });
       this.#emitState(nodeId, 'connected');
     };
-    channel.onmessage = async (event) => {
-      if (connection.closed) return;
-      try {
-        if (!allowMessageRate(connection.inboundWindow, Date.now())) {
-          throw new RangeError('Peer message rate limit exceeded.');
-        }
-        if (typeof event.data !== 'string') throw new TypeError('Peer messages must be text.');
-        const message = parsePeerMessage(event.data);
-        if (message.type === 'HELLO') {
-          if (message.payload.node_id !== nodeId || await deriveNodeId(message.payload.public_key) !== nodeId) {
-            throw new TypeError('Peer HELLO identity does not match the signaling sender.');
-          }
-          if (connection.closed) return;
-          connection.remotePublicKey = message.payload.public_key;
-          this.#sendControl(connection, 'PING', { node_id: this.nodeId });
-          this.#drain(connection);
-          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'HELLO', publicKey: connection.remotePublicKey } }));
-        } else if (message.type === 'PING') {
-          if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
-          this.#sendControl(connection, 'PONG', { node_id: this.nodeId });
-        } else if (message.type === 'PONG') {
-          if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
-          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'PONG' } }));
-        } else {
-          if (!connection.remotePublicKey) throw new TypeError('Peer must authenticate with HELLO first.');
-          this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, publicKey: connection.remotePublicKey, message } }));
-        }
-      } catch (error) {
-        this.#teardown(connection, 'failed', error?.message || 'Peer message was rejected.');
-      }
-    };
+    channel.onmessage = (event) => this.#receive(connection, event.data);
     channel.onclose = () => this.#teardown(connection, 'closed');
     channel.onerror = () => this.#teardown(connection, 'failed', 'DataChannel failed.');
+  }
+
+  // Ordered DataChannels hold every frame behind a lost packet and then deliver
+  // the backlog at once, so a sender within 200 messages per second can still
+  // arrive in a burst. Frames beyond the processing rate wait in a bounded
+  // queue; only overflowing that queue closes the connection.
+  #receive(connection, data) {
+    if (connection.closed) return Promise.resolve();
+    if (typeof data !== 'string') {
+      this.#teardown(connection, 'failed', 'Peer messages must be text.');
+      return Promise.resolve();
+    }
+    const bytes = new TextEncoder().encode(data).byteLength;
+    if (bytes > MAX_PEER_MESSAGE_BYTES) {
+      this.#teardown(connection, 'failed', 'Peer message exceeds the frame size limit.');
+      return Promise.resolve();
+    }
+    connection.inbound.push({ data, bytes });
+    connection.inboundBytes += bytes;
+    if (connection.inbound.length > MAX_INBOUND_QUEUE_MESSAGES || connection.inboundBytes > MAX_INBOUND_QUEUE_BYTES) {
+      this.#teardown(connection, 'failed', 'Peer exceeded the inbound message queue.');
+      return Promise.resolve();
+    }
+    return this.#processInbound(connection);
+  }
+
+  #processInbound(connection) {
+    if (connection.inboundActive) return connection.inboundDone;
+    connection.inboundActive = true;
+    connection.inboundDone = this.#runInbound(connection);
+    return connection.inboundDone;
+  }
+
+  // Messages are handled one at a time and in order, so frames that follow
+  // HELLO are not processed before the HELLO key check completes.
+  async #runInbound(connection) {
+    try {
+      while (!connection.closed && connection.inbound.length > 0) {
+        const now = Date.now();
+        if (!allowMessageRate(connection.inboundWindow, now)) {
+          this.#scheduleInbound(connection, 1000 - (now - connection.inboundWindow[0]));
+          break;
+        }
+        const next = connection.inbound.shift();
+        connection.inboundBytes -= next.bytes;
+        await this.#handleMessage(connection, next.data);
+      }
+    } catch (error) {
+      this.#teardown(connection, 'failed', error?.message || 'Peer message was rejected.');
+    } finally {
+      connection.inboundActive = false;
+    }
+  }
+
+  #scheduleInbound(connection, delay) {
+    if (connection.inboundTimer) return;
+    connection.inboundTimer = setTimeout(() => {
+      connection.inboundTimer = null;
+      void this.#processInbound(connection);
+    }, Math.max(1, delay));
+    connection.inboundTimer.unref?.();
+  }
+
+  async #handleMessage(connection, data) {
+    const { nodeId } = connection;
+    const message = parsePeerMessage(data);
+    if (message.type === 'HELLO') {
+      if (message.payload.node_id !== nodeId || await deriveNodeId(message.payload.public_key) !== nodeId) {
+        throw new TypeError('Peer HELLO identity does not match the signaling sender.');
+      }
+      if (connection.closed) return;
+      connection.remotePublicKey = message.payload.public_key;
+      this.#sendControl(connection, 'PING', { node_id: this.nodeId });
+      this.#drain(connection);
+      this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'HELLO', publicKey: connection.remotePublicKey } }));
+    } else if (message.type === 'PING') {
+      if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
+      this.#sendControl(connection, 'PONG', { node_id: this.nodeId });
+    } else if (message.type === 'PONG') {
+      if (message.payload.node_id !== nodeId || !connection.remotePublicKey) throw new TypeError('Peer message identity is invalid.');
+      this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, type: 'PONG' } }));
+    } else {
+      if (!connection.remotePublicKey) throw new TypeError('Peer must authenticate with HELLO first.');
+      this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, publicKey: connection.remotePublicKey, message } }));
+    }
   }
 
   // HELLO, PING, and PONG bypass the application queue but still count toward
@@ -261,6 +324,10 @@ export class PeerConnections extends EventTarget {
     connection.drainTimer = null;
     connection.outbound = [];
     connection.queuedBytes = 0;
+    clearTimeout(connection.inboundTimer);
+    connection.inboundTimer = null;
+    connection.inbound = [];
+    connection.inboundBytes = 0;
     if (this.peers.get(connection.nodeId) === connection) this.peers.delete(connection.nodeId);
     try { connection.channel?.close(); } catch { /* already closed */ }
     try { connection.peer.close(); } catch { /* already closed */ }
