@@ -101,6 +101,8 @@ const elements = {
   postNotFound: document.querySelector('#post-not-found'),
   postNotFoundId: document.querySelector('#post-not-found-id'),
   postCount: document.querySelector('#post-count'),
+  postsHeading: document.querySelector('#posts-heading'),
+  nodeProfile: document.querySelector('#node-profile'),
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
   replyContext: document.querySelector('#reply-context'),
@@ -144,6 +146,17 @@ const routePostId = (() => {
     const id = decodeURIComponent(match[1]);
     return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)
       ? id.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+})();
+// The node whose posts /nodes/{id} shows: null on other pages, '' if invalid.
+const routeNodeId = (() => {
+  const match = window.location.pathname.match(/^\/nodes\/([^/]+)\/?$/u);
+  if (!match) return null;
+  try {
+    const hash = /^(?:sha256:)?([0-9a-f]{64})$/iu.exec(decodeURIComponent(match[1]))?.[1];
+    return hash ? `sha256:${hash.toLowerCase()}` : '';
   } catch {
     return '';
   }
@@ -898,13 +911,16 @@ async function renderPosts() {
     const parentId = post.payload.answer_to;
     if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
   }
-  const visiblePosts = routePostId ? posts.filter((post) => post.payload.post_id === routePostId) : posts;
+  let visiblePosts = posts;
+  if (routePostId) visiblePosts = posts.filter((post) => post.payload.post_id === routePostId);
+  else if (routeNodeId !== null) visiblePosts = posts.filter((post) => post.payload.author === routeNodeId);
   elements.postList.replaceChildren();
-  elements.postCount.textContent = String(posts.length);
-  elements.emptyPosts.hidden = posts.length > 0 || Boolean(routePostId);
+  elements.postCount.textContent = String(visiblePosts.length);
+  elements.emptyPosts.hidden = visiblePosts.length > 0 || Boolean(routePostId);
   elements.postNotFound.hidden = true;
+  // Other pages show the composer only while replying.
+  if (routePostId !== null || routeNodeId !== null) elements.composer.hidden = !replyTargetId;
   if (routePostId) {
-    elements.composer.hidden = true;
     elements.postsPanel.hidden = false;
     elements.postsPanel.querySelector('.section-heading').hidden = true;
     elements.postList.hidden = false;
@@ -931,8 +947,12 @@ async function renderPosts() {
     const signed = document.createElement('span');
     signed.className = 'signed-label';
     signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
-    signed.title = post.payload.author;
-    author.append(createIdenticon(post.payload.author), signed);
+    const authorLink = document.createElement('a');
+    authorLink.className = 'post-author';
+    authorLink.href = `/nodes/${post.payload.author}`;
+    authorLink.title = `Show posts from ${post.payload.author}`;
+    authorLink.append(createIdenticon(post.payload.author), signed);
+    author.append(authorLink);
     if (post.payload.author !== identity.nodeId) {
       const block = document.createElement('button');
       block.className = 'block-node';
@@ -996,6 +1016,28 @@ async function renderPosts() {
     item.append(meta, body, actions);
     elements.postList.append(item);
   }
+}
+
+// Prepares the page that lists the stored posts of one node.
+function showNodeRoute() {
+  if (routeNodeId === null) return;
+  document.title = 'Node | Vanilla';
+  const own = routeNodeId === identity.nodeId;
+  elements.postsHeading.textContent = own ? 'Your posts' : 'Posts from this node';
+  elements.emptyPosts.querySelector('p').textContent = routeNodeId
+    ? 'No posts from this node are stored on this device.' : 'This node ID is not valid.';
+  const details = document.createElement('div');
+  if (routeNodeId) {
+    const id = document.createElement('code');
+    id.textContent = routeNodeId;
+    details.append(id);
+  }
+  const back = document.createElement('a');
+  back.href = '/';
+  back.textContent = 'Return to the feed';
+  details.append(back);
+  elements.nodeProfile.replaceChildren(...(routeNodeId ? [createIdenticon(routeNodeId, { size: 64 })] : []), details);
+  elements.nodeProfile.hidden = false;
 }
 
 async function loadPostRoute() {
@@ -1063,12 +1105,14 @@ function beginReply(post) {
   elements.replyTarget.textContent = replyTargetId;
   elements.replyContext.hidden = false;
   elements.text.placeholder = 'Write your reply…';
+  elements.composer.hidden = false;
   elements.composer.scrollIntoView({ behavior: 'smooth', block: 'center' });
   elements.text.focus();
 }
 
 function cancelReply() {
   replyTargetId = null;
+  if (routePostId !== null || routeNodeId !== null) elements.composer.hidden = true;
   elements.replyContext.hidden = true;
   elements.text.placeholder = 'What would you like to share?';
 }
@@ -1152,6 +1196,7 @@ async function initialize() {
     elements.autoConnect.checked = networkSettings.autoConnect;
     automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
+    showNodeRoute();
     await renderPosts();
     void loadPostRoute();
     if (networkSettings.autoConnect) {

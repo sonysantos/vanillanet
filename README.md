@@ -202,6 +202,11 @@ and backups remain important.
 Vanilla does not impose one global moderation policy. Each node owner
 configures how their node filters, stores, and forwards content.
 
+In the Moderation panel, a node owner can block words or phrases and
+other nodes. Matching posts from other nodes are permanently deleted from
+this device and not passed on. Flag thresholds in Node settings control
+which flagged posts this node offers to others.
+
 The initial moderation proposal uses local, approximate counts of flags
 and likes:
 
@@ -271,12 +276,11 @@ Specific libraries, cryptographic algorithms, wire formats, and
 implementation details will be selected and documented as development
 progresses.
 
-## Local moderation
+## Pages
 
-In the Moderation panel, a node owner can block words or phrases and
-other nodes. Matching posts from other nodes are permanently deleted from
-this device and not passed on. Flag thresholds in Node settings control
-which flagged posts this node offers to others.
+`/posts/{post_id}` shows one post. `/nodes/{node_id}` lists the posts
+from one node that are stored in this browser; a post's author links to
+it.
 
 ## Development roadmap
 

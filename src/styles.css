@@ -126,6 +126,11 @@ textarea::placeholder { color: #a1a398; }
 .post-meta > a { color: inherit; text-decoration: none; }
 .post-meta > a:hover { text-decoration: underline; }
 .post-author { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.post-author a, a.post-author { color: inherit; text-decoration: none; }
+a.post-author:hover .signed-label { text-decoration: underline; }
+.node-profile { display: flex; align-items: center; gap: 16px; margin: 14px 0; padding: 16px 19px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.node-profile code { display: block; margin-bottom: 6px; overflow-wrap: anywhere; color: #475b43; font: 11px/1.6 var(--mono); }
+.node-profile a { color: #52644c; font-size: 12px; }
 .author-identicon { display: block; flex: 0 0 auto; overflow: hidden; border-radius: 50%; }
 .signed-label { color: #63805b; font: 10px/1.4 var(--mono); }
 .post-body { margin: 15px 0 17px; color: #2b3029; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
