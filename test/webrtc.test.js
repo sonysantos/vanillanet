@@ -302,7 +302,7 @@ test('a fresh offer replaces a stale connection held by the answering node', asy
     assert.notEqual(fresh, stale);
     assert.equal(stale.connectionState, 'closed');
     assert.deepEqual(signaling.sent.map(([, kind]) => kind), ['answer', 'answer']);
-    assert.deepEqual(states, ['closed']);
+    assert.deepEqual(states, ['connecting', 'closed', 'connecting']);
   } finally {
     peers.close();
     restore();
@@ -440,7 +440,7 @@ test('signals from another server cannot replace or alter a negotiation', async 
     assert.equal(peers.peers.get(lowNodeId).peer, peer);
     assert.equal(peer.candidates, undefined);
     assert.equal(signaling.sent.length, 1);
-    assert.deepEqual(states, []);
+    assert.deepEqual(states, ['connecting']);
   } finally {
     peers.close();
     restore();
@@ -546,4 +546,53 @@ test('reads DTLS fingerprints strictly', () => {
   assert.equal(dtlsFingerprint('a=fingerprint:sha-256 BB:02\na=fingerprint:sha-256 AA:01'), 'sha-256 AA:01,sha-256 BB:02');
   assert.throws(() => dtlsFingerprint('v=0\r\n'), /no fingerprint/u);
   assert.throws(() => dtlsFingerprint('a=fingerprint:sha-256 AA:01\r\n a=fingerprint:sha-256 BB:02'), /invalid fingerprint/u);
+});
+
+test('explains why no network path was found', async () => {
+  const candidate = (address) => ({ candidate: `candidate:1 1 udp 1 ${address} 5000 typ host`, sdpMid: '0', sdpMLineIndex: 0 });
+  for (const [addresses, pattern] of [
+    [[], /No network address was received/u],
+    [['a.local'], /hides its local address/u],
+    [['a.local', '192.0.2.1'], /No network path to this node was found/u],
+  ]) {
+    const restore = installFakePeerConnection();
+    const [local, remote] = await orderedIdentities();
+    const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
+    const errors = [];
+    peers.addEventListener('peer-state', ({ detail }) => { if (detail.state === 'failed') errors.push(detail.error); });
+    try {
+      await peers.connect(remote.nodeId);
+      await deliverSignal(peers.signaling, remote.nodeId, 'answer', { type: 'answer', sdp: sdpWith(remoteFingerprint) });
+      for (const address of addresses) await deliverSignal(peers.signaling, remote.nodeId, 'ice', candidate(address));
+      const { peer } = peers.peers.get(remote.nodeId);
+      peer.connectionState = 'failed';
+      peer.onconnectionstatechange();
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], pattern);
+    } finally {
+      peers.close();
+      restore();
+    }
+  }
+});
+
+test('the answering node reports an attempt and an ignored offer', async () => {
+  const restore = installFakePeerConnection();
+  const [first, second] = await orderedIdentities();
+  const third = await createIdentity();
+  const peers = new PeerConnections({ nodeId: second.nodeId, publicKey: second.publicKey, sign: signer(second), signaling: fakeSignaling() });
+  const details = [];
+  peers.addEventListener('peer-state', ({ detail }) => details.push(detail));
+  try {
+    const offer = { type: 'offer', sdp: sdpWith(remoteFingerprint) };
+    await deliverSignal(peers.signaling, first.nodeId, 'offer', offer);
+    assert.equal(details[0].state, 'connecting');
+    await deliverSignal(peers.signaling, third.nodeId, 'offer', offer);
+    assert.equal(details.at(-1).nodeId, third.nodeId);
+    assert.match(details.at(-1).error, /maximum number of connections/u);
+    assert.equal(peers.peers.has(first.nodeId), true);
+  } finally {
+    peers.close();
+    restore();
+  }
 });

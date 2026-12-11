@@ -37,6 +37,16 @@ export function dtlsFingerprint(sdp) {
   return [...fingerprints].sort().join(',');
 }
 
+// Explains why ICE found no path, as far as this side can tell. Browsers may
+// replace their local IP address with a temporary mDNS name ending in .local.
+function iceFailureReason({ remoteCandidates, hiddenRemoteCandidates }) {
+  if (remoteCandidates === 0) return 'No network address was received from this node.';
+  if (remoteCandidates === hiddenRemoteCandidates) {
+    return 'No network path to this node: its browser hides its local address (mDNS), and that name was not reachable.';
+  }
+  return 'No network path to this node was found.';
+}
+
 // `sign(envelope)` signs with the node's identity, which this class never sees.
 export class PeerConnections extends EventTarget {
   constructor({ nodeId, publicKey, sign, signaling, iceServers = [], maxConnections = 1 }) {
@@ -144,6 +154,8 @@ export class PeerConnections extends EventTarget {
       drainTimer: null,
       channel: null,
       pendingCandidates: [],
+      remoteCandidates: 0,
+      hiddenRemoteCandidates: 0,
       remoteDescriptionSet: false,
       ignoreOffer: false,
       makingOffer: false,
@@ -163,7 +175,7 @@ export class PeerConnections extends EventTarget {
       inboundTimer: null,
       polite: nodeId > this.nodeId,
       timeout: setTimeout(() => {
-        if (!connection.remotePublicKey) this.#teardown(connection, 'timeout');
+        if (!connection.remotePublicKey) this.#teardown(connection, 'timeout', 'The connection was not established in time.');
       }, 45_000),
     };
     connection.timeout.unref?.();
@@ -187,7 +199,9 @@ export class PeerConnections extends EventTarget {
       if (connection.closed) return;
       const state = peer.connectionState;
       if (state === 'closed' || state === 'failed') {
-        this.#teardown(connection, state);
+        // Losing an authenticated connection is not a failure to find a path.
+        const unreachable = state === 'failed' && !connection.remotePublicKey;
+        this.#teardown(connection, state, unreachable ? iceFailureReason(connection) : undefined);
         return;
       }
       this.#emitState(nodeId, state);
@@ -397,6 +411,9 @@ export class PeerConnections extends EventTarget {
   }
 
   async #addCandidate(connection, candidate) {
+    const address = candidate.candidate?.split(' ')[4];
+    if (address) connection.remoteCandidates += 1;
+    if (address?.endsWith('.local')) connection.hiddenRemoteCandidates += 1;
     try {
       await connection.peer.addIceCandidate(candidate);
     } catch {
@@ -421,8 +438,11 @@ export class PeerConnections extends EventTarget {
       connection = undefined;
     }
     if (!connection && kind === 'offer') {
-      if (this.peers.size >= this.maxConnections) return;
+      if (this.peers.size >= this.maxConnections) {
+        throw new Error('Its offer was ignored: the maximum number of connections is active.');
+      }
       connection = this.#createConnection(nodeId, via);
+      this.#emitState(nodeId, 'connecting');
     }
     if (!connection && kind === 'ice') {
       let pending = this.pendingIce.get(nodeId);
