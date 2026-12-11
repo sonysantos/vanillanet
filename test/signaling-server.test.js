@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
-import { createIdentity, signEnvelope } from '../src/identity.js';
+import { createIdentity, encodeBase64Url, signEnvelope, verifyEnvelope } from '../src/identity.js';
+import { verifyServerAnnouncement } from '../src/discovery.js';
 import { SignalingClient } from '../src/signaling-client.js';
 import { signalingEnvelope } from '../src/signaling-protocol.js';
 import { createSignalingServer } from '../server/signaling-server.js';
@@ -18,7 +19,7 @@ afterEach(async () => {
 });
 
 async function startServer(options = {}) {
-  const server = await createSignalingServer({ host: '127.0.0.1', port: 0, serverId: 'test-server', ...options });
+  const server = await createSignalingServer({ host: '127.0.0.1', port: 0, ...options });
   servers.push(server);
   return server;
 }
@@ -73,13 +74,20 @@ function nextEvent(target, name, predicate = () => true) {
   });
 }
 
-async function initiateAuthentication(socket, identity) {
+function randomNonce() {
+  return encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+}
+
+// Returns the server-signed challenge payload:
+// { server_id, public_key, node_id, client_nonce, nonce }.
+async function initiateAuthentication(socket, identity, clientNonce = randomNonce()) {
   socket.send(JSON.stringify(signalingEnvelope('AUTH_INIT', {
     node_id: identity.nodeId,
     public_key: identity.publicKey,
+    client_nonce: clientNonce,
   })));
   const challenge = await nextMessage(socket, (message) => message.type === 'CHALLENGE');
-  return challenge.payload;
+  return { ...challenge.payload.envelope.payload, proof: challenge.payload.envelope };
 }
 
 async function makeAuthenticationEnvelope(identity, challenge) {
@@ -106,11 +114,21 @@ test('authenticates a node with a valid one-time Ed25519 challenge response', as
   const server = await startServer();
   const identity = await createIdentity();
   const socket = await connectSocket(server);
-  const challenge = await initiateAuthentication(socket, identity);
+  const clientNonce = randomNonce();
+  const challenge = await initiateAuthentication(socket, identity, clientNonce);
   assert.equal(Buffer.from(challenge.nonce.replaceAll('-', '+').replaceAll('_', '/'), 'base64').length, 32);
+  assert.equal(challenge.server_id, server.serverId);
+  assert.equal(challenge.public_key, server.publicKey);
+  assert.equal(challenge.client_nonce, clientNonce);
+  assert.equal(challenge.proof.type, 'SIGNAL_SERVER_AUTH');
+  assert.equal(await verifyEnvelope(server.publicKey, challenge.proof), true);
 
   const authenticated = await authenticate(socket, identity, challenge);
-  assert.deepEqual(authenticated.payload, { server_id: server.serverId, node_id: identity.nodeId });
+  assert.equal(authenticated.payload.server_id, server.serverId);
+  assert.equal(authenticated.payload.node_id, identity.nodeId);
+  const announcement = await verifyServerAnnouncement(authenticated.payload.announcement);
+  assert.equal(announcement.server_id, server.serverId);
+  assert.deepEqual(announcement.endpoints, [`ws://127.0.0.1:${server.port}/`]);
   assert.deepEqual(server.connectedNodeIds, [identity.nodeId]);
 });
 
@@ -119,7 +137,6 @@ test('keeps protocol safety ceilings in force when server settings are changed',
     createSignalingServer({
       host: '127.0.0.1',
       port: 0,
-      serverId: 'test-server',
       limits: { messageBytes: 65 * 1024 },
     }),
     /safety ceiling/u,
@@ -293,7 +310,8 @@ test('forwards signaling only to a connected authenticated target and drops it a
 });
 
 test('closes a slow target when outbound signaling exceeds the backpressure ceiling', async () => {
-  const server = await startServer({ limits: { maxBufferedBytes: 500 } });
+  // The ceiling must still fit the signed CHALLENGE and AUTHENTICATED messages.
+  const server = await startServer({ limits: { maxBufferedBytes: 2000 } });
   const sender = await connectSocket(server);
   await authenticate(sender, await createIdentity());
   const target = await connectSocket(server);
@@ -303,7 +321,7 @@ test('closes a slow target when outbound signaling exceeds the backpressure ceil
   sender.send(JSON.stringify(signalingEnvelope('SIGNAL', {
     target_node_id: targetIdentity.nodeId,
     kind: 'offer',
-    data: { type: 'offer', sdp: `v=0\r\n${'a'.repeat(1000)}` },
+    data: { type: 'offer', sdp: `v=0\r\n${'a'.repeat(4000)}` },
   })));
   assert.equal((await closed).code, 1013);
 });
@@ -332,4 +350,113 @@ test('browser signaling clients authenticate and receive only live node presence
   await appeared;
   first.disconnect();
   second.disconnect();
+});
+
+function signalingClient(server, identity, serverId = server.serverId) {
+  return new SignalingClient({
+    url: `ws://127.0.0.1:${server.port}`,
+    serverId,
+    identity,
+    WebSocketClass: WebSocket,
+  });
+}
+
+test('a client without a configured server ID learns the proven server ID', async () => {
+  const server = await startServer();
+  const client = signalingClient(server, await createIdentity(), '');
+  await client.connect();
+  assert.equal(client.serverId, server.serverId);
+  assert.equal(client.serverPublicKey, server.publicKey);
+  assert.equal(client.serverAnnouncement.payload.server_id, server.serverId);
+  client.disconnect();
+});
+
+test('a client rejects a server whose key does not match the configured server ID', async () => {
+  const server = await startServer();
+  const other = await createIdentity();
+  const client = signalingClient(server, await createIdentity(), other.nodeId);
+  await assert.rejects(client.connect(), /does not match the configured server ID/u);
+  assert.deepEqual(server.connectedNodeIds, []);
+});
+
+// A server that answers AUTH_INIT with a forged proof, to test the client.
+async function startImpostor(makeProof) {
+  const webSocketServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => webSocketServer.once('listening', resolve));
+  webSocketServer.on('connection', (socket) => {
+    socket.on('message', async (data) => {
+      const message = JSON.parse(data.toString('utf8'));
+      if (message.type !== 'AUTH_INIT') return;
+      const envelope = await makeProof(message.payload);
+      socket.send(JSON.stringify(signalingEnvelope('CHALLENGE', { envelope })));
+    });
+  });
+  return {
+    port: webSocketServer.address().port,
+    close: () => new Promise((resolve) => {
+      for (const socket of webSocketServer.clients) socket.terminate();
+      webSocketServer.close(() => resolve());
+    }),
+  };
+}
+
+function serverProof(signer, claimed, payload, clientNonce = payload.client_nonce) {
+  return signEnvelope(signer, {
+    protocol: 'vanilla',
+    version: 1,
+    type: 'SIGNAL_SERVER_AUTH',
+    payload: {
+      server_id: claimed.nodeId,
+      public_key: claimed.publicKey,
+      node_id: payload.node_id,
+      client_nonce: clientNonce,
+      nonce: randomNonce(),
+    },
+  });
+}
+
+test('a client rejects a server proof signed without the claimed server key', async () => {
+  const genuine = await createIdentity();
+  const attacker = await createIdentity();
+  const impostor = await startImpostor((payload) => serverProof(attacker, genuine, payload));
+  try {
+    const client = new SignalingClient({
+      url: `ws://127.0.0.1:${impostor.port}`,
+      serverId: genuine.nodeId,
+      identity: await createIdentity(),
+      WebSocketClass: WebSocket,
+    });
+    await assert.rejects(client.connect(), /proof is invalid/u);
+  } finally {
+    await impostor.close();
+  }
+});
+
+test('a client rejects a replayed server proof made for another client nonce', async () => {
+  const serverIdentity = await createIdentity();
+  const impostor = await startImpostor((payload) => serverProof(serverIdentity, serverIdentity, payload, randomNonce()));
+  try {
+    const client = new SignalingClient({
+      url: `ws://127.0.0.1:${impostor.port}`,
+      serverId: '',
+      identity: await createIdentity(),
+      WebSocketClass: WebSocket,
+    });
+    await assert.rejects(client.connect(), /not bound to this connection/u);
+  } finally {
+    await impostor.close();
+  }
+});
+
+test('announces configured public URLs and requires them off loopback', async () => {
+  const server = await startServer({ publicUrls: ['wss://signal.example.net'] });
+  assert.deepEqual(server.endpoints, ['wss://signal.example.net/']);
+  await assert.rejects(
+    createSignalingServer({ host: '0.0.0.0', port: 0 }),
+    /public wss:\/\/ URLs/u,
+  );
+  await assert.rejects(
+    createSignalingServer({ host: '127.0.0.1', port: 0, publicUrls: ['ws://signal.example.net'] }),
+    /must use wss/u,
+  );
 });

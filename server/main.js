@@ -1,3 +1,6 @@
+import { fileURLToPath } from 'node:url';
+
+import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
 
 const environmentLimits = {
@@ -20,8 +23,19 @@ for (const [name, environmentName] of Object.entries(environmentLimits)) {
   if (value !== undefined) limits[name] = Number(value);
 }
 
-const server = await createSignalingServer({ limits });
-process.stdout.write(`Vanilla signaling server ${server.serverId} listening on ws://${server.host}:${server.port}\n`);
+if (process.env.VANILLA_SERVER_ID !== undefined) {
+  throw new Error('VANILLA_SERVER_ID is no longer supported: the server ID is derived from the server key file.');
+}
+const keyFile = process.env.VANILLA_SERVER_KEY_FILE ?? fileURLToPath(new URL('./.data/server-key.json', import.meta.url));
+const { identity, created } = await loadOrCreateServerIdentity(keyFile);
+const publicUrls = process.env.VANILLA_SERVER_PUBLIC_URLS
+  ?.split(',').map((value) => value.trim()).filter(Boolean);
+
+const server = await createSignalingServer({ identity, publicUrls: publicUrls?.length ? publicUrls : undefined, limits });
+if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
+process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);
+process.stdout.write(`Server ID: ${server.serverId}\n`);
+process.stdout.write(`Announced endpoints: ${server.endpoints.join(', ')}\n`);
 
 async function shutdown() {
   await server.close();

@@ -65,23 +65,50 @@ test('persists validated automatic network settings', async () => {
   try {
     assert.deepEqual(await getNetworkSettings(database), {
       signalingUrl: 'ws://localhost:8787',
-      serverId: 'vanilla-local',
+      serverId: '',
       iceServers: [],
       autoConnect: true,
     });
     const saved = await saveNetworkSettings(database, {
       signalingUrl: 'wss://signal.example.net',
-      serverId: 'community-server',
+      serverId: `sha256:${'a'.repeat(64)}`,
       iceServers: [{ urls: 'stun:stun.example.net:3478' }],
       autoConnect: false,
     });
     assert.deepEqual(await getNetworkSettings(database), saved);
     await assert.rejects(saveNetworkSettings(database, {
       signalingUrl: 'ws://signal.example.net',
-      serverId: 'community-server',
+      serverId: `sha256:${'a'.repeat(64)}`,
       iceServers: [],
       autoConnect: true,
     }), /ws:\/\/ locally/u);
+  } finally {
+    database.close();
+  }
+});
+
+test('clears a legacy free-form server label so the key-derived ID is learned again', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('settings', 'readwrite');
+      transaction.objectStore('settings').put({
+        key: 'network',
+        signalingUrl: 'ws://localhost:8787',
+        serverId: 'vanilla-local',
+        iceServers: [],
+        autoConnect: true,
+      });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    assert.equal((await getNetworkSettings(database)).serverId, '');
+    await assert.rejects(saveNetworkSettings(database, {
+      signalingUrl: 'ws://localhost:8787',
+      serverId: 'vanilla-local',
+      iceServers: [],
+      autoConnect: true,
+    }), /sha256: identifier/u);
   } finally {
     database.close();
   }

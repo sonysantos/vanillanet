@@ -1,5 +1,5 @@
 export const SIGNALING_PROTOCOL = 'vanilla';
-export const SIGNALING_VERSION = 1;
+export const SIGNALING_VERSION = 2;
 export const MAX_SIGNALING_MESSAGE_BYTES = 64 * 1024;
 export const MAX_SDP_BYTES = 48 * 1024;
 export const MAX_ICE_CANDIDATE_BYTES = 4 * 1024;
@@ -181,8 +181,9 @@ export function validateSignalingPayload(message, authenticated = false, limits 
   }
 
   if (type === 'AUTH_INIT') {
-    exactKeys(payload, ['node_id', 'public_key'], 'AUTH_INIT payload');
-    if (!nodeIdPattern.test(payload.node_id) || typeof payload.public_key !== 'string' || payload.public_key.length > 128) {
+    exactKeys(payload, ['node_id', 'public_key', 'client_nonce'], 'AUTH_INIT payload');
+    if (!nodeIdPattern.test(payload.node_id) || typeof payload.public_key !== 'string' || payload.public_key.length > 128 ||
+      typeof payload.client_nonce !== 'string' || payload.client_nonce.length > 64) {
       throw new TypeError('AUTH_INIT payload is invalid.');
     }
     return;

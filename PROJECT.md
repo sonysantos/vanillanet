@@ -371,7 +371,9 @@ must replace (not append to) `X-Forwarded-For`, and the service must be
 explicitly configured to trust that header.
 
 All WebSocket messages use a strict JSON envelope:
-`{protocol: "vanilla", version: 1, type, payload}`. Reject duplicate
+`{protocol: "vanilla", version: 2, type, payload}`. Signaling version 2
+adds server key proof and is incompatible with version 1; servers and
+clients must be upgraded together. Reject duplicate
 property names, binary frames, unknown message types, unsupported
 versions, and fields outside each message schema. The maximum frame is
 64 KiB. Availability is an ephemeral presence view of authenticated,
@@ -381,22 +383,31 @@ and the sender receives an unavailable response.
 
 Authentication proceeds as follows:
 
-1. The client sends `AUTH_INIT` with its claimed `node_id` and Base64url
-   public key.
+1. The client sends `AUTH_INIT` with its claimed `node_id`, Base64url
+   public key, and a fresh random 32-byte `client_nonce`.
 2. The server generates a cryptographically random 32-byte nonce and
-   sends a `CHALLENGE` containing the nonce, configured `server_id`, and
-   claimed `node_id`. The challenge is bound to that WebSocket, expires
-   after 60 seconds, and can be used once.
-   `server_id` is a deployment-configured context label (the development
-   default is `vanilla-local`), not a cryptographic server identity. For
-   remote deployments, WSS/TLS authenticates the server endpoint.
+   sends a `CHALLENGE` whose payload is a signed `SIGNAL_SERVER_AUTH`
+   envelope containing exactly `server_id`, the server `public_key`,
+   `node_id`, `client_nonce`, and `nonce`. The challenge is bound to that
+   WebSocket, expires after 60 seconds, and can be used once.
+   Each server has its own Ed25519 identity, stored by the operator in a
+   key file outside version control. `server_id` is `sha256:` plus the
+   lowercase hexadecimal SHA-256 of the server public key, the same format
+   as a `node_id`. The client verifies that `server_id` matches the key,
+   that the signature is valid, and that `client_nonce` is the one it
+   sent; this proves the endpoint holds the server key. If the client has
+   a configured `server_id`, the proven ID must match it. Otherwise the
+   client accepts the proven server and pins its ID for later connections
+   (trust on first use). For remote deployments, WSS/TLS still
+   authenticates the endpoint's domain.
 3. The client signs the JCS/Ed25519 envelope of type `SIGNAL_AUTH`; its
    payload contains exactly `server_id`, `node_id`, and `nonce`. The
    signature uses the identity and envelope rules in Section 11. The
    client returns it in `AUTH_RESPONSE`.
 4. The server verifies the signature against the public key from
    `AUTH_INIT`, verifies `node_id` is SHA-256 of that public key, and
-   binds the authenticated socket to the identity. The authentication
+   binds the authenticated socket to the identity. `AUTHENTICATED`
+   carries the server's signed announcement (Section 9.4). The authentication
    must complete within 10 seconds of opening the socket. A challenge
    from one socket is never valid on another socket.
 
@@ -451,6 +462,16 @@ when some servers disappear.
 A server announcement should include the server identity/public key; one
 or more addresses (domain or IP, port, and protocol); version and
 capabilities; issue and expiration dates; and a digital signature.
+
+The initial `bootstrap_announce` record is a signed envelope whose
+payload contains exactly `server_id`, `public_key`, `endpoints` (1 to 8
+unique `wss://` URLs, or `ws://` on loopback only), `signaling_version`,
+`capabilities` (initially `["signaling"]`), `issued_at`, and
+`expires_at`. The server issues a 24-hour announcement and renews it
+halfway through; receivers reject lifetimes over 7 days, records issued
+more than 5 minutes in the future, and expired records. Operators set
+public endpoints with `VANILLA_SERVER_PUBLIC_URLS`; a server listening on
+a non-loopback address must set them.
 
 A node must not trust a server merely because another node announced it.
 It should verify the signature and test availability directly. Avoid
@@ -972,7 +993,11 @@ through protocol versioning.
     of the Ed25519 private key; the server binds the authenticated
     WebSocket to the derived `node_id` and routes signaling messages by
     target `node_id`. `SIGNAL_AUTH` signs the JCS envelope payload
-    `{server_id, node_id, nonce}`. Initial service limits and message
+    `{server_id, node_id, nonce}`. Signaling version 2 adds a server
+    Ed25519 identity: `server_id` is derived from the server public key,
+    and the server proves possession by signing `SIGNAL_SERVER_AUTH`
+    over the client's fresh nonce. Clients pin the server ID on first
+    use when none is configured. Initial service limits and message
     schemas are defined in Section 9.2.1.
 -   **Phase 4 peer protocol:** JSON envelope version 2, incompatible
     with version 1; 64 KiB frames; up to 200 incoming and outgoing

@@ -36,8 +36,9 @@ npm run dev
 For two local nodes, use separate browser profiles (each profile has its
 own IndexedDB). Run the signaling server and Vite in separate terminals,
 then open the Vite URL in both profiles. Each profile creates and stores
-its identity on first launch, connects to `ws://localhost:8787` with
-server ID `vanilla-local`, discovers the other node, and starts the
+its identity on first launch, connects to `ws://localhost:8787`, checks
+that the server proves possession of its key, remembers that server ID,
+discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first,
 up to its configured connection limit. Both profiles must run a client
 that supports peer protocol version 2; version 1 clients cannot connect
@@ -51,9 +52,18 @@ browser; use the connection panel to pause automatic connection or
 configure another signaling server.
 
 The signaling process binds to `127.0.0.1` by default. For remote use,
-deploy behind a TLS-terminating proxy that provides WSS, configure its
-server ID with `VANILLA_SERVER_ID`, and expose the service only through
-that proxy. If the proxy forwards client IPs, it must overwrite
+deploy behind a TLS-terminating proxy that provides WSS, list the public
+`wss://` URLs in `VANILLA_SERVER_PUBLIC_URLS` (comma-separated), and
+expose the service only through that proxy.
+
+On first start the server creates its Ed25519 key in
+`server/.data/server-key.json` (or the path in `VANILLA_SERVER_KEY_FILE`)
+and prints its server ID. Keep that file private and back it up: the
+server ID is derived from the key, and a new key forces clients that
+pinned the old ID to clear the Server ID field before reconnecting.
+`VANILLA_SERVER_ID` is no longer supported. Signaling version 2 is
+incompatible with version 1, so restart the server and reload every
+client together after upgrading. If the proxy forwards client IPs, it must overwrite
 `X-Forwarded-For` and the server must be started with
 `VANILLA_TRUST_PROXY=true`. Do not expose the plain `ws://` service to
 remote browsers.

@@ -1,4 +1,5 @@
-import { decodeBase64Url, signEnvelope } from './identity.js';
+import { isServerId, verifyServerAnnouncement } from './discovery.js';
+import { decodeBase64Url, deriveNodeId, encodeBase64Url, signEnvelope, verifyEnvelope } from './identity.js';
 import {
   parseSignalingMessage,
   signalingEnvelope,
@@ -25,12 +26,19 @@ export class SignalingClient extends EventTarget {
     if (parsedUrl.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsedUrl.hostname)) {
       throw new TypeError('Remote signaling servers must use wss://.');
     }
-    if (typeof serverId !== 'string' || serverId.length === 0 || serverId.length > 128) {
-      throw new TypeError('Server ID must contain 1 to 128 characters.');
+    // An empty server ID accepts any server that proves possession of its key
+    // (trust on first use); a configured ID pins the expected server key.
+    const expectedServerId = serverId ?? '';
+    if (expectedServerId !== '' && !isServerId(expectedServerId)) {
+      throw new TypeError('Server ID must be empty or a sha256: identifier.');
     }
     if (!identity || !nodeIdPattern.test(identity.nodeId)) throw new TypeError('A valid local node identity is required.');
     this.url = parsedUrl.href;
-    this.serverId = serverId;
+    this.expectedServerId = expectedServerId || null;
+    this.serverId = this.expectedServerId;
+    this.serverPublicKey = null;
+    this.serverAnnouncement = null;
+    this.clientNonce = null;
     this.identity = identity;
     this.WebSocketClass = WebSocketClass;
     this.nodes = new Set();
@@ -47,27 +55,35 @@ export class SignalingClient extends EventTarget {
       this.socket = socket;
       let settled = false;
       socket.addEventListener('open', () => {
+        this.clientNonce = encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
         socket.send(JSON.stringify(signalingEnvelope('AUTH_INIT', {
           node_id: this.identity.nodeId,
           public_key: this.identity.publicKey,
+          client_nonce: this.clientNonce,
         })));
       }, { once: true });
-      socket.addEventListener('message', async (event) => {
-        try {
-          const message = parseSignalingMessage(event.data);
-          await this.#handleMessage(message);
-          if (message.type === 'AUTHENTICATED' && !settled) {
-            settled = true;
-            resolve();
+      // Messages are handled in arrival order; authentication steps await
+      // signature checks, and later messages depend on their outcome.
+      let messageChain = Promise.resolve();
+      socket.addEventListener('message', (event) => {
+        messageChain = messageChain.then(async () => {
+          if (this.socket !== socket) return;
+          try {
+            const message = parseSignalingMessage(event.data);
+            await this.#handleMessage(message);
+            if (message.type === 'AUTHENTICATED' && !settled) {
+              settled = true;
+              resolve();
+            }
+          } catch (error) {
+            socket.close(1008, 'Invalid signaling response');
+            if (!settled) {
+              settled = true;
+              reject(error);
+            }
+            this.dispatchEvent(new CustomEvent('error', { detail: error }));
           }
-        } catch (error) {
-          socket.close(1008, 'Invalid signaling response');
-          if (!settled) {
-            settled = true;
-            reject(error);
-          }
-          this.dispatchEvent(new CustomEvent('error', { detail: error }));
-        }
+        });
       });
       socket.addEventListener('error', () => {
         if (!settled) {
@@ -110,20 +126,34 @@ export class SignalingClient extends EventTarget {
   async #handleMessage(message) {
     if (message.type === 'CHALLENGE') {
       if (this.challengeReceived || this.authenticated) throw new TypeError('Unexpected authentication challenge.');
-      exactKeys(message.payload, ['server_id', 'node_id', 'nonce'], 'Challenge');
-      if (message.payload.server_id !== this.serverId || message.payload.node_id !== this.identity.nodeId) {
-        throw new TypeError('Challenge is not bound to this server and node.');
+      exactKeys(message.payload, ['envelope'], 'Challenge');
+      const proof = message.payload.envelope;
+      exactKeys(proof, ['protocol', 'version', 'type', 'payload', 'signature'], 'Server proof');
+      exactKeys(proof.payload, ['server_id', 'public_key', 'node_id', 'client_nonce', 'nonce'], 'Server proof payload');
+      const { server_id: serverId, public_key: serverPublicKey } = proof.payload;
+      if (proof.protocol !== 'vanilla' || proof.version !== 1 || proof.type !== 'SIGNAL_SERVER_AUTH' ||
+        proof.payload.node_id !== this.identity.nodeId || proof.payload.client_nonce !== this.clientNonce) {
+        throw new TypeError('Challenge is not bound to this connection and node.');
       }
-      decodeBase64Url(message.payload.nonce, 32);
+      if (!isServerId(serverId) || await deriveNodeId(serverPublicKey) !== serverId) {
+        throw new TypeError('Server key does not match its server ID.');
+      }
+      if (this.expectedServerId && serverId !== this.expectedServerId) {
+        throw new TypeError('Signaling server ID does not match the configured server ID.');
+      }
+      decodeBase64Url(proof.payload.nonce, 32);
+      if (!(await verifyEnvelope(serverPublicKey, proof))) throw new TypeError('Signaling server proof is invalid.');
+      this.serverId = serverId;
+      this.serverPublicKey = serverPublicKey;
       this.challengeReceived = true;
       const envelope = await signEnvelope(this.identity, {
         protocol: 'vanilla',
         version: 1,
         type: 'SIGNAL_AUTH',
         payload: {
-          server_id: message.payload.server_id,
-          node_id: message.payload.node_id,
-          nonce: message.payload.nonce,
+          server_id: serverId,
+          node_id: this.identity.nodeId,
+          nonce: proof.payload.nonce,
         },
       });
       this.socket.send(JSON.stringify(signalingEnvelope('AUTH_RESPONSE', { envelope })));
@@ -132,9 +162,19 @@ export class SignalingClient extends EventTarget {
     }
     if (message.type === 'AUTHENTICATED') {
       if (!this.authResponseSent || this.authenticated) throw new TypeError('Unexpected authentication confirmation.');
-      exactKeys(message.payload, ['server_id', 'node_id'], 'AUTHENTICATED payload');
+      exactKeys(message.payload, ['server_id', 'node_id', 'announcement'], 'AUTHENTICATED payload');
       if (message.payload.server_id !== this.serverId || message.payload.node_id !== this.identity.nodeId) {
         throw new TypeError('Signaling server authenticated a different identity.');
+      }
+      try {
+        const announcement = await verifyServerAnnouncement(message.payload.announcement);
+        if (announcement.server_id !== this.serverId) throw new TypeError('Server announcement belongs to another server.');
+        this.serverAnnouncement = message.payload.announcement;
+      } catch (error) {
+        // A clock difference can make a valid announcement look expired or
+        // future-dated; that must not block signaling with a proven server.
+        if (!(error instanceof RangeError)) throw error;
+        this.serverAnnouncement = null;
       }
       this.authenticated = true;
       this.dispatchEvent(new CustomEvent('authenticated'));

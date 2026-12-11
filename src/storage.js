@@ -3,13 +3,14 @@ import canonicalize from 'canonicalize';
 import { decryptBackup, encryptBackup } from './backup.js';
 import { createIdentity, deriveNodeId, identityFromSeed } from './identity.js';
 import { contentIdForText, normalizePostText, validateOwnPost, validatePost } from './posts.js';
+import { isServerId } from './discovery.js';
 import { validateInteractionEvent } from './events.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
 export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   signalingUrl: 'ws://localhost:8787',
-  serverId: 'vanilla-local',
+  serverId: '',
   iceServers: [],
   autoConnect: true,
 });
@@ -172,9 +173,8 @@ function validateNetworkSettings(settings) {
     (url.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
     throw new TypeError('Signaling URL must use ws:// locally or wss:// remotely.');
   }
-  if (typeof settings.serverId !== 'string' || settings.serverId.length === 0 ||
-    new TextEncoder().encode(settings.serverId).length > 128) {
-    throw new TypeError('Server ID must contain 1 to 128 UTF-8 bytes.');
+  if (typeof settings.serverId !== 'string' || (settings.serverId !== '' && !isServerId(settings.serverId))) {
+    throw new TypeError('Server ID must be empty or a sha256: identifier derived from the server key.');
   }
   if (!Array.isArray(settings.iceServers) || settings.iceServers.length > 8) {
     throw new TypeError('At most 8 ICE server entries may be saved.');
@@ -214,6 +214,12 @@ export async function getNetworkSettings(database) {
   const record = await requestResult(database.transaction('settings').objectStore('settings').get('network'));
   if (!record) return { ...DEFAULT_NETWORK_SETTINGS, iceServers: [] };
   const { key: _key, ...settings } = record;
+  // Signaling version 1 used free-form server labels such as "vanilla-local".
+  // Those cannot pin a server key, so they are cleared and the key-derived ID
+  // is learned again on the next connection.
+  if (typeof settings.serverId === 'string' && settings.serverId !== '' && !isServerId(settings.serverId)) {
+    settings.serverId = '';
+  }
   return validateNetworkSettings(settings);
 }
 

@@ -4,10 +4,23 @@ import { isIP } from 'node:net';
 import sodium from 'libsodium-wrappers-sumo';
 import { WebSocketServer, WebSocket } from 'ws';
 
-import { decodeBase64Url, deriveNodeId, encodeBase64Url, verifyEnvelope } from '../src/identity.js';
+import {
+  SERVER_ANNOUNCEMENT_LIFETIME_MS,
+  createServerAnnouncement,
+  normalizeSignalingEndpoint,
+} from '../src/discovery.js';
+import {
+  createIdentity,
+  decodeBase64Url,
+  deriveNodeId,
+  encodeBase64Url,
+  signEnvelope,
+  verifyEnvelope,
+} from '../src/identity.js';
 import {
   MAX_SIGNALING_MESSAGE_BYTES,
   MAX_SOCKET_BUFFERED_BYTES,
+  SIGNALING_VERSION,
   parseSignalingMessage,
   signalingEnvelope,
   validateSignalingPayload,
@@ -30,6 +43,12 @@ export const SIGNALING_LIMITS = Object.freeze({
 });
 
 const NODE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+const LOOPBACK_LISTEN_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+function loopbackEndpoint(host, port) {
+  const urlHost = host === '::1' ? '[::1]' : host;
+  return `ws://${urlHost}:${port}`;
+}
 
 function canonicalNodeId(publicKey) {
   const key = decodeBase64Url(publicKey, 32);
@@ -63,7 +82,8 @@ function takeRateToken(connection, now, limits) {
 export async function createSignalingServer({
   host = process.env.VANILLA_SERVER_HOST ?? '127.0.0.1',
   port = Number(process.env.VANILLA_SERVER_PORT ?? 8787),
-  serverId = process.env.VANILLA_SERVER_ID ?? 'vanilla-local',
+  identity = undefined,
+  publicUrls = undefined,
   trustProxyHeader = process.env.VANILLA_TRUST_PROXY === 'true',
   now = Date.now,
   getClientIp = (request) => {
@@ -75,8 +95,11 @@ export async function createSignalingServer({
   },
   limits: limitOverrides = {},
 } = {}) {
-  if (typeof serverId !== 'string' || serverId.length === 0 || Buffer.byteLength(serverId, 'utf8') > 128) {
-    throw new TypeError('VANILLA_SERVER_ID must be a non-empty string of at most 128 UTF-8 bytes.');
+  if (publicUrls !== undefined) {
+    if (!Array.isArray(publicUrls) || publicUrls.length === 0) throw new TypeError('Public URLs must be a non-empty array.');
+    publicUrls = publicUrls.map(normalizeSignalingEndpoint);
+  } else if (!LOOPBACK_LISTEN_HOSTS.has(host)) {
+    throw new TypeError('Set the public wss:// URLs of a server that listens on a non-loopback address.');
   }
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new RangeError('Port is invalid.');
   if (!limitOverrides || typeof limitOverrides !== 'object' || Array.isArray(limitOverrides)) {
@@ -97,6 +120,28 @@ export async function createSignalingServer({
     throw new RangeError('Heartbeat interval must be shorter than the inactivity timeout.');
   }
   await sodium.ready;
+  const serverIdentity = identity ?? await createIdentity();
+  if (await deriveNodeId(serverIdentity.publicKey) !== serverIdentity.nodeId) {
+    throw new TypeError('Server identity is invalid.');
+  }
+  // The server ID is derived from the server's Ed25519 public key, in the
+  // same format as a node ID, and proven to clients on every connection.
+  const serverId = serverIdentity.nodeId;
+  let endpoints = publicUrls;
+  let announcement = null;
+
+  function currentAnnouncement() {
+    const time = now();
+    if (!announcement || announcement.refreshAt <= time) {
+      const promise = createServerAnnouncement(serverIdentity, {
+        endpoints,
+        signalingVersion: SIGNALING_VERSION,
+        now: time,
+      });
+      announcement = { promise, refreshAt: time + SERVER_ANNOUNCEMENT_LIFETIME_MS / 2 };
+    }
+    return announcement.promise;
+  }
 
   const httpServer = createServer((_request, response) => {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
@@ -164,6 +209,10 @@ export async function createSignalingServer({
     }
     challenge.used = true;
     if (!(await verifyEnvelope(socket.publicKey, envelope))) throw new TypeError('Authentication signature is invalid.');
+    // Resolve before registering the socket so that no presence broadcast can
+    // reach this client ahead of its AUTHENTICATED message.
+    const serverAnnouncement = await currentAnnouncement();
+    if (socket.readyState !== WebSocket.OPEN) return;
     if (authenticatedByNodeId.size >= limits.maxAuthenticatedNodes && !authenticatedByNodeId.has(socket.claimedNodeId)) {
       throw new RangeError('Signaling server is full.');
     }
@@ -179,7 +228,11 @@ export async function createSignalingServer({
     clearTimeout(socket.authenticationTimer);
     const peers = [...authenticatedByNodeId.keys()].filter((nodeId) => nodeId !== socket.nodeId);
     authenticatedByNodeId.set(socket.nodeId, socket);
-    send(socket, signalingEnvelope('AUTHENTICATED', { server_id: serverId, node_id: socket.nodeId }));
+    send(socket, signalingEnvelope('AUTHENTICATED', {
+      server_id: serverId,
+      node_id: socket.nodeId,
+      announcement: serverAnnouncement,
+    }));
     send(socket, signalingEnvelope('NODE_LIST', { nodes: peers }));
     broadcast('NODE_AVAILABLE', { node_id: socket.nodeId }, socket);
   }
@@ -195,15 +248,29 @@ export async function createSignalingServer({
       if (message.type === 'AUTH_INIT') {
         if (socket.pendingChallenge || socket.claimedNodeId || socket.authStarting) throw new TypeError('Authentication has already started.');
         socket.authStarting = true;
-        const { node_id: nodeId, public_key: publicKey } = message.payload;
+        const { node_id: nodeId, public_key: publicKey, client_nonce: clientNonce } = message.payload;
         if (!NODE_ID_PATTERN.test(nodeId) || canonicalNodeId(publicKey) !== nodeId || await deriveNodeId(publicKey) !== nodeId) {
           throw new TypeError('Public key does not match node_id.');
         }
+        decodeBase64Url(clientNonce, SIGNALING_LIMITS.challengeBytes);
         socket.claimedNodeId = nodeId;
         socket.publicKey = publicKey;
         const nonce = encodeBase64Url(sodium.randombytes_buf(SIGNALING_LIMITS.challengeBytes));
         socket.pendingChallenge = { nonce, issuedAt: now(), used: false };
-        send(socket, signalingEnvelope('CHALLENGE', { server_id: serverId, node_id: nodeId, nonce }));
+        // Signing the client's fresh nonce proves possession of the server key.
+        const envelope = await signEnvelope(serverIdentity, {
+          protocol: 'vanilla',
+          version: 1,
+          type: 'SIGNAL_SERVER_AUTH',
+          payload: {
+            server_id: serverId,
+            public_key: serverIdentity.publicKey,
+            node_id: nodeId,
+            client_nonce: clientNonce,
+            nonce,
+          },
+        });
+        send(socket, signalingEnvelope('CHALLENGE', { envelope }));
       } else if (message.type === 'AUTH_RESPONSE') {
         await authenticate(socket, message.payload);
       }
@@ -290,9 +357,14 @@ export async function createSignalingServer({
     httpServer.once('error', reject);
     httpServer.listen(port, host, resolve);
   });
+  endpoints ??= [loopbackEndpoint(host, httpServer.address().port)];
 
   return {
     serverId,
+    publicKey: serverIdentity.publicKey,
+    get endpoints() {
+      return [...endpoints];
+    },
     host,
     port: httpServer.address().port,
     webSocketServer,

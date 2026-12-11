@@ -493,6 +493,17 @@ function attachPeerHandlers(activePeerConnections) {
   });
 }
 
+// Trust on first use: the first server that proves its key for this endpoint
+// is pinned, so a later server with a different key is rejected.
+async function pinLearnedServerId(serverId) {
+  try {
+    networkSettings = await saveNetworkSettings(database, { ...networkSettings, serverId });
+    elements.signalingServerId.value = serverId;
+  } catch (error) {
+    elements.signalingStatus.textContent = error.message || 'Could not save the server ID.';
+  }
+}
+
 async function connectToSignaling({ automatic = false } = {}) {
   if (!automatic) stopNetwork();
   const generation = ++networkGeneration;
@@ -525,7 +536,9 @@ async function connectToSignaling({ automatic = false } = {}) {
     await activeSignaling.connect();
     if (generation !== networkGeneration) return;
     signalingRetryAttempt = 0;
-    elements.signalingStatus.textContent = `Authenticated with ${activeSignaling.serverId}. Searching for nodes…`;
+    if (!networkSettings.serverId) await pinLearnedServerId(activeSignaling.serverId);
+    if (generation !== networkGeneration) return;
+    elements.signalingStatus.textContent = `Authenticated with server ${activeSignaling.serverId.slice(0, 20)}…. Searching for nodes…`;
     elements.signalingConnect.disabled = true;
     elements.signalingDisconnect.disabled = false;
     maybeConnectToPeer();
@@ -1010,7 +1023,7 @@ elements.signalingForm.addEventListener('submit', async (event) => {
     }
     networkSettings = await saveNetworkSettings(database, {
       signalingUrl: elements.signalingUrl.value.trim(),
-      serverId: elements.signalingServerId.value,
+      serverId: elements.signalingServerId.value.trim(),
       iceServers,
       autoConnect: elements.autoConnect.checked,
     });
