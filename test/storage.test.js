@@ -7,6 +7,7 @@ import { createPost } from '../src/posts.js';
 import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
   MAX_EVICTED_POSTS,
+  MAX_STORED_EVENTS,
   addEvictedPostIds,
   clearEvictedPostIds,
   deleteReceivedPosts,
@@ -18,6 +19,7 @@ import {
   getLocalIdentityRecord,
   getNetworkSettings,
   getNodeSettings,
+  getPeerIdentity,
   getOrCreateLocalIdentity,
   getPostText,
   getPostRecord,
@@ -321,11 +323,17 @@ test('deletes received posts but keeps own posts and shared text', async () => {
     await saveInteractionEvent(database, local.publicKey, like);
     assert.deepEqual(await listEventsForPost(database, first.payload.post_id), [like]);
 
+    const peerLike = await createInteractionEvent(author, first.payload.post_id, 'like', 1);
+    await saveInteractionEvent(database, author.publicKey, peerLike);
+
     await deleteReceivedPosts(database, [first.payload.post_id, own.payload.post_id]);
     assert.equal(await getPostRecord(database, first.payload.post_id), null);
+    assert.deepEqual(await listEventsForPost(database, first.payload.post_id), [like], 'the owner keeps their own events');
+    assert.equal((await getPeerIdentity(database, author.nodeId)).public_key, author.publicKey, 'the author still has a post');
     assert.equal((await getPostRecord(database, second.payload.post_id)).text, 'same text');
     await deleteReceivedPosts(database, [second.payload.post_id]);
     assert.deepEqual(await listAllPosts(database), [own]);
+    assert.equal(await getPeerIdentity(database, author.nodeId), undefined, 'nothing of the author is left');
     assert.equal((await getPostRecord(database, own.payload.post_id)).text, 'same text');
   } finally {
     database.close();
@@ -344,6 +352,36 @@ test('remembers a bounded list of evicted posts', async () => {
     assert.equal(ids[0], 'c');
     await clearEvictedPostIds(database);
     assert.deepEqual(await getEvictedPostIds(database), []);
+  } finally {
+    database.close();
+  }
+});
+
+test('a full event store deletes the oldest events of other nodes', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const local = await identityFromSeed(seed);
+    await saveLocalIdentity(database, local);
+    const peer = await identityFromSeed(Uint8Array.from({ length: 32 }, () => 9));
+    const target = '6234198d-25e2-4685-87b4-b479cd8688dc';
+    // Filling the store through validation would be slow, so the records are
+    // written directly, as the store holds them.
+    const at = (n) => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('events', 'readwrite');
+      const store = transaction.objectStore('events');
+      for (let n = 0; n < MAX_STORED_EVENTS; n += 1) {
+        store.put({ type: 'like_event', payload: { event_id: `e${String(n).padStart(5, '0')}`, target_post_id: target, author: n < 5 ? local.nodeId : peer.nodeId, created_at: at(n), revision: 1 } });
+      }
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    const fresh = await createInteractionEvent(peer, target, 'like', 2);
+    await saveInteractionEvent(database, peer.publicKey, fresh);
+    const ids = (await listInteractionEvents(database)).map(({ payload }) => payload.event_id);
+    assert.equal(ids.length, MAX_STORED_EVENTS - 1000 + 1);
+    assert.ok(['e00000', 'e00004', 'e01005', fresh.payload.event_id].every((id) => ids.includes(id)));
+    assert.equal(ids.includes('e00005') || ids.includes('e01004'), false);
   } finally {
     database.close();
   }

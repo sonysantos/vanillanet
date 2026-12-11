@@ -154,6 +154,7 @@ const peerRetryAfter = new Map();
 const seenGossipHops = new Map();
 // Posts discarded since the page opened, so catalogs do not request them again.
 const discardedPostIds = new Set();
+const MAX_DISCARDED_POSTS = 10_000;
 // Posts deleted by the storage cleanup, also kept in the local database.
 let evictedPostIds = new Set();
 // Post IDs that each connected peer offered or sent, so that posts skipped by the
@@ -370,9 +371,24 @@ function maybeConnectToPeer() {
   });
 }
 
+// A node that waits for a retry and is no longer on any server has left, so
+// its state is dropped instead of piling up for the life of the page.
+function forgetDepartedPeers(present) {
+  let changed = false;
+  for (const [nodeId, state] of peerStates) {
+    if (state !== 'retrying' || present.has(nodeId)) continue;
+    peerStates.delete(nodeId);
+    peerRetryAfter.delete(nodeId);
+    peerErrors.delete(nodeId);
+    changed = true;
+  }
+  if (changed) renderPeerStates();
+}
+
 function attachSignalingHandlers(activeSignaling) {
   activeSignaling.addEventListener('nodes', (event) => {
     if (signaling !== activeSignaling) return;
+    forgetDepartedPeers(new Set(event.detail));
     renderNetworkNodes(event.detail);
     maybeConnectToPeer();
   });
@@ -619,13 +635,20 @@ function postPropagation(post, counts) {
   return post.payload.author === identity.nodeId ? 'normal' : propagationLevel(counts, nodeSettings);
 }
 
+function rememberDiscarded(ids) {
+  for (const id of ids) discardedPostIds.add(id);
+  for (const id of discardedPostIds) {
+    if (discardedPostIds.size <= MAX_DISCARDED_POSTS) break;
+    discardedPostIds.delete(id);
+  }
+}
+
 // Returns true when the owner's policy discards a received post. Only posts
 // with a valid signature are remembered as discarded.
 async function discardIfBlocked(publicKey, post, text) {
   if (!post.payload || !isBlockedPost(post, text, moderationSettings, identity.nodeId)) return false;
   if (!(await validatePost(publicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
-  discardedPostIds.add(post.payload.post_id);
-  if (discardedPostIds.size > 10_000) discardedPostIds.delete(discardedPostIds.values().next().value);
+  rememberDiscarded([post.payload.post_id]);
   return true;
 }
 
@@ -637,7 +660,7 @@ async function blockedPostIds(settings) {
 
 async function deleteBlockedPosts() {
   const ids = await blockedPostIds(moderationSettings);
-  for (const id of ids) discardedPostIds.add(id);
+  rememberDiscarded(ids);
   if (ids.length) await deleteReceivedPosts(database, ids);
 }
 

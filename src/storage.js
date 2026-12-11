@@ -20,6 +20,10 @@ export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   autoConnect: true,
 });
 export const MAX_EVICTED_POSTS = 10_000;
+export const MAX_STORED_EVENTS = 10_000;
+// When the event store is full, this many of the oldest events of other
+// nodes are deleted at once, so that a full store is not scanned per event.
+const EVENT_EVICTION_BATCH = 1_000;
 export const MAX_IGNORED_SERVERS = 64;
 const SERVER_SOURCES = ['builtin', 'manual', 'discovered'];
 export const DEFAULT_NODE_SETTINGS = Object.freeze({
@@ -425,21 +429,49 @@ export function clearEvictedPostIds(database) {
 
 // Deletes received posts, and their texts unless another received post uses
 // the same text. The node's own posts are in other stores and never affected.
+// Deletes received posts, their text unless another post shares it, and the
+// events of other nodes about them. The owner's own events are kept. Public
+// keys of authors with nothing left stored are deleted too.
 export function deleteReceivedPosts(database, postIds) {
-  return transactionResult(database, ['received-posts', 'received-contents'], 'readwrite', (transaction) => {
+  const stores = ['identity', 'received-posts', 'received-contents', 'events', 'peer-identities'];
+  return transactionResult(database, stores, 'readwrite', (transaction) => {
     const posts = transaction.objectStore('received-posts');
     const contents = transaction.objectStore('received-contents');
+    const events = transaction.objectStore('events');
+    const identityRequest = transaction.objectStore('identity').get('local');
     const request = posts.getAll();
     request.onsuccess = () => {
       const deletedIds = new Set(postIds);
       const isDeleted = ({ payload }) => deletedIds.has(payload.post_id);
-      const keptContents = new Set(request.result.filter((post) => !isDeleted(post)).map(({ payload }) => payload.content_id));
+      const kept = request.result.filter((post) => !isDeleted(post));
+      const keptContents = new Set(kept.map(({ payload }) => payload.content_id));
       for (const { payload } of request.result.filter(isDeleted)) {
         posts.delete(payload.post_id);
         if (!keptContents.has(payload.content_id)) contents.delete(payload.content_id);
       }
+      const localNodeId = identityRequest.result?.nodeId;
+      const eventsRequest = events.getAll();
+      eventsRequest.onsuccess = () => {
+        const keptEvents = eventsRequest.result.filter(({ payload }) =>
+          payload.author === localNodeId || !deletedIds.has(payload.target_post_id));
+        for (const { payload } of eventsRequest.result) {
+          if (payload.author !== localNodeId && deletedIds.has(payload.target_post_id)) events.delete(payload.event_id);
+        }
+        pruneUnusedPeerIdentities(transaction, kept, keptEvents);
+      };
     };
   });
+}
+
+// A peer public key verifies that author's stored posts and events, so it
+// is kept only while there are some.
+function pruneUnusedPeerIdentities(transaction, receivedPosts, events) {
+  const authors = new Set([...receivedPosts, ...events].map(({ payload }) => payload.author));
+  const identities = transaction.objectStore('peer-identities');
+  const request = identities.getAllKeys();
+  request.onsuccess = () => {
+    for (const nodeId of request.result) if (!authors.has(nodeId)) identities.delete(nodeId);
+  };
 }
 
 export async function saveOwnPost(database, signedPost, text) {
@@ -536,11 +568,32 @@ export async function saveInteractionEvent(database, publicKey, event) {
       } else if (!request.result) {
         const countRequest = store.count();
         countRequest.onsuccess = () => {
-          if (countRequest.result >= 10_000) controls.abort(new RangeError('This node has reached its 10,000 received-event limit.'));
-          else store.put(event);
-          if (countRequest.result < 10_000 && event.payload.author !== localIdentity?.nodeId) {
-            transaction.objectStore('peer-identities').put({ node_id: event.payload.author, public_key: publicKey });
+          const save = () => {
+            store.put(event);
+            if (event.payload.author !== localIdentity?.nodeId) {
+              transaction.objectStore('peer-identities').put({ node_id: event.payload.author, public_key: publicKey });
+            }
+          };
+          if (countRequest.result < MAX_STORED_EVENTS) {
+            save();
+            return;
           }
+          // A full store makes room by deleting the oldest events of other
+          // nodes. The owner's events are never deleted.
+          const allRequest = store.getAll();
+          allRequest.onsuccess = () => {
+            const oldest = allRequest.result
+              .filter(({ payload }) => payload.author !== localIdentity?.nodeId)
+              .sort((left, right) => left.payload.created_at.localeCompare(right.payload.created_at) ||
+                left.payload.event_id.localeCompare(right.payload.event_id))
+              .slice(0, EVENT_EVICTION_BATCH);
+            if (oldest.length === 0) {
+              controls.abort(new RangeError(`This node has reached its ${MAX_STORED_EVENTS.toLocaleString('en')} event limit.`));
+              return;
+            }
+            for (const { payload } of oldest) store.delete(payload.event_id);
+            save();
+          };
         };
       }
     };

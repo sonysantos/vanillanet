@@ -223,8 +223,10 @@ prevents the browser or user from deleting data.
 
 The Phase 3 client stores received posts and interaction events locally
 and deduplicates them by their signed IDs. Received posts and events are
-limited to 10,000 records each per browser profile. Received text is
-kept separately from the local node's own content.
+limited to 10,000 records each per browser profile. When the event
+store is full, the node deletes the 1,000 oldest events of other nodes
+before saving a new one; the owner's own events are never deleted.
+Received text is kept separately from the local node's own content.
 
 On first launch, a browser without an identity creates one locally
 without a setup click. The generated key stays in that browser's
@@ -282,8 +284,10 @@ answered are kept meanwhile. The node remembers the last 10,000 deleted
 IDs and does not download them again, unless the owner opens the post's
 link; raising the limit clears that list and requests again the
 posts that connected peers offered. The interface asks for
-confirmation when new settings would delete posts. Interaction events
-of deleted posts are kept.
+confirmation when new settings would delete posts. Deleting a received
+post, by this cleanup or by a block, also deletes other nodes' events
+about it and the public keys of authors with nothing left stored; the
+owner's own events are kept.
 
 ### 5.3 Export and import
 
