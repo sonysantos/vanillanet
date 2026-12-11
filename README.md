@@ -87,6 +87,8 @@ The identity and posts remain in each browser's IndexedDB. Signed posts
 and interaction events are sent directly to connected peers; the
 signaling server sees SDP and ICE connection metadata, not post content.
 Use **Backup and restore** to download an encrypted copy or restore one.
+Restoring replaces the identity and all posts in this browser, after a
+confirmation, so back up the current data first if you want to keep it.
 Clearing the browser's site data can permanently remove the identity,
 so keep the backup file and its passphrase safe.
 

@@ -681,241 +681,38 @@ function sameJsonValue(left, right) {
   return canonicalize(left) === canonicalize(right);
 }
 
-function mergeBackupData(database, identity, posts, contents, allowReplaceAutoCreatedIdentity) {
-  return new Promise((resolve, reject) => {
-    let transaction;
-    let abortError;
-    try {
-      transaction = database.transaction(['identity', 'posts', 'contents'], 'readwrite');
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(abortError ?? transaction.error ?? new Error('Backup import failed.'));
-      transaction.onabort = () => reject(abortError ?? transaction.error ?? new Error('Backup import was aborted.'));
-
-      const abort = (error) => {
-        if (abortError) return;
-        abortError = error;
-        transaction.abort();
-      };
-
-      const identityStore = transaction.objectStore('identity');
-      const identityRequest = identityStore.get('local');
-      identityRequest.onerror = () => abort(identityRequest.error ?? new Error('Could not read the local identity.'));
-      identityRequest.onsuccess = () => {
-        const existingIdentity = identityRequest.result;
-        const isDifferentIdentity = existingIdentity && (
-          existingIdentity.nodeId !== identity.nodeId ||
-          existingIdentity.publicKey !== identity.publicKey ||
-          existingIdentity.privateSeed !== identity.privateSeed
-        );
-        const applyRecords = () => {
-          const contentStore = transaction.objectStore('contents');
-          for (const content of contents) {
-            const request = contentStore.get(content.content_id);
-            request.onerror = () => abort(request.error ?? new Error('Could not check existing content.'));
-            request.onsuccess = () => {
-              if (request.result && request.result.text !== content.text) {
-                abort(new Error('A local content ID conflicts with the backup. Import was not applied.'));
-              } else if (!request.result) {
-                contentStore.put(content);
-              }
-            };
-          }
-
-          const postStore = transaction.objectStore('posts');
-          for (const post of posts) {
-            const request = postStore.get(post.payload.post_id);
-            request.onerror = () => abort(request.error ?? new Error('Could not check existing posts.'));
-            request.onsuccess = () => {
-              if (request.result && !sameJsonValue(request.result, post)) {
-                abort(new Error('A local post ID conflicts with the backup. Import was not applied.'));
-              } else if (!request.result) {
-                postStore.add(post);
-              }
-            }
-          };
-        };
-
-        const acceptIdentity = () => {
-          if (!existingIdentity || isDifferentIdentity) identityStore.put({ key: 'local', ...identity });
-          applyRecords();
-        };
-
-        if (!isDifferentIdentity) {
-          acceptIdentity();
-          return;
-        }
-        if (!allowReplaceAutoCreatedIdentity || existingIdentity.autoCreated !== true) {
-          abort(new Error('This browser already has a different node identity. Import was not applied.'));
-          return;
-        }
-
-        let countsRead = 0;
-        let existingPostCount;
-        let existingContentCount;
-        const verifyEmptyAutoIdentity = () => {
-          countsRead += 1;
-          if (countsRead !== 2) return;
-          if (existingPostCount !== 0 || existingContentCount !== 0) {
-            abort(new Error('The automatically created identity already has local data and cannot be replaced.'));
-            return;
-          }
-          acceptIdentity();
-        };
-        const postCountRequest = transaction.objectStore('posts').count();
-        postCountRequest.onerror = () => abort(postCountRequest.error ?? new Error('Could not check local posts.'));
-        postCountRequest.onsuccess = () => {
-          existingPostCount = postCountRequest.result;
-          verifyEmptyAutoIdentity();
-        };
-        const contentCountRequest = transaction.objectStore('contents').count();
-        contentCountRequest.onerror = () => abort(contentCountRequest.error ?? new Error('Could not check local content.'));
-        contentCountRequest.onsuccess = () => {
-          existingContentCount = contentCountRequest.result;
-          verifyEmptyAutoIdentity();
-        };
-      };
-    } catch (error) {
-      if (transaction) transaction.abort();
-      reject(error);
-    }
-  });
-}
-
-function mergeCompleteBackupData(database, identity, posts, contents, events, peerIdentities, allowReplaceAutoCreatedIdentity) {
-  const storeNames = ['identity', 'posts', 'contents', 'received-posts', 'received-contents', 'events', 'peer-identities'];
-  return new Promise((resolve, reject) => {
-    let transaction;
-    let abortError;
-    try {
-      transaction = database.transaction(storeNames, 'readwrite');
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(abortError ?? transaction.error ?? new Error('Backup import failed.'));
-      transaction.onabort = () => reject(abortError ?? transaction.error ?? new Error('Backup import was aborted.'));
-      const abort = (error) => {
-        if (abortError) return;
-        abortError = error;
-        transaction.abort();
-      };
-      const identityStore = transaction.objectStore('identity');
-      const identityRequest = identityStore.get('local');
-      identityRequest.onerror = () => abort(identityRequest.error ?? new Error('Could not read the local identity.'));
-      identityRequest.onsuccess = () => {
-        const existingIdentity = identityRequest.result;
-        const different = existingIdentity && (existingIdentity.nodeId !== identity.nodeId ||
-          existingIdentity.publicKey !== identity.publicKey || existingIdentity.privateSeed !== identity.privateSeed);
-        const applyRecords = () => {
-          if (!existingIdentity || different) identityStore.put({ key: 'local', ...identity });
-          const ownedContentIds = new Set(posts.filter((post) => post.payload.author === identity.nodeId)
-            .map((post) => post.payload.content_id));
-          const receivedContentIds = new Set(posts.filter((post) => post.payload.author !== identity.nodeId)
-            .map((post) => post.payload.content_id));
-          for (const content of contents) {
-            const destinations = [];
-            if (ownedContentIds.has(content.content_id)) destinations.push('contents');
-            if (receivedContentIds.has(content.content_id)) destinations.push('received-contents');
-            for (const name of destinations) {
-              const store = transaction.objectStore(name);
-              const request = store.get(content.content_id);
-              request.onerror = () => abort(request.error ?? new Error('Could not check backup content.'));
-              request.onsuccess = () => {
-                if (request.result && request.result.text !== content.text) abort(new Error('A local content ID conflicts with the backup. Import was not applied.'));
-                else if (!request.result) store.put(content);
-              };
-            }
-          }
-          for (const post of posts) {
-            const destination = post.payload.author === identity.nodeId ? 'posts' : 'received-posts';
-            const other = destination === 'posts' ? 'received-posts' : 'posts';
-            const current = transaction.objectStore(destination).get(post.payload.post_id);
-            const duplicate = transaction.objectStore(other).get(post.payload.post_id);
-            let reads = 0;
-            const merge = () => {
-              reads += 1;
-              if (reads !== 2) return;
-              for (const record of [current.result, duplicate.result]) {
-                if (record && !sameJsonValue(record, post)) {
-                  abort(new Error('A local post ID conflicts with the backup. Import was not applied.'));
-                  return;
-                }
-              }
-              if (!current.result && !duplicate.result) transaction.objectStore(destination).put(post);
-            };
-            current.onerror = () => abort(current.error ?? new Error('Could not check existing posts.'));
-            current.onsuccess = merge;
-            duplicate.onerror = () => abort(duplicate.error ?? new Error('Could not check existing posts.'));
-            duplicate.onsuccess = merge;
-          }
-          const eventStore = transaction.objectStore('events');
-          for (const event of events) {
-            const request = eventStore.get(event.payload.event_id);
-            request.onerror = () => abort(request.error ?? new Error('Could not check existing events.'));
-            request.onsuccess = () => {
-              if (request.result && !sameJsonValue(request.result, event)) abort(new Error('An event ID conflicts with the backup. Import was not applied.'));
-              else if (!request.result) eventStore.put(event);
-            };
-          }
-          const peerStore = transaction.objectStore('peer-identities');
-          for (const peerIdentity of peerIdentities) {
-            const request = peerStore.get(peerIdentity.node_id);
-            request.onerror = () => abort(request.error ?? new Error('Could not check backup peer identities.'));
-            request.onsuccess = () => {
-              if (request.result && request.result.public_key !== peerIdentity.public_key) abort(new Error('A peer identity conflicts with the backup. Import was not applied.'));
-              else if (!request.result) peerStore.put(peerIdentity);
-            };
-          }
-        };
-
-        if (!different) {
-          applyRecords();
-          return;
-        }
-        if (!allowReplaceAutoCreatedIdentity || existingIdentity.autoCreated !== true) {
-          abort(new Error('This browser already has a different node identity. Import was not applied.'));
-          return;
-        }
-        const names = ['posts', 'contents', 'received-posts', 'received-contents', 'events'];
-        let countsRead = 0;
-        let containsData = false;
-        for (const name of names) {
-          const request = transaction.objectStore(name).count();
-          request.onerror = () => abort(request.error ?? new Error('Could not check existing local data.'));
-          request.onsuccess = () => {
-            containsData ||= request.result > 0;
-            countsRead += 1;
-            if (countsRead === names.length) {
-              if (containsData) abort(new Error('The automatically created identity already has local data and cannot be replaced.'));
-              else applyRecords();
-            }
-          };
-        }
-      };
-    } catch (error) {
-      if (transaction) transaction.abort();
-      reject(error);
-    }
-  });
-}
-
-export async function importLocalBackup(database, serialized, passphrase) {
+// Decrypts and validates a backup without changing local data.
+export async function readLocalBackup(serialized, passphrase) {
   const data = await decryptBackup(serialized, passphrase);
   const { identity } = await validateBackupRecords(data);
-  const currentIdentity = await getLocalIdentity(database);
-  let allowReplaceAutoCreatedIdentity = false;
-  if (currentIdentity && (
-    currentIdentity.nodeId !== identity.nodeId ||
-    currentIdentity.publicKey !== identity.publicKey ||
-    currentIdentity.privateSeed !== identity.privateSeed
-  )) {
-    const currentRecord = await getLocalIdentityRecord(database);
-    if (currentRecord?.autoCreated !== true) {
-      throw new Error('This browser already has a different node identity. Import was not applied.');
+  // Version 1 backups contain no events or peer identities.
+  const { posts, contents, events = [], peer_identities: peerIdentities = [] } = data;
+  return { identity, posts, contents, events, peerIdentities };
+}
+
+// Replaces the identity, posts, and events with those of a backup returned by
+// readLocalBackup(). Settings are kept. If anything fails, nothing changes.
+export function replaceLocalData(database, { identity, posts, contents, events, peerIdentities }) {
+  const isOwn = (post) => post.payload.author === identity.nodeId;
+  const contentIds = (list) => new Set(list.map((post) => post.payload.content_id));
+  const ownPosts = posts.filter(isOwn);
+  const receivedPosts = posts.filter((post) => !isOwn(post));
+  const ownContents = contentIds(ownPosts);
+  const receivedContents = contentIds(receivedPosts);
+  const records = {
+    identity: [{ key: 'local', ...identity }],
+    posts: ownPosts,
+    contents: contents.filter(({ content_id: id }) => ownContents.has(id)),
+    'received-posts': receivedPosts,
+    'received-contents': contents.filter(({ content_id: id }) => receivedContents.has(id)),
+    events,
+    'peer-identities': peerIdentities,
+  };
+  return transactionResult(database, Object.keys(records), 'readwrite', (transaction) => {
+    for (const [name, values] of Object.entries(records)) {
+      const store = transaction.objectStore(name);
+      store.clear();
+      for (const value of values) store.put(value);
     }
-    allowReplaceAutoCreatedIdentity = true;
-  }
-  if (data.version === 2) {
-    await mergeCompleteBackupData(database, identity, data.posts, data.contents, data.events, data.peer_identities, allowReplaceAutoCreatedIdentity);
-  } else {
-    await mergeBackupData(database, identity, data.posts, data.contents, allowReplaceAutoCreatedIdentity);
-  }
-  return identity;
+  });
 }

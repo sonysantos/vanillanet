@@ -18,15 +18,29 @@ import {
   saveOwnPost,
   saveReceivedPost,
   saveInteractionEvent,
-  importLocalBackup,
+  getPeerIdentity,
+  getNodeSettings,
+  saveNodeSettings,
+  readLocalBackup,
+  replaceLocalData,
 } from '../src/storage.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const passphrase = 'a longer test passphrase';
 
+async function restore(database, serialized, secret) {
+  const backup = await readLocalBackup(serialized, secret);
+  await replaceLocalData(database, backup);
+  return backup.identity;
+}
+
 async function createTestDatabase() {
   const name = `vanilla-backup-test-${crypto.randomUUID()}`;
   return { database: await openLocalDatabase({ indexedDB, name }) };
+}
+
+async function exportedData(database) {
+  return decryptBackup(await exportLocalBackup(database, passphrase), passphrase);
 }
 
 test('encrypts and restores backup data with the right passphrase only', async () => {
@@ -64,12 +78,12 @@ test('exports and restores identity, signed posts, and content idempotently', as
     await saveOwnPost(source.database, post, 'backup post');
 
     const serialized = await exportLocalBackup(source.database, passphrase);
-    const restored = await importLocalBackup(destination.database, serialized, passphrase);
+    const restored = await restore(destination.database, serialized, passphrase);
     assert.equal(restored.nodeId, identity.nodeId);
     assert.deepEqual(await getLocalIdentity(destination.database), identity);
     assert.deepEqual(await listOwnPosts(destination.database), [post]);
 
-    await importLocalBackup(destination.database, serialized, passphrase);
+    await restore(destination.database, serialized, passphrase);
     assert.equal((await listOwnPosts(destination.database)).length, 1);
   } finally {
     source.database.close();
@@ -103,12 +117,12 @@ test('version 2 backup restores received posts and signed interaction history', 
     const serialized = await exportLocalBackup(source.database, passphrase);
     const backup = await decryptBackup(serialized, passphrase);
     assert.equal(backup.version, 2);
-    await importLocalBackup(destination.database, serialized, passphrase);
+    await restore(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
     assert.equal((await getLocalIdentity(destination.database)).nodeId, owner.nodeId);
     const expectedEvents = [flag, clearFlag, share].sort((left, right) => left.payload.event_id.localeCompare(right.payload.event_id));
     assert.deepEqual(await listInteractionEvents(destination.database), expectedEvents);
-    await importLocalBackup(destination.database, serialized, passphrase);
+    await restore(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
     assert.deepEqual(await listInteractionEvents(destination.database), expectedEvents);
   } finally {
@@ -117,26 +131,71 @@ test('version 2 backup restores received posts and signed interaction history', 
   }
 });
 
-test('rejects a different identity without modifying the destination', async () => {
+test('replaces all local data, even of a different identity, but keeps settings', async () => {
   const source = await createTestDatabase();
   const destination = await createTestDatabase();
   try {
-    const firstIdentity = await identityFromSeed(seed);
-    const otherSeed = Uint8Array.from(seed, (byte) => byte + 1);
-    const otherIdentity = await identityFromSeed(otherSeed);
-    await saveLocalIdentity(source.database, firstIdentity);
-    await saveLocalIdentity(destination.database, otherIdentity);
-    const backup = await exportLocalBackup(source.database, passphrase);
+    const [owner, other, peer] = await Promise.all([0, 1, 8].map((add) => identityFromSeed(Uint8Array.from(seed, (byte) => byte + add))));
+    await saveLocalIdentity(source.database, owner);
+    const kept = await createPost(owner, 'from the backup');
+    await saveOwnPost(source.database, kept, 'from the backup');
+    const serialized = await exportLocalBackup(source.database, passphrase);
 
-    await assert.rejects(
-      importLocalBackup(destination.database, backup, passphrase),
-      /different node identity/u,
-    );
-    assert.equal((await getLocalIdentity(destination.database)).nodeId, otherIdentity.nodeId);
-    assert.deepEqual(await listOwnPosts(destination.database), []);
+    await saveLocalIdentity(destination.database, other);
+    const lost = await createPost(other, 'shared text');
+    await saveOwnPost(destination.database, lost, 'shared text');
+    const received = await createPost(peer, 'received text');
+    await saveReceivedPost(destination.database, peer.publicKey, received, 'received text');
+    await saveInteractionEvent(destination.database, other.publicKey, await createInteractionEvent(other, received.payload.post_id, 'like', 1));
+    const settings = { ...await getNodeSettings(destination.database), maxConnections: 7 };
+    await saveNodeSettings(destination.database, settings);
+
+    const backup = await readLocalBackup(serialized, passphrase);
+    assert.equal((await getLocalIdentity(destination.database)).nodeId, other.nodeId, 'reading changes nothing');
+    await replaceLocalData(destination.database, backup);
+    assert.deepEqual(await getLocalIdentity(destination.database), owner);
+    assert.deepEqual(await listAllPosts(destination.database), [kept]);
+    assert.deepEqual(await listInteractionEvents(destination.database), []);
+    assert.equal(await getPeerIdentity(destination.database, peer.nodeId), undefined);
+    assert.deepEqual(await exportedData(destination.database), await exportedData(source.database));
+    assert.deepEqual(await getNodeSettings(destination.database), settings);
   } finally {
     source.database.close();
     destination.database.close();
+  }
+});
+
+test('a replacement that fails leaves local data unchanged', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const identity = await identityFromSeed(seed);
+    await saveLocalIdentity(database, identity);
+    const post = await createPost(identity, 'still here');
+    await saveOwnPost(database, post, 'still here');
+    const before = await exportedData(database);
+    await assert.rejects(replaceLocalData(database, {
+      identity: await identityFromSeed(Uint8Array.from(seed, (byte) => byte + 1)),
+      posts: [], contents: [], events: [{ payload: {} }], peerIdentities: [],
+    }));
+    assert.deepEqual(await exportedData(database), before);
+  } finally {
+    database.close();
+  }
+});
+
+test('restores version 1 backups', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const identity = await identityFromSeed(seed);
+    const post = await createPost(identity, 'old backup');
+    const serialized = await encryptBackup({
+      format: 'vanilla-local-data', version: 1, identity, posts: [post],
+      contents: [{ content_id: post.payload.content_id, text: 'old backup' }],
+    }, passphrase);
+    await restore(database, serialized, passphrase);
+    assert.deepEqual(await listOwnPosts(database), [post]);
+  } finally {
+    database.close();
   }
 });
 
@@ -149,33 +208,9 @@ test('restores a backup over an unused automatically created identity', async ()
     const backup = await exportLocalBackup(source.database, passphrase);
     await getOrCreateLocalIdentity(destination.database);
 
-    const restored = await importLocalBackup(destination.database, backup, passphrase);
+    const restored = await restore(destination.database, backup, passphrase);
     assert.equal(restored.nodeId, identity.nodeId);
     assert.deepEqual(await getLocalIdentity(destination.database), identity);
-  } finally {
-    source.database.close();
-    destination.database.close();
-  }
-});
-
-test('does not replace an automatic identity once it has local posts', async () => {
-  const source = await createTestDatabase();
-  const destination = await createTestDatabase();
-  try {
-    const identity = await identityFromSeed(seed);
-    await saveLocalIdentity(source.database, identity);
-    const backup = await exportLocalBackup(source.database, passphrase);
-
-    const autoIdentity = await getOrCreateLocalIdentity(destination.database);
-    const post = await createPost(autoIdentity, 'keep this automatic identity');
-    await saveOwnPost(destination.database, post, 'keep this automatic identity');
-
-    await assert.rejects(
-      importLocalBackup(destination.database, backup, passphrase),
-      /already has local data/u,
-    );
-    assert.equal((await getLocalIdentity(destination.database)).nodeId, autoIdentity.nodeId);
-    assert.deepEqual(await listOwnPosts(destination.database), [post]);
   } finally {
     source.database.close();
     destination.database.close();
@@ -197,7 +232,7 @@ test('does not import records with invalid signatures', async () => {
     const invalidBackup = await encryptBackup(data, passphrase);
 
     await assert.rejects(
-      importLocalBackup(destination.database, invalidBackup, passphrase),
+      restore(destination.database, invalidBackup, passphrase),
       /invalid, or unverifiable post/u,
     );
     assert.equal(await getLocalIdentity(destination.database), null);

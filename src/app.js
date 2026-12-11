@@ -5,7 +5,7 @@ import { createIcon } from './icons.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
-import { exportLocalBackup, importLocalBackup } from './storage.js';
+import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
 import {
   MIN_NODE_ANNOUNCEMENT_INTERVAL_MS,
@@ -1406,6 +1406,24 @@ elements.exportForm.addEventListener('submit', async (event) => {
   }
 });
 
+// Asks the owner to confirm that a backup replaces the data on this device.
+async function confirmRestore(backup) {
+  const describe = (nodeId, count) => `node ${shortNodeId(nodeId)}, ${count} ${count === 1 ? 'post' : 'posts'}`;
+  const current = await getLocalIdentity(database);
+  const lines = [];
+  if (current) {
+    lines.push(
+      'All data on this device will be replaced by the backup. Posts and interactions that are not in the backup will be permanently deleted.',
+      `On this device: ${describe(current.nodeId, (await listAllPosts(database)).length)}`,
+      `In the backup: ${describe(backup.identity.nodeId, backup.posts.length)}`,
+    );
+    if (current.nodeId !== backup.identity.nodeId) {
+      lines.push('WARNING: The backup belongs to a different node. You will permanently lose the identity of this node unless you have a backup of it.');
+    }
+  }
+  return lines.length === 0 || window.confirm([...lines, 'Are you sure you want to continue?'].join('\n\n'));
+}
+
 elements.importForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const file = elements.importFile.files?.[0];
@@ -1419,13 +1437,23 @@ elements.importForm.addEventListener('submit', async (event) => {
   }
 
   elements.importButton.disabled = true;
-  const resumeConnection = Boolean(signaling) || Boolean(networkSettings?.autoConnect);
-  stopNetwork({ disableAuto: true });
+  let resumeConnection = false;
   try {
-    await importLocalBackup(database, await file.text(), elements.importPassphrase.value);
+    const backup = await readLocalBackup(await file.text(), elements.importPassphrase.value);
+    if (!(await confirmRestore(backup))) {
+      report('Restore canceled. Nothing was changed.');
+      return;
+    }
+    resumeConnection = Boolean(signaling) || Boolean(networkSettings?.autoConnect);
+    stopNetwork({ disableAuto: true });
+    await replaceLocalData(database, backup);
+    cancelReply();
+    seenGossipHops.clear();
+    discardedPostIds.clear();
     identity = await getLocalIdentity(database);
     await deleteBlockedPosts();
     showNode();
+    showNodeRoute();
     await renderPosts();
     report('Backup restored for this node.');
     if (resumeConnection) {

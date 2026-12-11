@@ -286,10 +286,13 @@ truth.
 Encrypted backup version 2 includes the local identity, owned and
 received posts and text, signed interaction events, and peer public keys
 needed to verify those records. The importer continues to accept version
-1 backups. Import may restore the identity into an empty browser or
-merge records when the same identity is already present. It must not
-replace a different established identity or overwrite conflicting
-records. All records are validated before database changes are applied.
+1 backups. Import replaces the local identity, posts, text, events, and
+peer public keys with those in the backup, even when the backup belongs
+to a different node. All records are first decrypted and validated. The
+interface then warns the owner that current data will be replaced, warns
+again if the node identity would change, and asks for confirmation. The
+replacement is atomic: if it fails, local data is unchanged. Local
+settings are kept, and local blocks apply to the restored posts.
 
 ## 7. Interests and filters
 
@@ -1043,11 +1046,9 @@ through protocol versioning.
     text contents) is encrypted. Maximum plaintext payload is 16 MiB and
     maximum container file size is 32 MiB. The importer accepts only
     these fixed parameters, authenticates/decrypts before parsing, checks
-    signatures and content IDs, and merges without replacing a different
-    established local identity or conflicting records. A newly
-    auto-created identity may be replaced by a restored backup only
-    while it has no local posts, received posts, or events; the check and
-    replacement occur atomically. Export version 2 includes owned and
+    signatures and content IDs, and, once the owner confirms, replaces
+    all local identity and content data atomically (Section 5.3). Export
+    version 2 includes owned and
     received posts, their text, signed interaction history, and peer
     public keys needed to verify received records. Version 1 remains
     importable.
