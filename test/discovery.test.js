@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  MAX_KNOWN_NODES,
   MAX_KNOWN_SERVERS,
+  NodeDirectory,
+  createNodeAnnouncement,
   createServerAnnouncement,
   isLocalEndpoint,
   makeServerRoom,
   mergeDiscoveredServer,
   relayableAnnouncements,
+  verifyNodeAnnouncement,
   normalizeSignalingEndpoint,
   verifyServerAnnouncement,
 } from '../src/discovery.js';
@@ -138,4 +142,68 @@ test('relays one unexpired announcement per server', async () => {
   const servers = [{ announcement: envelope }, { announcement: envelope }, { announcement: null }];
   assert.deepEqual(relayableAnnouncements(servers, now), [envelope]);
   assert.deepEqual(relayableAnnouncements(servers, now + 24 * hour), []);
+});
+
+const serverIds = [`sha256:${'a'.repeat(64)}`, `sha256:${'b'.repeat(64)}`];
+
+async function nodeAnnouncement(options = {}) {
+  const identity = await createIdentity();
+  return { identity, envelope: await createNodeAnnouncement(identity, { serverIds, protocolVersion: 3, now, ...options }) };
+}
+
+test('creates and verifies a signed node announcement', async () => {
+  const { identity, envelope } = await nodeAnnouncement();
+  const payload = await verifyNodeAnnouncement(envelope, { now });
+  assert.equal(payload.node_id, identity.nodeId);
+  assert.deepEqual(payload.server_ids, serverIds);
+  assert.deepEqual(payload.interests, []);
+  await assert.rejects(verifyNodeAnnouncement(envelope, { now: now + hour }), /expired/u);
+  await assert.rejects(verifyNodeAnnouncement(envelope, { now: now - hour }), /in the future/u);
+});
+
+test('rejects invalid node announcements', async () => {
+  const { identity, envelope } = await nodeAnnouncement();
+  const other = await createIdentity();
+  const resign = (changes, signer = identity) => signEnvelope(signer, {
+    protocol: 'vanilla', version: 1, type: 'node_announce', payload: { ...envelope.payload, ...changes },
+  });
+  const invalid = [
+    [{ ...envelope, payload: { ...envelope.payload, server_ids: [serverIds[0]] } }, /signature is invalid/u],
+    [await resign({}, other), /signature is invalid/u],
+    [await resign({ node_id: other.nodeId }), /does not match its node ID/u],
+    [await resign({ server_ids: [] }), /servers are invalid/u],
+    [await resign({ server_ids: [serverIds[0], serverIds[0]] }), /servers are invalid/u],
+    [await resign({ interests: Array(11).fill('x') }), /interests are invalid/u],
+    [await resign({ extra: 1 }), /is invalid/u],
+    [await resign({ expires_at: new Date(now + 3 * hour).toISOString() }), /lifetime is invalid/u],
+  ];
+  for (const [candidate, pattern] of invalid) await assert.rejects(verifyNodeAnnouncement(candidate, { now }), pattern);
+  await assert.rejects(verifyNodeAnnouncement(null, { now }), TypeError);
+});
+
+test('the node directory keeps only fresh news about other nodes', async () => {
+  const { identity, envelope } = await nodeAnnouncement();
+  const later = (ms) => createNodeAnnouncement(identity, { serverIds: [serverIds[0]], protocolVersion: 3, now: now + ms });
+  assert.equal(new NodeDirectory(identity.nodeId).add(envelope, now), false, 'its own announcement is ignored');
+
+  const directory = new NodeDirectory('local');
+  assert.equal(directory.add(envelope, now), true);
+  assert.equal(directory.add(envelope, now), false);
+  assert.equal(directory.add(await later(59_999), now), false);
+  assert.deepEqual([...directory.serverIds(now)], serverIds);
+  assert.equal(directory.add(await later(60_000), now), true);
+  assert.equal(directory.add(envelope, now), false, 'an older announcement does not return');
+  assert.deepEqual([...directory.serverIds(now)], [serverIds[0]]);
+  assert.equal(directory.list(now + hour).length, 1);
+  assert.equal(directory.list(now + hour + 60_000).length, 0);
+});
+
+test('the node directory is bounded', () => {
+  const directory = new NodeDirectory('local');
+  const entry = (id) => ({ payload: {
+    node_id: id, server_ids: [], issued_at: new Date(now).toISOString(), expires_at: new Date(now + hour).toISOString(),
+  } });
+  for (let index = 0; index < MAX_KNOWN_NODES; index += 1) assert.equal(directory.add(entry(`n${index}`), now), true);
+  assert.equal(directory.add(entry('extra'), now), false);
+  assert.equal(directory.add(entry('extra'), now + hour), true, 'expired nodes make room');
 });

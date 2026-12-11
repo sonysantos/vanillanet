@@ -44,7 +44,8 @@ up to its configured connection limit. Both profiles must run a client
 that supports peer protocol version 3; older clients cannot connect
 to them. Connected nodes share the signaling servers they know, which the
 Network panel lists as discovered and uses only when every server you
-added is unreachable. Nodes exchange catalogs and relay new posts and events up to
+added is unreachable or the node has had no neighbors for 30 seconds.
+Nodes also announce to the network which signaling servers they use. Nodes exchange catalogs and relay new posts and events up to
 five hops. Both should show each other's posts and interaction counts
 after connection and history sync complete. Replies, likes, shares, and flags
 are signed and sent peer to peer. Click an active Like or Flag again to

@@ -11,7 +11,7 @@
     <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu">☰</button>
     <main class="page-shell">
       <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
-      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></section>
+      <section class="intro" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></div><div id="node-identicon" class="node-identicon"></div></section>
       <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
 
       <div class="workspace">
@@ -70,7 +70,7 @@
               <form id="server-form" class="network-form"><label for="server-url">Add a WebSocket server</label><input id="server-url" type="url" placeholder="wss://signal.example.net" maxlength="2048" required /><label for="server-id">Server ID (optional; learned on first connection)</label><input id="server-id" type="text" maxlength="71" placeholder="sha256:…" spellcheck="false" autocomplete="off" /><div class="network-controls"><button id="add-server" class="button button-quiet" type="submit">Add server</button></div></form>
               <form id="signaling-form" class="network-form"><label for="max-servers">Simultaneous servers</label><input id="max-servers" type="number" min="1" max="8" step="1" value="3" required /><div class="network-controls"><button id="signaling-connect" class="button button-primary" type="submit">Save and connect</button><button id="signaling-disconnect" class="button button-quiet" type="button" disabled>Disconnect</button></div>
                 <label class="network-auto-option" for="auto-connect"><input id="auto-connect" type="checkbox" checked />Automatic reconnect and peer connection</label><label for="ice-servers">Optional STUN/TURN configuration (JSON)</label><textarea id="ice-servers" rows="2" spellcheck="false" placeholder='[{"urls":"stun:stun.example.net:3478"}]'></textarea><p class="quiet-note">Settings, including TURN credentials, are local and excluded from backups.</p>
-              </form><h3>Available nodes</h3><p id="signaling-status" class="quiet-note">Not connected to a signaling server.</p><ul id="available-nodes" class="network-list"></ul><h3>Peer connections</h3><ul id="peer-connections" class="network-list"></ul>
+              </form><h3>Available nodes</h3><p id="signaling-status" class="quiet-note">Not connected to a signaling server.</p><ul id="available-nodes" class="network-list"></ul><p id="known-nodes" class="quiet-note"></p><h3>Peer connections</h3><ul id="peer-connections" class="network-list"></ul>
             </section>
           </div></details>
     </aside>

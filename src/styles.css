@@ -39,7 +39,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .local-badge { display: inline-flex; align-items: center; gap: 9px; color: #56634e; font-size: 12px; font-weight: 600; letter-spacing: .02em; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #86a476; box-shadow: 0 0 0 4px #e3eadc; }
 
-.intro { padding: 53px 0 27px; }
+.intro { position: relative; min-height: 216px; padding: 53px 216px 27px 0; }
+.node-identicon { position: absolute; top: 14px; right: 0; bottom: 14px; display: flex; align-items: center; }
+.node-identicon svg { width: auto; height: 100%; max-height: 190px; aspect-ratio: 1; }
 .eyebrow { margin: 0 0 9px; color: var(--green); font: 500 10px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 h1, h2, p { margin-top: 0; }
 h1, h2 { font-family: 'Segoe UI', Arial, sans-serif; letter-spacing: -.045em; }
@@ -142,6 +144,8 @@ textarea::placeholder { color: #a1a398; }
 .network-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .network-list li { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 9px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .network-list#server-list li { flex-wrap: wrap; }
+.network-list .author-identicon + code { flex: 1 1 0; min-width: 80px; }
+.network-list li > .author-identicon ~ .peer-status { overflow-wrap: break-word; }
 .network-list code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .network-list li > .peer-status { min-width: 0; max-width: 60%; color: var(--muted); font-size: 11px; text-align: right; overflow-wrap: anywhere; }
 .site-footer { display: flex; justify-content: space-between; gap: 18px; margin: 47px 0 23px; padding-top: 15px; border-top: 1px solid var(--line); color: #888b80; font-size: 10px; line-height: 1.5; }
@@ -152,7 +156,9 @@ textarea::placeholder { color: #a1a398; }
   .site-header { height: 68px; }
   .sidebar-toggle { top: 13px; left: 13px; width: 40px; height: 40px; }
   .technical-sidebar { padding-top: 65px; }
-  .intro { padding-top: 40px; }
+  .intro { display: flex; min-height: 0; align-items: center; justify-content: space-between; gap: 14px; padding: 40px 0 27px; }
+  .node-identicon { position: static; flex: 0 0 auto; }
+  .node-identicon svg { width: 96px; height: 96px; }
   .panel { padding: 19px 17px; }
   .composer-footer { align-items: flex-end; }
   .composer-footer .button { max-width: 58%; text-align: center; }

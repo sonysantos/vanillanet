@@ -6,6 +6,10 @@ import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
 import {
+  MIN_NODE_ANNOUNCEMENT_INTERVAL_MS,
+  NODE_ANNOUNCEMENT_LIFETIME_MS,
+  NodeDirectory,
+  createNodeAnnouncement,
   isLocalEndpoint,
   isNewerAnnouncement,
   isRelayableAnnouncement,
@@ -13,10 +17,11 @@ import {
   mergeDiscoveredServer,
   normalizeSignalingEndpoint,
   relayableAnnouncements,
+  verifyNodeAnnouncement,
   verifyServerAnnouncement,
 } from './discovery.js';
 import { PeerConnections } from './webrtc.js';
-import { MAX_GOSSIP_HOPS, MAX_SERVER_LIST_ITEMS } from './peer-protocol.js';
+import { MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, PEER_PROTOCOL_VERSION } from './peer-protocol.js';
 import {
   MAX_IGNORED_SERVERS,
   getLocalIdentity,
@@ -69,6 +74,8 @@ const elements = {
   nodeSettingsStatus: document.querySelector('#node-settings-status'),
   iceServers: document.querySelector('#ice-servers'),
   signalingStatus: document.querySelector('#signaling-status'),
+  nodeIdenticon: document.querySelector('#node-identicon'),
+  knownNodes: document.querySelector('#known-nodes'),
   availableNodes: document.querySelector('#available-nodes'),
   peerConnections: document.querySelector('#peer-connections'),
   copyNodeId: document.querySelector('#copy-node-id'),
@@ -102,6 +109,12 @@ let replyTargetId = null;
 let syncRequestChain = Promise.resolve();
 let catalogSendChain = Promise.resolve();
 let peerRetryTimer;
+let nodeDirectory;
+let ownAnnouncement = null;
+let announcementPending = false;
+let announcementTimer = null;
+let isolationTimer = null;
+const ISOLATION_DELAY_MS = 30_000;
 let automaticConnectionEnabled = true;
 let peerAttemptPending = false;
 let shareTipTimeout;
@@ -154,6 +167,15 @@ function showNode() {
   elements.composer.hidden = false;
   elements.postsPanel.hidden = false;
   elements.nodeId.textContent = identity.nodeId;
+  const identicon = createIdenticon(identity.nodeId, { size: 180 });
+  identicon.setAttribute('aria-label', `Identicon of your node ${identity.nodeId}`);
+  elements.nodeIdenticon.replaceChildren(identicon);
+  elements.nodeIdenticon.title = identity.nodeId;
+}
+
+function shortNodeId(nodeId) {
+  const hash = nodeId.replace(/^sha256:/u, '');
+  return `${hash.slice(0, 8)}…${hash.slice(-8)}`;
 }
 
 function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
@@ -161,7 +183,7 @@ function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
   for (const nodeId of nodeIds) {
     const item = document.createElement('li');
     const label = document.createElement('code');
-    label.textContent = `${nodeId.slice(0, 20)}…${nodeId.slice(-8)}`;
+    label.textContent = shortNodeId(nodeId);
     label.title = nodeId;
     const button = document.createElement('button');
     button.className = 'button button-quiet button-small';
@@ -189,14 +211,14 @@ function renderPeerStates() {
   for (const [nodeId, state] of peerStates) {
     const item = document.createElement('li');
     const label = document.createElement('code');
-    label.textContent = `${nodeId.slice(0, 20)}…${nodeId.slice(-8)}`;
+    label.textContent = shortNodeId(nodeId);
     label.title = nodeId;
     const status = document.createElement('span');
     status.className = 'peer-status';
     const error = peerErrors.get(nodeId);
     status.textContent = error ? `${state}: ${error}` : state;
     if (error) status.title = error;
-    item.append(label, status);
+    item.append(createIdenticon(nodeId), label, status);
     elements.peerConnections.append(item);
   }
 }
@@ -204,6 +226,11 @@ function renderPeerStates() {
 function stopNetwork({ disableAuto = false } = {}) {
   networkGeneration += 1;
   clearTimeout(peerRetryTimer);
+  clearTimeout(announcementTimer);
+  clearTimeout(isolationTimer);
+  announcementTimer = null;
+  isolationTimer = null;
+  ownAnnouncement = null;
   peerRetryTimer = null;
   if (disableAuto) automaticConnectionEnabled = false;
   const oldPeers = peerConnections;
@@ -282,6 +309,7 @@ function attachSignalingHandlers(activeSignaling) {
     if (signaling !== activeSignaling) return;
     renderServers();
     renderSignalingSummary();
+    void announceSelf();
   });
   activeSignaling.addEventListener('server-connected', (event) => {
     if (signaling !== activeSignaling) return;
@@ -342,16 +370,87 @@ async function removeServer(url) {
   }
 }
 
-function serverListMessages(announcements) {
+function announcementMessages(announcements) {
   const messages = [];
-  for (let index = 0; index < announcements.length; index += MAX_SERVER_LIST_ITEMS) {
-    messages.push({ announcements: announcements.slice(index, index + MAX_SERVER_LIST_ITEMS) });
+  for (let index = 0; index < announcements.length; index += MAX_ANNOUNCEMENT_ITEMS) {
+    messages.push({ announcements: announcements.slice(index, index + MAX_ANNOUNCEMENT_ITEMS) });
   }
   return messages;
 }
 
 function broadcastServers(announcements, options) {
-  for (const message of serverListMessages(announcements)) broadcastPeerMessage('BOOTSTRAP_LIST', message, options);
+  for (const message of announcementMessages(announcements)) broadcastPeerMessage('BOOTSTRAP_LIST', message, options);
+}
+
+function broadcastNodes(announcements, options) {
+  for (const message of announcementMessages(announcements)) broadcastPeerMessage('NODE_LIST', message, options);
+}
+
+// Announces this node when its connected servers change and before its
+// announcement expires, at most once per minimum interval.
+async function announceSelf() {
+  clearTimeout(announcementTimer);
+  announcementTimer = null;
+  const serverIds = [...new Set(signaling?.connectedServerIds ?? [])].sort();
+  if (serverIds.length === 0 || announcementPending) return;
+  if (ownAnnouncement) {
+    const { payload } = ownAnnouncement;
+    const unchanged = payload.server_ids.join() === serverIds.join();
+    const interval = unchanged ? NODE_ANNOUNCEMENT_LIFETIME_MS / 2 : MIN_NODE_ANNOUNCEMENT_INTERVAL_MS;
+    const remaining = Date.parse(payload.issued_at) + interval - Date.now();
+    if (remaining > 0) {
+      announcementTimer = setTimeout(() => void announceSelf(), remaining);
+      return;
+    }
+  }
+  announcementPending = true;
+  const activeSignaling = signaling;
+  try {
+    const announcement = await createNodeAnnouncement(identity, { serverIds, protocolVersion: PEER_PROTOCOL_VERSION });
+    if (signaling === activeSignaling) {
+      ownAnnouncement = announcement;
+      broadcastNodes([announcement]);
+    }
+  } catch (error) {
+    elements.signalingStatus.textContent = error.message || 'Could not announce this node.';
+    return;
+  } finally {
+    announcementPending = false;
+  }
+  void announceSelf();
+}
+
+async function receiveNodeList(nodeId, announcements) {
+  const accepted = [];
+  for (const announcement of announcements) {
+    try {
+      await verifyNodeAnnouncement(announcement);
+      if (nodeDirectory.add(announcement)) accepted.push(announcement);
+    } catch {
+      // An expired or invalid announcement does not invalidate the others.
+    }
+  }
+  if (accepted.length === 0) return;
+  renderKnownNodes();
+  broadcastNodes(accepted, { excludeNodeId: nodeId });
+}
+
+function renderKnownNodes() {
+  const count = nodeDirectory?.list().length ?? 0;
+  elements.knownNodes.textContent = `${count} recently active ${count === 1 ? 'node' : 'nodes'} announced by neighbors.`;
+}
+
+// Without neighbors for a while, this node also looks for others on reserve
+// servers, starting with those where it recently knew nodes.
+function updateIsolation() {
+  if (!signaling || !networkSettings.autoConnect) return;
+  if ([...peerStates.values()].includes('connected')) {
+    clearTimeout(isolationTimer);
+    isolationTimer = null;
+    signaling.setIsolation(false);
+  } else {
+    isolationTimer ??= setTimeout(() => signaling?.setIsolation(true, nodeDirectory.serverIds()), ISOLATION_DELAY_MS);
+  }
 }
 
 async function receiveServerList(nodeId, announcements) {
@@ -469,14 +568,21 @@ function queueSyncRequests(nodeId, type, ids) {
 
 async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (type === 'HELLO') {
-    for (const message of serverListMessages(relayableAnnouncements(networkSettings.servers))) {
+    for (const message of announcementMessages(relayableAnnouncements(networkSettings.servers))) {
       peerConnections.sendMessage(nodeId, 'BOOTSTRAP_LIST', message);
+    }
+    for (const message of announcementMessages([...(ownAnnouncement ? [ownAnnouncement] : []), ...nodeDirectory.list()])) {
+      peerConnections.sendMessage(nodeId, 'NODE_LIST', message);
     }
     await sendCatalog(nodeId);
     return;
   }
   if (type === 'PONG') {
     elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${nodeId.slice(0, 20)}…`;
+    return;
+  }
+  if (message.type === 'NODE_LIST') {
+    await receiveNodeList(nodeId, message.payload.announcements);
     return;
   }
   if (message.type === 'BOOTSTRAP_LIST') {
@@ -631,6 +737,7 @@ function attachPeerHandlers(activePeerConnections) {
     renderPeerStates();
     renderNetworkNodes();
     renderAppStatus();
+    updateIsolation();
     maybeConnectToPeer();
   });
   activePeerConnections.addEventListener('peer-message', (event) => {
@@ -643,6 +750,8 @@ function attachPeerHandlers(activePeerConnections) {
 
 function startNetwork() {
   stopNetwork();
+  nodeDirectory = new NodeDirectory(identity.nodeId);
+  renderKnownNodes();
   signaling = new SignalingPool({
     identity,
     servers: networkSettings.servers,
@@ -661,6 +770,7 @@ function startNetwork() {
   attachSignalingHandlers(signaling);
   elements.signalingDisconnect.disabled = false;
   signaling.start();
+  updateIsolation();
   renderSignalingSummary();
 }
 

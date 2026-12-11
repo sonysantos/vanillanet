@@ -6,15 +6,25 @@ export const MAX_SERVER_ANNOUNCEMENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const MAX_SERVER_ENDPOINTS = 8;
 // Limit for storing and relaying an announcement between nodes.
-export const MAX_SERVER_ANNOUNCEMENT_BYTES = 4 * 1024;
+export const MAX_ANNOUNCEMENT_BYTES = 4 * 1024;
 export const MAX_KNOWN_SERVERS = 32;
 // Announcements of a known server spread again only when renewed by at least
 // this much, so a server cannot flood the network by reissuing them.
 export const MIN_ANNOUNCEMENT_RENEWAL_MS = 60 * 60 * 1000;
+
+export const NODE_ANNOUNCEMENT_TYPE = 'node_announce';
+export const NODE_ANNOUNCEMENT_LIFETIME_MS = 60 * 60 * 1000;
+export const MAX_NODE_ANNOUNCEMENT_LIFETIME_MS = 2 * 60 * 60 * 1000;
+export const MIN_NODE_ANNOUNCEMENT_INTERVAL_MS = 60 * 1000;
+export const MAX_KNOWN_NODES = 256;
+const MAX_NODE_SERVERS = 8;
+const MAX_INTERESTS = 10;
+const MAX_INTEREST_LENGTH = 64;
 export const SERVER_CAPABILITIES = Object.freeze(['signaling']);
 
 const SERVER_ID = /^sha256:[0-9a-f]{64}$/u;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const NODE_PAYLOAD_KEYS = ['expires_at', 'interests', 'issued_at', 'node_id', 'protocol_version', 'public_key', 'server_ids'];
 const PAYLOAD_KEYS = ['capabilities', 'endpoints', 'expires_at', 'issued_at', 'public_key', 'server_id', 'signaling_version'];
 
 export function isServerId(value) {
@@ -46,7 +56,7 @@ export function isLocalEndpoint(value) {
 }
 
 export function isRelayableAnnouncement(envelope) {
-  return Boolean(envelope) && new TextEncoder().encode(JSON.stringify(envelope)).length <= MAX_SERVER_ANNOUNCEMENT_BYTES;
+  return Boolean(envelope) && new TextEncoder().encode(JSON.stringify(envelope)).length <= MAX_ANNOUNCEMENT_BYTES;
 }
 
 export function isNewerAnnouncement(envelope, previous) {
@@ -108,6 +118,14 @@ function canonicalTimestamp(value, label) {
   return time;
 }
 
+function verifyLifetime({ issued_at: issued, expires_at: expires }, maximum, now, label) {
+  const issuedAt = canonicalTimestamp(issued, 'issued_at');
+  const expiresAt = canonicalTimestamp(expires, 'expires_at');
+  if (expiresAt <= issuedAt || expiresAt - issuedAt > maximum) throw new RangeError(`${label} lifetime is invalid.`);
+  if (issuedAt > now + MAX_CLOCK_SKEW_MS) throw new RangeError(`${label} was issued in the future.`);
+  if (expiresAt <= now) throw new RangeError(`${label} has expired.`);
+}
+
 export async function createServerAnnouncement(identity, {
   endpoints,
   signalingVersion,
@@ -167,15 +185,94 @@ export async function verifyServerAnnouncement(envelope, { now = Date.now() } = 
     new Set(payload.endpoints).size !== payload.endpoints.length) {
     throw new TypeError('Server announcement endpoints are invalid.');
   }
-  const issuedAt = canonicalTimestamp(payload.issued_at, 'issued_at');
-  const expiresAt = canonicalTimestamp(payload.expires_at, 'expires_at');
-  if (expiresAt <= issuedAt || expiresAt - issuedAt > MAX_SERVER_ANNOUNCEMENT_LIFETIME_MS) {
-    throw new RangeError('Server announcement lifetime is invalid.');
-  }
-  if (issuedAt > now + MAX_CLOCK_SKEW_MS) throw new RangeError('Server announcement was issued in the future.');
-  if (expiresAt <= now) throw new RangeError('Server announcement has expired.');
+  verifyLifetime(payload, MAX_SERVER_ANNOUNCEMENT_LIFETIME_MS, now, 'Server announcement');
   if (!(await verifyEnvelope(payload.public_key, envelope))) {
     throw new TypeError('Server announcement signature is invalid.');
   }
   return structuredClone(payload);
+}
+
+export function createNodeAnnouncement(identity, { serverIds, protocolVersion, interests = [], now = Date.now() }) {
+  return signEnvelope(identity, {
+    protocol: 'vanilla',
+    version: 1,
+    type: NODE_ANNOUNCEMENT_TYPE,
+    payload: {
+      node_id: identity.nodeId,
+      public_key: identity.publicKey,
+      protocol_version: protocolVersion,
+      interests,
+      server_ids: serverIds.slice(0, MAX_NODE_SERVERS),
+      issued_at: new Date(now).toISOString(),
+      expires_at: new Date(now + NODE_ANNOUNCEMENT_LIFETIME_MS).toISOString(),
+    },
+  });
+}
+
+// Verifies a signed node announcement and returns its payload. It shows that
+// the node was recently active, not that it can be reached now.
+export async function verifyNodeAnnouncement(envelope, { now = Date.now() } = {}) {
+  const payload = envelope?.payload;
+  if (envelope?.type !== NODE_ANNOUNCEMENT_TYPE || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+    Object.keys(payload).sort().join(',') !== NODE_PAYLOAD_KEYS.join(',')) {
+    throw new TypeError('Node announcement is invalid.');
+  }
+  if (typeof payload.public_key !== 'string' || await deriveNodeId(payload.public_key) !== payload.node_id) {
+    throw new TypeError('Node announcement key does not match its node ID.');
+  }
+  if (!Number.isSafeInteger(payload.protocol_version) || payload.protocol_version < 1) {
+    throw new TypeError('Node announcement protocol version is invalid.');
+  }
+  if (!Array.isArray(payload.server_ids) || payload.server_ids.length === 0 || payload.server_ids.length > MAX_NODE_SERVERS ||
+    !payload.server_ids.every(isServerId) || new Set(payload.server_ids).size !== payload.server_ids.length) {
+    throw new TypeError('Node announcement servers are invalid.');
+  }
+  if (!Array.isArray(payload.interests) || payload.interests.length > MAX_INTERESTS ||
+    !payload.interests.every((value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_INTEREST_LENGTH)) {
+    throw new TypeError('Node announcement interests are invalid.');
+  }
+  verifyLifetime(payload, MAX_NODE_ANNOUNCEMENT_LIFETIME_MS, now, 'Node announcement');
+  if (!(await verifyEnvelope(payload.public_key, envelope))) {
+    throw new TypeError('Node announcement signature is invalid.');
+  }
+  return payload;
+}
+
+// Recently announced nodes, held in memory only because announcements are
+// short-lived and describe who is online.
+export class NodeDirectory {
+  #nodes = new Map();
+
+  constructor(localNodeId) {
+    this.localNodeId = localNodeId;
+  }
+
+  // Adds an already verified announcement. Returns whether it is news that
+  // should spread further; a full directory ignores new nodes.
+  add(envelope, now = Date.now()) {
+    const { node_id: nodeId, issued_at: issuedAt } = envelope.payload;
+    if (nodeId === this.localNodeId) return false;
+    this.#expire(now);
+    const known = this.#nodes.get(nodeId);
+    if (known && Date.parse(issuedAt) - Date.parse(known.payload.issued_at) < MIN_NODE_ANNOUNCEMENT_INTERVAL_MS) return false;
+    if (!known && this.#nodes.size >= MAX_KNOWN_NODES) return false;
+    this.#nodes.set(nodeId, envelope);
+    return true;
+  }
+
+  list(now = Date.now()) {
+    this.#expire(now);
+    return [...this.#nodes.values()];
+  }
+
+  // Servers where known nodes can be found.
+  serverIds(now = Date.now()) {
+    return new Set(this.list(now).flatMap(({ payload }) => payload.server_ids));
+  }
+
+  #expire(now) {
+    for (const [nodeId, { payload }] of this.#nodes) {
+      if (Date.parse(payload.expires_at) <= now) this.#nodes.delete(nodeId);
+    }
+  }
 }

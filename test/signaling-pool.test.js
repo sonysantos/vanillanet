@@ -310,3 +310,21 @@ test('alternates between servers that list the same node', async () => {
   assert.deepEqual([1, 2, 3].map(() => pool.routeFor(node('1'))), [A, B, A]);
   pool.stop();
 });
+
+test('an isolated node uses reserve servers, preferring those with known nodes', async () => {
+  const { pool, clients, urls, status } = createPool([
+    owned(A), { ...discovered(B), serverId: 'b' }, { ...discovered(C), serverId: 'c' },
+  ], { maxActive: 1 });
+  pool.start();
+  clients[0].accept();
+  await flush();
+  pool.setIsolation(true, new Set(['c']));
+  assert.deepEqual(urls(), [A, C]);
+  clients[1].accept('c');
+  await flush();
+  assert.deepEqual([status(A), status(C)], ['connected', 'connected']);
+  assert.deepEqual(pool.connectedServerIds, [`id-${A}`, 'c']);
+  pool.setIsolation(false);
+  assert.deepEqual([status(A), status(C)], ['connected', 'idle']);
+  pool.stop();
+});

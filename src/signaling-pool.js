@@ -13,7 +13,8 @@ const DOWN_AFTER_MISSES = 2;
 
 // Keeps up to `maxActive` signaling servers connected and presents them as one
 // signaling channel. Servers are keyed by URL. Discovered servers are a reserve,
-// used only while every server chosen by the owner is down. Events:
+// used only while every server chosen by the owner is down or this node is
+// isolated from all others. Events:
 // - 'nodes': union of the nodes present on connected servers
 // - 'signal': a client signal plus `via`, the URL of the server that carried it
 // - 'unavailable': node ID that a server could not reach
@@ -24,6 +25,8 @@ export class SignalingPool extends EventTarget {
   #running = false;
   #timer = null;
   #lastRoutes = new Map();
+  #isolated = false;
+  #preferredServerIds = new Set();
 
   constructor({
     identity,
@@ -80,6 +83,19 @@ export class SignalingPool extends EventTarget {
     if (nodesChanged) this.#emitNodes();
     this.#emit('status');
     this.#fill();
+  }
+
+  // `isolated` says that this node has no neighbors, so its own servers are not
+  // enough. `preferredServerIds` are reserve servers to try first.
+  setIsolation(isolated, preferredServerIds = new Set()) {
+    this.#preferredServerIds = preferredServerIds;
+    if (this.#isolated === isolated) return;
+    this.#isolated = isolated;
+    this.#fill();
+  }
+
+  get connectedServerIds() {
+    return this.#connected().map(({ client }) => client.serverId);
   }
 
   get authenticated() {
@@ -153,7 +169,7 @@ export class SignalingPool extends EventTarget {
     const inUse = new Set(active.map(({ serverId }) => serverId).filter(Boolean));
     const candidates = [...this.#entries.values()]
       .filter((entry) => !entry.client && (reserveNeeded || !entry.reserve))
-      .sort((left, right) => left.failures - right.failures);
+      .sort((left, right) => this.#preference(right) - this.#preference(left) || left.failures - right.failures);
     let nextRetry = Infinity;
     // The reserve has its own slots, so it never delays retrying a primary.
     const slots = new Map([false, true].map((reserve) => [
@@ -180,7 +196,12 @@ export class SignalingPool extends EventTarget {
     }
   }
 
+  #preference({ reserve, serverId }) {
+    return Number(reserve && this.#preferredServerIds.has(serverId));
+  }
+
   #reserveNeeded() {
+    if (this.#isolated) return true;
     return [...this.#entries.values()].every(({ reserve, misses, retryAt }) =>
       reserve || misses >= DOWN_AFTER_MISSES || (misses > 0 && retryAt === Infinity));
   }

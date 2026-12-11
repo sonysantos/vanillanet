@@ -453,6 +453,17 @@ not be unprotected, reusable permanent credentials.
 Announcements are temporary and need renewal. `last_seen` is only an
 indication; actual availability must be tested.
 
+The initial `node_announce` record is a signed envelope whose payload
+contains exactly `node_id`, `public_key`, `protocol_version` (of the peer
+protocol), `interests` (empty until Phase 6), `server_ids` (the 1 to 8
+signaling servers the node is connected to), `issued_at`, and
+`expires_at`. An unexpired announcement is the availability indication.
+It lasts one hour and is renewed halfway through or when the servers
+change, at most once per minute; receivers reject lifetimes over two
+hours. Nodes keep up to 256 unexpired announcements in memory, ignoring
+new nodes when full. Any node in the network can learn from an
+announcement that its author is online and which servers it uses.
+
 ### 9.4 Bootstrap server announcements
 
 Nodes may replicate, at least partially, announcements for bootstrap
@@ -488,7 +499,9 @@ signaling server vouches for the sender of each signal it forwards.
 
 Servers learned from other nodes are kept as a reserve, pinned to the
 announced server ID, and contacted only while every server chosen by the
-owner is down; this limits which servers learn the node's IP address. An
+owner is down or the node has had no neighbors for 30 seconds; this
+limits which servers learn the node's IP address. An isolated node tries
+first the servers named in node announcements (Section 9.3). An
 announcement proves who issued it, not that the server is reachable.
 Endpoints on loopback or private networks are ignored unless the node is
 itself connected to a local server that its owner chose. A removed server
@@ -648,6 +661,9 @@ bytes separated by colons; several are sorted and joined by commas. The
 proof binds the node key to this connection, so a signaling server cannot
 impersonate a node or relay its proof. A peer that has not authenticated
 within 45 seconds is disconnected.
+`NODE_LIST` carries 1 to 8 signed `node_announce` records of up to 4 KiB
+each. Nodes send those they know after `HELLO` and forward one when it
+is at least one minute newer than the one they hold.
 `BOOTSTRAP_LIST` carries 1 to 8 signed `bootstrap_announce` records of up
 to 4 KiB each. Nodes send the unexpired announcements they know after
 `HELLO`, and forward one to other neighbors when it is new to them or at

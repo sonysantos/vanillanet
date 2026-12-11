@@ -33,5 +33,6 @@ test('validates HELLO proofs and bounded server lists', () => {
   assert.equal(list([{ type: 'bootstrap_announce' }]).payload.announcements.length, 1);
   for (const announcements of [[], Array(9).fill({}), ['x'], [{ text: 'x'.repeat(4096) }]]) {
     assert.throws(() => list(announcements), /BOOTSTRAP_LIST is invalid/u);
+    assert.throws(() => parsePeerMessage(serializePeerMessage('NODE_LIST', { announcements })), /NODE_LIST is invalid/u);
   }
 });
