@@ -41,9 +41,9 @@ class FakeClient extends EventTarget {
     this.emit('nodes', nodes);
   }
 
-  lose() {
+  lose(code = 1006) {
     this.nodes.clear();
-    this.emit('disconnected', { wasAuthenticated: true });
+    this.emit('disconnected', { wasAuthenticated: true, code });
   }
 
   sendSignal(...args) {
@@ -100,6 +100,15 @@ test('connects up to the limit and replaces a failing server with another', () =
   assert.equal(clients.length, 3, 'a full pool does not retry the failed server');
   assert.equal(status(A), 'waiting');
   pool.stop();
+}));
+
+test('explains when the server replaced this connection', () => withTimers(async () => {
+  const { pool, clients } = createPool([A]);
+  pool.start();
+  clients[0].accept();
+  await flush();
+  clients[0].lose(4002);
+  assert.match(pool.statuses.get(A).error, /another tab or device/);
 }));
 
 test('keeps working when one server drops and retries it with backoff', () => withTimers(async () => {

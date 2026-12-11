@@ -379,7 +379,10 @@ the signaling server knows the final data path.
 The first signaling service is a small, independent Node.js process. It
 keeps only active WebSocket presence in memory and forwards negotiation
 messages. It does not persist announcements, SDP, ICE candidates, or post
-content. A deployment may place it behind a TLS-terminating reverse
+content. A server keeps one connection per node and closes an older
+one with code 4002 when the same node connects again. Browser tabs of
+one profile share the node identity, so only the tab that holds a Web
+Lock runs the network; other tabs wait and take over when it closes. A deployment may place it behind a TLS-terminating reverse
 proxy; remote browser clients must use WSS. The development server binds
 to loopback by default. If a reverse proxy is trusted for client IPs, it
 must replace (not append to) `X-Forwarded-For`, and the service must be

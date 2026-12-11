@@ -3,6 +3,9 @@ import { SignalingClient } from './signaling-client.js';
 export const CONNECT_TIMEOUT_MS = 15_000;
 const MAX_RETRY_DELAY_MS = 30_000;
 
+// The server closes an older connection of a node with this code.
+const REPLACED_CLOSE_CODE = 4002;
+
 function retryDelay(failures) {
   return Math.min(MAX_RETRY_DELAY_MS, 1_000 * (2 ** Math.min(Math.max(failures - 1, 0), 5)));
 }
@@ -218,9 +221,11 @@ export class SignalingPool extends EventTarget {
     listen('nodes', () => this.#emitNodes());
     listen('signal', (detail) => this.#emit('signal', { ...detail, via: entry.url }));
     listen('unavailable', (nodeId) => this.#emit('unavailable', nodeId));
-    listen('disconnected', () => {
+    listen('disconnected', ({ code } = {}) => {
       if (entry.status !== 'connected') return;
-      this.#retryLater(entry, 'Disconnected.');
+      this.#retryLater(entry, code === REPLACED_CLOSE_CODE
+        ? 'This node connected to the server from another tab or device.'
+        : 'Disconnected.');
       this.#emitNodes();
     });
     entry.timeout = setTimeout(() => {

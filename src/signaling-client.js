@@ -91,12 +91,12 @@ export class SignalingClient extends EventTarget {
           reject(new Error('Could not connect to the signaling server.'));
         }
       });
-      socket.addEventListener('close', () => {
+      socket.addEventListener('close', ({ code }) => {
         const wasAuthenticated = this.authenticated;
         this.authenticated = false;
         this.socket = null;
         this.nodes.clear();
-        this.dispatchEvent(new CustomEvent('disconnected', { detail: { wasAuthenticated } }));
+        this.dispatchEvent(new CustomEvent('disconnected', { detail: { wasAuthenticated, code } }));
         if (!settled) {
           settled = true;
           reject(new Error('Signaling connection closed before authentication completed.'));

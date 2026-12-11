@@ -284,6 +284,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   renderServers();
   renderPeerStates();
   renderAppStatus();
+  networkWanted = false;
   elements.signalingConnect.disabled = false;
   elements.signalingDisconnect.disabled = true;
   elements.signalingStatus.textContent = 'Not connected to a signaling server.';
@@ -962,8 +963,42 @@ async function renderPosts() {
       item.className = `post post-level-${Math.min(level, MAX_REPLY_INDENT)}`;
 
       const meta = document.createElement('div');
+// Tabs of one browser profile share the node identity, and a signaling server
+// keeps one connection per node, so only one tab may run the network. The tab
+// that holds this lock keeps it until it closes; the others wait for it.
+const NETWORK_LOCK = 'vanilla-node-network';
+let networkLock = 'none';
+let networkWanted = false;
+
       meta.className = 'post-meta';
+  networkWanted = true;
+  if (!navigator.locks || networkLock === 'held') {
+    startNetworkNow();
+    return;
+  }
+  if (networkLock === 'none') {
+    networkLock = 'waiting';
+    navigator.locks.request(NETWORK_LOCK, () => {
+      networkLock = 'held';
+      if (networkWanted) {
+        startNetworkNow();
+        report('The other tab closed, so this tab now connects this node.');
+      }
+      return new Promise(() => {});
+    });
+  }
+  setTimeout(() => {
+    if (networkLock === 'waiting' && networkWanted) {
+      const message = 'This node is already connected in another tab of this browser. It will connect here when that tab closes.';
+      elements.signalingStatus.textContent = message;
+      report(message);
+    }
+  }, 300);
+}
+
+function startNetworkNow() {
       const timestamp = document.createElement('time');
+  networkWanted = true;
       timestamp.dateTime = post.payload.created_at;
       timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
       const postLink = document.createElement('a');
