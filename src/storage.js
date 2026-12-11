@@ -10,9 +10,13 @@ import { normalizeInterests } from './affinity.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
+// A build may set its built-in signaling server, for example a deployment or
+// the browser tests, which must not reach a server already running locally.
+const BUILTIN_SIGNALING_URL = normalizeSignalingEndpoint(import.meta.env?.VITE_VANILLA_SIGNALING_URL || 'ws://localhost:8787/');
+
 export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   servers: Object.freeze([Object.freeze({
-    url: 'ws://localhost:8787/', serverId: '', source: 'builtin', lastConnectedAt: null, failures: 0, announcement: null,
+    url: BUILTIN_SIGNALING_URL, serverId: '', source: 'builtin', lastConnectedAt: null, failures: 0, announcement: null,
   })]),
   ignoredServerIds: Object.freeze([]),
   maxServers: 3,

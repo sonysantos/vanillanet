@@ -325,6 +325,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   const oldSignaling = signaling;
   signaling = null;
   peerStates.clear();
+  lastPresentNodes = new Set();
   offeredPostIds.clear();
   peerErrors.clear();
   peerRetryAfter.clear();
@@ -382,6 +383,16 @@ function maybeConnectToPeer() {
   });
 }
 
+// A node that left every server and came back may have restarted, leaving
+// this node with a dead connection to it, so the connection must answer.
+let lastPresentNodes = new Set();
+function checkReturningPeers(present) {
+  for (const nodeId of present) {
+    if (!lastPresentNodes.has(nodeId) && peerConnections?.peers.has(nodeId)) peerConnections.checkAlive(nodeId);
+  }
+  lastPresentNodes = present;
+}
+
 // A node that waits for a retry and is no longer on any server has left, so
 // its state is dropped instead of piling up for the life of the page.
 function forgetDepartedPeers(present) {
@@ -399,7 +410,9 @@ function forgetDepartedPeers(present) {
 function attachSignalingHandlers(activeSignaling) {
   activeSignaling.addEventListener('nodes', (event) => {
     if (signaling !== activeSignaling) return;
-    forgetDepartedPeers(new Set(event.detail));
+    const present = new Set(event.detail);
+    forgetDepartedPeers(present);
+    checkReturningPeers(present);
     renderNetworkNodes(event.detail);
     maybeConnectToPeer();
   });
@@ -1023,7 +1036,7 @@ function attachPeerHandlers(activePeerConnections) {
     } else if (state === 'connected') {
       peerErrors.delete(nodeId);
     }
-    if (state === 'failed' || state === 'timeout' || state === 'closed') {
+    if (state === 'failed' || state === 'timeout' || state === 'closed' || state === 'stale') {
       for (const [requestId, lookup] of pendingPostLookups) {
         lookup.awaitingPeers.delete(nodeId);
         if (lookup.awaitingPeers.size === 0) {
@@ -1034,7 +1047,9 @@ function attachPeerHandlers(activePeerConnections) {
       }
       offeredPostIds.delete(nodeId);
       peerStates.set(nodeId, 'retrying');
-      peerRetryAfter.set(nodeId, Date.now() + 5_000);
+      // A stale connection belongs to a node that came back, so it is
+      // replaced at once.
+      peerRetryAfter.set(nodeId, Date.now() + (state === 'stale' ? 0 : 5_000));
       schedulePeerRetry();
     } else {
       peerStates.set(nodeId, state);
@@ -1427,7 +1442,9 @@ async function sharePost(targetPostId) {
 
 async function initialize() {
   try {
-    if (navigator.storage?.persist) await navigator.storage.persist();
+    // Firefox asks the owner first, and the answer may never come, so the
+    // node starts without waiting for it.
+    navigator.storage?.persist?.().catch(() => {});
     database = await openLocalDatabase();
     identity = await getLocalIdentity(database);
 

@@ -39,7 +39,7 @@ Examples include:
 
 ## Tests
 
-Include tests when practical. For changes involving networking, describe the test conditions, including the browsers or environments used and any relevant limitations.
+Include tests when practical. Run `npm test`, and `npm run test:browser` for changes to networking or the interface. For changes involving networking, describe the test conditions, including the browsers or environments used and any relevant limitations.
 
 If a change cannot be tested automatically, provide clear manual test steps and report what you observed.
 

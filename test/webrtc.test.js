@@ -596,3 +596,31 @@ test('the answering node reports an attempt and an ignored offer', async () => {
     restore();
   }
 });
+
+test('a connection that stops answering a check is closed as stale', async () => {
+  const restore = installFakePeerConnection();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  try {
+    const channel = await openAuthenticatedChannel(peers, local, remote);
+    const pings = () => channel.sent.filter((frame) => JSON.parse(frame).type === 'PING').length;
+    const before = pings();
+    peers.checkAlive(remote.nodeId);
+    assert.equal(pings(), before + 1);
+    mock.timers.tick(1_000);
+    await channel.onmessage({ data: JSON.stringify(peerEnvelope('PONG', { node_id: remote.nodeId })) });
+    mock.timers.tick(2_000);
+    assert.equal(peers.peers.has(remote.nodeId), true, 'an answer keeps the connection');
+
+    peers.checkAlive(remote.nodeId);
+    mock.timers.tick(3_000);
+    assert.equal(peers.peers.has(remote.nodeId), false);
+    assert.equal(states.at(-1), 'stale');
+  } finally {
+    mock.timers.reset();
+    peers.close();
+    restore();
+  }
+});

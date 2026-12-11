@@ -95,7 +95,14 @@ Clearing the browser's site data can permanently remove the identity,
 so keep the backup file and its passphrase safe.
 
 Run the automated checks with `npm test`; create a production build with
-`npm run build`.
+`npm run build`. `npm run test:browser` runs nodes in installed headless
+browsers (Chrome, Chromium, or Edge, and Firefox when found; set
+`VANILLA_CHROMIUM` or `VANILLA_FIREFOX` to choose them). These run on one
+machine, so they do not prove that nodes connect across real networks.
+
+A build can set its built-in signaling server with
+`VITE_VANILLA_SIGNALING_URL`, for example
+`VITE_VANILLA_SIGNALING_URL=wss://signal.example.org/ npm run build`.
 
 ## Why Vanilla?
 

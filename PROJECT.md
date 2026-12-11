@@ -219,7 +219,9 @@ each `post_id`.
 The browser uses IndexedDB to store identity, posts, events, indexes,
 and network state. The application should request persistent storage
 when supported (`navigator.storage.persist()`), without assuming this
-prevents the browser or user from deleting data.
+prevents the browser or user from deleting data. The node does not wait
+for the answer, because a browser may ask the owner and the answer may
+never come.
 
 The Phase 3 client stores received posts and interaction events locally
 and deduplicates them by their signed IDs. Received posts and events are
@@ -710,7 +712,12 @@ Suggested initial types:
 -   `FLAG_EVENT`: flag event.
 -   `INTERESTS`: interests published by the node. The initial
     implementation sends them in node announcements instead.
--   `PING` / `PONG`: activity check.
+-   `PING` / `PONG`: activity check. When a connected node leaves every
+    signaling server known to this node and comes back, this node sends
+    `PING` and closes the connection if nothing arrives within three
+    seconds, then reconnects at once. A browser that closed abruptly
+    leaves no DataChannel close, and ICE would take about 15 seconds to
+    notice.
 -   `GOODBYE`: voluntary connection shutdown.
 
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
@@ -1043,6 +1050,14 @@ time; multiple-neighbor management belongs to Phase 4.
 -   Temporary content garbage collection.
 
 ### Phase 7 --- Robustness
+
+`npm run test:browser` runs scenarios in installed headless browsers:
+Chromium through the Chrome DevTools Protocol and Firefox through
+WebDriver BiDi, with no extra dependency. It builds the app with its own
+built-in signaling server (`VITE_VANILLA_SIGNALING_URL`, also usable by
+deployments) so that it never reaches a server already running on the
+machine. Every node runs on one machine, so it checks browser WebRTC and
+app logic, not real networks.
 
 -   Tests with unstable networks and offline nodes.
 -   Limits against flooding and malformed messages.

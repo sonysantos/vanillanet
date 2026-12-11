@@ -7,6 +7,7 @@ function validNodeId(value) {
 
 const MAX_MESSAGES_PER_SECOND = 200;
 const MAX_BUFFERED_BYTES = 256 * 1024;
+const ALIVE_CHECK_TIMEOUT_MS = 3_000;
 // About two seconds of traffic at the maximum processing rate.
 const MAX_INBOUND_QUEUE_MESSAGES = 400;
 const MAX_INBOUND_QUEUE_BYTES = 512 * 1024;
@@ -248,6 +249,7 @@ export class PeerConnections extends EventTarget {
       this.#teardown(connection, 'failed', 'Peer message exceeds the frame size limit.');
       return Promise.resolve();
     }
+    connection.receivedAt = Date.now();
     connection.inbound.push({ data, bytes });
     connection.inboundBytes += bytes;
     if (connection.inbound.length > MAX_INBOUND_QUEUE_MESSAGES || connection.inboundBytes > MAX_INBOUND_QUEUE_BYTES) {
@@ -392,10 +394,26 @@ export class PeerConnections extends EventTarget {
   // does not fire connectionstatechange in browsers, so every close path must
   // remove the entry here. The entry is removed only if it still belongs to
   // this connection, so late events from a replaced connection are harmless.
+  // Asks an established peer to answer. A browser that closed abruptly does
+  // not close its DataChannel, and ICE takes about 15 seconds to notice, so a
+  // connection that stays silent is closed with the state 'stale'.
+  checkAlive(nodeId) {
+    const connection = this.peers.get(nodeId);
+    if (!connection?.remotePublicKey || connection.closed || connection.aliveCheck) return;
+    const sentAt = Date.now();
+    connection.aliveCheck = setTimeout(() => {
+      connection.aliveCheck = null;
+      if (!(connection.receivedAt >= sentAt)) this.#teardown(connection, 'stale', 'The node stopped answering.');
+    }, ALIVE_CHECK_TIMEOUT_MS);
+    connection.aliveCheck.unref?.();
+    this.#sendControl(connection, 'PING', { node_id: this.nodeId });
+  }
+
   #teardown(connection, state, error = undefined) {
     if (!connection || connection.closed) return;
     connection.closed = true;
     clearTimeout(connection.timeout);
+    clearTimeout(connection.aliveCheck);
     clearTimeout(connection.drainTimer);
     connection.drainTimer = null;
     connection.outbound = [];
