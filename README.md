@@ -111,6 +111,10 @@ browsers (Chrome, Chromium, or Edge, and Firefox when found; set
 `VANILLA_CHROMIUM` or `VANILLA_FIREFOX` to choose them). These run on one
 machine, so they do not prove that nodes connect across real networks.
 
+The formats and messages are documented in
+[docs/PROTOCOL.md](docs/PROTOCOL.md), with fixed examples for other
+implementations in `docs/protocol-vectors.json`.
+
 A build can set its built-in signaling server with
 `VITE_VANILLA_SIGNALING_URL`, for example
 `VITE_VANILLA_SIGNALING_URL=wss://signal.example.org/ npm run build`.

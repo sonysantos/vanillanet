@@ -1,0 +1,246 @@
+# Vanilla protocol
+
+This document describes the formats and messages that the current
+implementation uses, so that another implementation can interoperate with
+it. `PROJECT.md` remains the source of truth for goals and decisions; this
+document records what the code does. Fixed examples of every signed record
+are in [`protocol-vectors.json`](protocol-vectors.json), and
+`test/protocol-vectors.test.js` checks that the implementation reproduces
+them.
+
+The protocol is experimental. Versions are incompatible with one another
+unless this document says otherwise.
+
+## 1. Common rules
+
+- **JSON.** Messages are UTF-8 JSON objects. A receiver rejects invalid
+  UTF-8, invalid Unicode (lone surrogates), duplicate property names,
+  trailing data, and missing or unknown properties. Every limit below is
+  measured on the UTF-8 encoding.
+- **Base64url.** Binary values use unpadded, canonical Base64url (RFC 4648,
+  section 5). A value that decodes but does not re-encode to the same text
+  is rejected.
+- **Timestamps.** ISO 8601 strings in UTC with milliseconds, exactly as
+  produced by JavaScript `Date.prototype.toISOString()`, for example
+  `2026-12-01T12:00:00.000Z`. Other spellings of the same time are
+  rejected in signed records.
+- **IDs.** Post, event, and request IDs are lowercase UUIDv4 strings.
+
+## 2. Identity and signed envelopes
+
+A node identity is an Ed25519 key pair. The private key is kept as its
+32-byte seed.
+
+- `public_key`: the 32-byte Ed25519 public key in Base64url.
+- `node_id`: `sha256:` followed by the lowercase hexadecimal SHA-256 of the
+  32 public key bytes.
+
+Signaling servers use the same kind of key; their ID is called `server_id`
+and is derived the same way.
+
+Every signed record is an **envelope**:
+
+```json
+{ "protocol": "vanilla", "version": 1, "type": "…", "payload": { … }, "signature": "…" }
+```
+
+The signature is Ed25519 over the UTF-8 bytes of the JSON Canonicalization
+Scheme (JCS, RFC 8785) form of the envelope **without** `signature`. It is
+64 bytes in Base64url. The envelope has exactly these five properties, and
+`payload` is an object. A receiver must derive the `node_id` from the key it
+verifies with and compare it with the author named in the payload; a valid
+signature alone does not prove who the author is.
+
+## 3. Posts
+
+A post is an envelope of type `post`:
+
+| Field | Value |
+|---|---|
+| `post_id` | UUIDv4 chosen by the author |
+| `content_id` | ID of the text (below) |
+| `author` | the author's `node_id` |
+| `created_at` | timestamp claimed by the author; not trusted |
+| `answer_to` | `post_id` of the post this one replies to, or `null` |
+
+The text travels beside the signed record, not inside it. It is normalized
+by turning CRLF and CR into LF and then applying Unicode NFC. It must be
+non-empty and at most 255 code points after normalization, and a receiver
+accepts only text that is already normalized. `content_id` is a CIDv1 with
+the `raw` codec (0x55) and a SHA-256 multihash of the normalized UTF-8
+text, written in lowercase base32 (`b…`). A reply is an ordinary post with
+`answer_to` set; there is no separate reply event.
+
+## 4. Interaction events
+
+Events are envelopes about a post. All have `event_id`, `target_post_id`,
+`author`, and `created_at`.
+
+| Type | Extra fields | Meaning |
+|---|---|---|
+| `like_event` | `revision` | the author likes the post |
+| `flag_event` | `revision`, `category` | the author flags the post |
+| `clear_event` | `revision` | the author withdraws a like or flag |
+| `share_event` | — | the author shared a link to the post |
+
+`revision` is a positive safe integer. For each author and post, the
+like, flag, or clear with the highest `revision` is the current choice;
+for equal revisions, the greatest `event_id` wins. Shares are counted
+separately. `category` is one of `hate_speech`, `misinformation`, `spam`,
+`harassment`, `illegal_content`, or `other`. Counts are local and
+approximate: each node counts the events it knows.
+
+## 5. Announcements
+
+Announcements are signed envelopes that say a server or node exists. They
+prove who signed them, not that the server or node can be reached.
+
+**Server announcement** (`bootstrap_announce`): `server_id`, `public_key`,
+`endpoints` (1 to 8 unique `wss://` URLs; `ws://` only on loopback hosts),
+`signaling_version`, `capabilities` (currently `["signaling"]`),
+`issued_at`, and `expires_at`. It lasts 24 hours by default and at most 7
+days.
+
+**Node announcement** (`node_announce`): `node_id`, `public_key`,
+`protocol_version` (the peer protocol, currently 3), `interests` (at most
+10 strings of 1 to 64 UTF-16 code units), `server_ids` (1 to 8 servers the
+node is connected to), `issued_at`, and `expires_at`. It lasts one hour and
+at most two.
+
+A receiver rejects an announcement issued more than five minutes in the
+future or already expired. Relayed announcements are at most 4 KiB each.
+
+## 6. Signaling (WebSocket, version 2)
+
+A node connects to a signaling server over WebSocket. Every message, in
+both directions, is a text frame of at most 64 KiB:
+
+```json
+{ "protocol": "vanilla", "version": 2, "type": "…", "payload": { … } }
+```
+
+**Authentication.** Both sides prove that they hold their keys:
+
+1. Node → server `AUTH_INIT`: `node_id`, `public_key`, and `client_nonce`
+   (32 random bytes in Base64url).
+2. Server → node `CHALLENGE`: `envelope`, a `SIGNAL_SERVER_AUTH` envelope
+   signed by the server with `server_id`, `public_key`, `node_id`,
+   `client_nonce` (echoed), and `nonce` (32 new random bytes). The node
+   checks the signature, the echoed nonce, and, when it already knows the
+   server, that `server_id` is the expected one.
+3. Node → server `AUTH_RESPONSE`: `envelope`, a `SIGNAL_AUTH` envelope signed
+   by the node with `server_id`, `node_id`, and `nonce`. The challenge is
+   single-use and expires after 60 seconds.
+4. Server → node `AUTHENTICATED`: `server_id`, `node_id`, and
+   `announcement` (the server's current announcement), followed by
+   `NODE_LIST` with `nodes`, the IDs of the other connected nodes.
+
+**After authentication:**
+
+| Direction | Type | Payload |
+|---|---|---|
+| server → node | `NODE_AVAILABLE`, `NODE_UNAVAILABLE` | `node_id` |
+| node → server | `SIGNAL` | `target_node_id`, `kind` (`offer`, `answer`, or `ice`), `data` |
+| server → node | `SIGNAL` | `from_node_id`, `kind`, `data` |
+| server → node | `SIGNAL_UNAVAILABLE` | `target_node_id` |
+| node → server | `PING` / `GOODBYE` | `{}` |
+| server → node | `PONG` | `{}` |
+
+For `offer` and `answer`, `data` is `{type, sdp}` with an SDP of at most
+48 KiB. For `ice`, it is `{candidate, sdpMid, sdpMLineIndex}`, optionally
+with `usernameFragment`, and the candidate is at most 4 KiB. The server
+fills in `from_node_id` from the authenticated connection, so a node cannot
+send signals in another node's name.
+
+**Limits and closing codes.** The default server allows 10 messages per
+second with bursts of 20, 5 unauthenticated connections per IP address,
+512 authenticated nodes, 10 seconds to authenticate, and 2 minutes of
+inactivity. It closes with 1008 for invalid messages, 1009 for oversized
+ones, 4001 when authentication times out, and 4002 when the same node
+connects again (the newer connection stays). The server stores nothing
+about nodes after they disconnect.
+
+## 7. Peer protocol (WebRTC DataChannel, version 3)
+
+Nodes connect with WebRTC using the signaling messages above, then open a
+reliable, ordered DataChannel labeled `vanilla-v1`. Only the node with the
+lexicographically lower `node_id` starts a connection; each side may hold
+several. Every frame is a text message of at most 64 KiB:
+
+```json
+{ "protocol": "vanilla", "version": 3, "type": "…", "payload": { … } }
+```
+
+**HELLO.** Each side first sends `HELLO` with `node_id`, `public_key`, and
+`proof`: a `peer_hello` envelope signed by the sender with `node_id`,
+`peer_node_id`, `fingerprint`, and `peer_fingerprint`. The fingerprints are
+the DTLS certificate fingerprints from the sender's and the receiver's SDP,
+each written as the lowercase hash name, a space, and uppercase hex bytes
+separated by colons; several fingerprints are sorted and joined with
+commas. The receiver checks that the `node_id` matches the node the
+signaling server named and the key, and that the fingerprints match the
+SDP of this very connection, which binds the identity to the encrypted
+channel. Nothing else is accepted before a valid `HELLO`, and a
+connection without one after 45 seconds is closed.
+
+**Messages:**
+
+| Type | Payload | Use |
+|---|---|---|
+| `PING` / `PONG` | `node_id` | activity check |
+| `BOOTSTRAP_LIST` | `announcements`: 1–8 server announcements | spreads known servers |
+| `NODE_LIST` | `announcements`: 1–8 node announcements | spreads recently active nodes |
+| `POST_CATALOG` | `ids`: up to 256 post IDs | posts the sender offers |
+| `EVENT_CATALOG` | `ids`: up to 256 event IDs | events the sender offers |
+| `POST_REQUEST` | `ids`: 1–16 post IDs, optional `request_id` | asks for posts |
+| `EVENT_REQUEST` | `ids`: 1–16 event IDs | asks for events |
+| `POST_DATA` | `post`, `text`, `hop_count`, optional `public_key` and `request_id` | answers a request |
+| `POST_NOT_FOUND` | `request_id`, `post_id` | answers a request it cannot fulfill |
+| `GOSSIP_POST` | `post`, `text`, `public_key`, `hop_count` | spreads a new post |
+| `GOSSIP_EVENT` | `event`, `public_key`, `hop_count` | spreads an event, or answers a request for another author's event |
+| `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, `SHARE_EVENT` | `event` | answers a request for the sender's own event |
+
+`text` is at most 2 KiB. `public_key` is the key of the record's author;
+the receiver derives the author's `node_id` from it and verifies the
+signature before storing anything. Without `public_key`, a `POST_DATA`
+must be the sender's own post.
+
+**Flow.** After `HELLO`, each side sends its known announcements and its
+catalogs; the other requests what it lacks. New posts and events spread as
+gossip: the author sends `hop_count` 1, and each node that receives a
+record for the first time, or by a shorter path, forwards it with `hop_count + 1` to its other neighbors, up to 5. A
+node answers a request for another author's record at `hop_count` 5 so that
+it is not forwarded again. Each node decides by its own policy what to
+store, offer, and forward (`PROJECT.md`, sections 5 and 12), so two nodes
+may hold different sets of records.
+
+**Limits.** A receiver processes at most 200 frames per second per
+connection, queues at most 400 frames or 512 KiB, and closes the
+connection when a frame is invalid or too large. The sender keeps its
+buffer under 256 KiB.
+
+## 8. Encrypted backups
+
+A backup file is JSON with exactly these properties:
+
+| Property | Value |
+|---|---|
+| `format` | `vanilla-backup` |
+| `version` | `1` |
+| `kdf` | `argon2id13`, with `opslimit` 2 and `memlimit` 67108864 |
+| `cipher` | `xsalsa20-poly1305` |
+| `salt` | 16 random bytes |
+| `nonce` | 24 random bytes |
+| `ciphertext` | the encrypted data with its 16-byte tag |
+
+The key is Argon2id over the UTF-8 passphrase (at most 4096 bytes). The
+data is libsodium `crypto_secretbox` (XSalsa20-Poly1305) over the UTF-8
+JSON of the backup data. Files are at most 32 MiB and data at most 16 MiB.
+An importer accepts only these parameters.
+
+The backup data has `format` `vanilla-local-data` and `version` 3, with
+`identity` (`nodeId`, `publicKey`, `privateSeed`), `posts`, `contents`
+(`content_id`, `text`), `events`, `peer_identities` (`node_id`,
+`public_key`), `interests`, and `moderation` (`blocked_words`,
+`blocked_authors`). Versions 1 and 2 lack the later fields. An importer
+validates every record and signature before changing anything.

@@ -1059,6 +1059,10 @@ deployments) so that it never reaches a server already running on the
 machine. Every node runs on one machine, so it checks browser WebRTC and
 app logic, not real networks.
 
+`docs/PROTOCOL.md` documents the formats and messages as implemented, and
+`docs/protocol-vectors.json` holds fixed examples of every signed record
+and of an encrypted backup, which `test/protocol-vectors.test.js` checks.
+
 -   Tests with unstable networks and offline nodes.
 -   Limits against flooding and malformed messages.
 -   Export/import tests.

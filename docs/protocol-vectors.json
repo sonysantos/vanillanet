@@ -1,0 +1,243 @@
+{
+  "description": "Fixed examples of Vanilla records. Seeds are Base64url Ed25519 private key seeds. Every signed record is a JCS-canonicalized envelope signed with Ed25519.",
+  "identities": [
+    {
+      "private_seed": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+      "node_id": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8"
+    },
+    {
+      "private_seed": "ZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5_gIGCg4Q",
+      "public_key": "2inpWwLgD_oVZFd1-x0roiKhlDOV7qBrlOLAV7e-adA",
+      "node_id": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76"
+    },
+    {
+      "private_seed": "ycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-g",
+      "public_key": "p_z33O1VMdWsOFzHvaGk630A1iSKf4-9jbvd9zoh0qA",
+      "node_id": "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c"
+    }
+  ],
+  "canonical_json": {
+    "value": {
+      "version": 1,
+      "type": "example",
+      "payload": {
+        "b": [
+          3,
+          "é"
+        ],
+        "a": 1.5
+      },
+      "protocol": "vanilla"
+    },
+    "canonical": "{\"payload\":{\"a\":1.5,\"b\":[3,\"é\"]},\"protocol\":\"vanilla\",\"type\":\"example\",\"version\":1}"
+  },
+  "post": {
+    "input_text": "Olá,\r\nVanilla! 🌱",
+    "normalized_text": "Olá,\nVanilla! 🌱",
+    "content_id": "bafkreidlbhwregrea6e2qlcj2v6wiws7c4hiswiz2qpn5ohy4rvf27es4q",
+    "signed": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "post",
+      "payload": {
+        "post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "content_id": "bafkreidlbhwregrea6e2qlcj2v6wiws7c4hiswiz2qpn5ohy4rvf27es4q",
+        "author": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+        "created_at": "2026-12-01T12:00:00.000Z",
+        "answer_to": null
+      },
+      "signature": "yp1PzTPAZvBAQp7qF-4cI9ZCt7t5Bw3AbFBW2kBsCRl7rVEJ_aBH0NlWM0szZ3ADcQHD0lsuKsbik4cHB4TDCg"
+    }
+  },
+  "reply": {
+    "text": "A reply",
+    "signed": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "post",
+      "payload": {
+        "post_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "content_id": "bafkreigbcly64eexpyeopjedhwchgnps42x62hw7zf7sg7rcfn7vbivfau",
+        "author": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+        "created_at": "2026-12-01T12:01:00.000Z",
+        "answer_to": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "signature": "aApRFywVTd0vSXg6MlMQUVup-tLg91uXeI48BVm1yDwbX5Sb_LkDpilfyHlixPmEZF76XZIL3vJFdGC9YvOcAA"
+    }
+  },
+  "events": {
+    "like": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "like_event",
+      "payload": {
+        "event_id": "16fd2706-8baf-433b-82eb-8c7fada847da",
+        "target_post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "author": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+        "revision": 1,
+        "created_at": "2026-12-01T12:02:00.000Z"
+      },
+      "signature": "LKgKlPQCJuFYtLKrf88bsIqmlMG9AZjtUTaaZKyGDkEa1ug54kA_sgLR2RD1Vx_AFWytCkvdDkF4AzGc67_PAg"
+    },
+    "flag": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "flag_event",
+      "payload": {
+        "event_id": "886313e1-3b8a-4372-9b90-0c9aee199e5d",
+        "target_post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "author": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+        "revision": 2,
+        "created_at": "2026-12-01T12:03:00.000Z",
+        "category": "spam"
+      },
+      "signature": "6di5wCkonC9OJJw4_EYL9c130K3dtDZB9nFdKhxPcHePZvLv9BUd5kWXt7dSROpDQEEPOJHJLQNkjilmx-T3Cw"
+    },
+    "clear": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "clear_event",
+      "payload": {
+        "event_id": "a8098c1a-f86e-41d6-a6b2-31fd3b5d5c2b",
+        "target_post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "author": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+        "revision": 3,
+        "created_at": "2026-12-01T12:04:00.000Z"
+      },
+      "signature": "w0w9wNiFbmsAzEDomWjT-pb35CKVfAP_CR_kAd5cfiQtVVCdWfS_p1fYOez9N0yHGgpveBgJjY8qAHH-9wdaDQ"
+    },
+    "share": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "share_event",
+      "payload": {
+        "event_id": "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b",
+        "target_post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "author": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+        "created_at": "2026-12-01T12:05:00.000Z"
+      },
+      "signature": "BEJ6ke98elHKkHzhYgSIXs_xTGM2B4GURDOOxcaW023lHa4go0nljZYNfA728v7i_WPYE-9N_wSKu8hhuFTSBg"
+    }
+  },
+  "node_announcement": {
+    "protocol": "vanilla",
+    "version": 1,
+    "type": "node_announce",
+    "payload": {
+      "node_id": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+      "public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+      "protocol_version": 3,
+      "interests": [
+        "free software",
+        "música"
+      ],
+      "server_ids": [
+        "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c"
+      ],
+      "issued_at": "2026-12-01T12:00:00.000Z",
+      "expires_at": "2026-12-01T13:00:00.000Z"
+    },
+    "signature": "j5YHGbDghVdi2nXT6p-36M0uVGM4kk0w0oF8POsCvPQImWYHqWCi56xLrXo0J57WUYo42IMv046cbCBy_Nm_Dw"
+  },
+  "server_announcement": {
+    "protocol": "vanilla",
+    "version": 1,
+    "type": "bootstrap_announce",
+    "payload": {
+      "server_id": "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c",
+      "public_key": "p_z33O1VMdWsOFzHvaGk630A1iSKf4-9jbvd9zoh0qA",
+      "endpoints": [
+        "wss://signal.example.org/"
+      ],
+      "signaling_version": 2,
+      "capabilities": [
+        "signaling"
+      ],
+      "issued_at": "2026-12-01T12:00:00.000Z",
+      "expires_at": "2026-12-02T12:00:00.000Z"
+    },
+    "signature": "L27S0EIZnD4uVLjufw7I5jwcY7fzWZ76drU2jp3uVKcHyHONA_j2t4LteqFJ4S8uzPimxQb6LKg0zPvmtoW4Cw"
+  },
+  "signaling_auth": {
+    "server_proof": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "SIGNAL_SERVER_AUTH",
+      "payload": {
+        "server_id": "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c",
+        "public_key": "p_z33O1VMdWsOFzHvaGk630A1iSKf4-9jbvd9zoh0qA",
+        "node_id": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+        "client_nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      },
+      "signature": "aH3OPkBU1D462ccIclVYSrCWE9rjT2WpRfGP3uvSp-HC_c9xMpHsEFqIBBVzZySPHOx96YL89SQf01jz1Eo3BA"
+    },
+    "node_response": {
+      "protocol": "vanilla",
+      "version": 1,
+      "type": "SIGNAL_AUTH",
+      "payload": {
+        "server_id": "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c",
+        "node_id": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+        "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      },
+      "signature": "yTf-BKy4yHeZAXgruJvlj4DelcoaHj0SYApVM9Z3s5L83kpSl8PL-fW-qKlxvCYtjWAFZblkKRsL3mWw5_FBBg"
+    }
+  },
+  "peer_hello_proof": {
+    "protocol": "vanilla",
+    "version": 1,
+    "type": "peer_hello",
+    "payload": {
+      "node_id": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+      "peer_node_id": "sha256:bbc3f7d0c18ed5991c6d4e56ab8446deefc805b410ebec14fa67bf97edf4ee76",
+      "fingerprint": "sha-256 01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20",
+      "peer_fingerprint": "sha-256 65:66:67:68:69:6A:6B:6C:6D:6E:6F:70:71:72:73:74:75:76:77:78:79:7A:7B:7C:7D:7E:7F:80:81:82:83:84"
+    },
+    "signature": "kNVbEd-DFwgDBKD34voYuddIXFHdZfN4PjtUQKRmms1Jkpr983-NCWR9TFyBvF-504At27Sx_iMgajQRaeo_Dg"
+  },
+  "backup": {
+    "passphrase": "correct horse battery staple",
+    "file": "{\"format\":\"vanilla-backup\",\"version\":1,\"kdf\":\"argon2id13\",\"opslimit\":2,\"memlimit\":67108864,\"cipher\":\"xsalsa20-poly1305\",\"salt\":\"zysgaWLCVgEKDDsPPG1eUA\",\"nonce\":\"U5wanFrMAufWRVOtemta40lXMqbM8rGj\",\"ciphertext\":\"AukZpgYKOnljh4aQfxwEV1ClKd9rsuUwFxKBGZWOUeVJliZ6_2NP7QTw5I8H92-C0vSs3Dgf4FK929l8NoxlR57AzJVPXfWRm7_Eb3YzmqLVc2s9Pz8fbtQl1T7ITC8axJuExDoZskbX2ie8fkwCn9u_IkKuFHeZq54KNALkllHvmNwsIjWryd6eRAQZ03BEvAuDL7hx_T9J229jYtkDZ3ffCaZDBO-3kwzM3zAYSowPOJeidGX02flsMIYfmoX4DPxF2h5QJImC_ySssaL-8xIBhs7UXN72KmLRcNtvZx261uKFrL-L8fVZtJ_p50Wpu4FBMl-Gib6aPmFpIR6Fddjwiwfd7N59d1wuua5hcPxkA2JnYQHZNYEPou7-26Od2Fe3xO5G_8-9L7_G8oWxUH10Tye3AD9QNNi0osDsTui6SxSTNugAqCoiM3tBf3s5CrXjv-lhDcYDLdBE0ItHioQxZ_tDhZxeIbJsvTxNnqrZG195JfBaVc02RQRsQWGL6vWGNwCB7XX8D1QXmFgIvqcAJbRDUxib1Kd6z_0KRAVa8KRYS6fNN8dXSRQsF4DiyVzC89P4BUrGuTCDO7UCI3lPGm_uXad_4okdRqlw0DpYsp90cAdTWFtUixMqoskgRkR0yFUV2yO9qu76RL4zRD7rsyekuYcZPLbnQE3uq9bzuo8y4YTCaxRGpklYPLviaT7quK2SOygT6DmYURDDUKR_po9E5_hYITNQqa0dGIdOYAVEE8oX3_tGMjWSbf7jxfdlEiG3z1tmWViOWf3VrgiT90l0pS74L4FvJFgmfL7qP7TtUlF4LP3bqqIJTqNiIXG8TIW54VeyqlxhPFklvX7eX-sp91cyNXC6zjTTlRXEboDyAmYL-d9hKKxMkDLoNW-kP-KJmMnGaMq3YPT32mh0836JnWNeHRwD0MUQa19v6AsZ0Np5FzZ_LpM7kUiM_6PxI5uvs3HbFvFRF3Xgq7-xA9tiTWbLFE8NIt-QR3wUl5WDAlQPLTJtCu6sycqaZvoXvaSWWSVOhIq6k5hX5U9Sigc4_RAEO0TNbcy0yyG0u0OI-cp7ysXSyf0sSjFyVudvtRec-vzeKNNfux7Dr-7OaoKi6m6Ftmr_tDMmK1MUIKwClJhXeHvgc_LcjByaIiaNXl3Kezh9aQ5sBIlYm4BRmQLabgCOzzdsa4DYdAwNkLhlE-3oHZ2zPigqe2YzMw1WderfX1D_wqLbV2qjO6CiYzygU9lnU7RDYBK4q0xz3gE\"}",
+    "data": {
+      "format": "vanilla-local-data",
+      "version": 3,
+      "identity": {
+        "nodeId": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+        "publicKey": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+        "privateSeed": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "posts": [
+        {
+          "protocol": "vanilla",
+          "version": 1,
+          "type": "post",
+          "payload": {
+            "post_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "content_id": "bafkreidlbhwregrea6e2qlcj2v6wiws7c4hiswiz2qpn5ohy4rvf27es4q",
+            "author": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+            "created_at": "2026-12-01T12:00:00.000Z",
+            "answer_to": null
+          },
+          "signature": "yp1PzTPAZvBAQp7qF-4cI9ZCt7t5Bw3AbFBW2kBsCRl7rVEJ_aBH0NlWM0szZ3ADcQHD0lsuKsbik4cHB4TDCg"
+        }
+      ],
+      "contents": [
+        {
+          "content_id": "bafkreidlbhwregrea6e2qlcj2v6wiws7c4hiswiz2qpn5ohy4rvf27es4q",
+          "text": "Olá,\nVanilla! 🌱"
+        }
+      ],
+      "events": [],
+      "peer_identities": [],
+      "interests": [
+        "free software"
+      ],
+      "moderation": {
+        "blocked_words": [],
+        "blocked_authors": []
+      }
+    }
+  }
+}
