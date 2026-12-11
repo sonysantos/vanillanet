@@ -54,6 +54,12 @@
             <label class="range-setting" for="suppress-ratio">Suppress ratio <output id="suppress-ratio-value">2</output><input id="suppress-ratio" type="range" min="0" max="5" step="0.1" value="2" /></label>
             <button id="save-node-settings" class="button button-quiet" type="button">Save node settings</button><p id="node-settings-status" class="quiet-note" role="status"></p>
           </div></details>
+          <details class="sidebar-group"><summary>Moderation</summary><div class="sidebar-content">
+            <p class="quiet-note">Posts from other nodes that match are deleted and not passed on. These lists stay on this device.</p>
+            <form id="moderation-form" class="network-form"><label for="blocked-words">Blocked words or phrases (one per line)</label><textarea id="blocked-words" rows="4" spellcheck="false" autocomplete="off"></textarea><div class="network-controls"><button class="button button-primary" type="submit">Save blocked words</button></div></form>
+            <p id="moderation-status" class="quiet-note" role="status"></p>
+            <h3>Blocked nodes</h3><ul id="blocked-authors" class="network-list"></ul><p class="quiet-note">To block a node, use “Block node” on one of its posts.</p>
+          </div></details>
           <details class="sidebar-group"><summary>Identity</summary><div class="sidebar-content">
             <section id="identity-setup" class="setup-panel" aria-labelledby="setup-title" hidden><h2 id="setup-title">Create a node identity</h2><p>A local identity is created automatically when this browser has none.</p><button id="create-identity" class="button button-primary" type="button" hidden>Create identity now</button></section>
             <section id="node-panel" aria-labelledby="node-title" hidden><h2 id="node-title">Node identity</h2><div class="node-id-row"><code id="node-id"></code><button id="copy-node-id" class="button button-quiet" type="button">Copy</button></div><p class="quiet-note">Clearing site data can permanently remove the identity.</p></section>

@@ -307,6 +307,18 @@ available and checked again in the text after receipt.
 Do not rely exclusively on filters run by the sending node. A malicious
 node may omit or falsify metadata.
 
+A node discards every received post that contains a blocked word or comes
+from a blocked author: it does not store, show, or relay the post. A new
+block also deletes matching posts already stored, including related
+posts, after the owner confirms. The node's own posts are exempt.
+Unblocking does not restore posts; another node may send them again on a
+later connection. Words match whole words, ignoring letter case and
+invisible characters but not accents. A node blocks up to 100 words or
+phrases of 64 characters and 500 authors. Post catalogs carry only IDs,
+so blocks are checked after the text arrives. Signed events from blocked
+authors still spread but do not count in the local totals. Blocks are
+local settings, excluded from backups.
+
 ## 8. Topology and neighbors
 
 Each node maintains a limited number of simultaneous WebRTC connections.
@@ -797,8 +809,9 @@ minimum flags 0--1000; moderation ratios 0--5; and retention weights
 protocol constraints. Settings are stored in IndexedDB and are not
 included in encrypted backups. Phase 4 enforces the configured
 connection limit. Affinity and exploration preferences remain stored
-for later use because nodes do not yet publish interests; retention and
-moderation settings remain preferences until Phase 6.
+for later use because nodes do not yet publish interests. Moderation
+settings are enforced (Section 12); retention settings remain preferences
+until temporary content garbage collection is implemented.
 
 ## 12. Propagation and local moderation
 
@@ -819,6 +832,12 @@ not recommend to new nodes.
 
 The fourth condition takes precedence over the third. When `L = 0` and
 `F >= M`, the post is not recommended.
+
+In the initial implementation, a post with reduced propagation is offered
+to each neighbor with a 50% chance, and a post that is not recommended is
+omitted from catalogs and gossip but still sent on request. A post with
+no flags always propagates normally, and a node always offers its own
+posts.
 
 These rules are initial values, not immutable protocol constants. Each
 node may configure them independently. Counts are local/approximate

@@ -271,6 +271,13 @@ Specific libraries, cryptographic algorithms, wire formats, and
 implementation details will be selected and documented as development
 progresses.
 
+## Local moderation
+
+In the Moderation panel, a node owner can block words or phrases and
+other nodes. Matching posts from other nodes are permanently deleted from
+this device and not passed on. Flag thresholds in Node settings control
+which flagged posts this node offers to others.
+
 ## Development roadmap
 
 The initial implementation is expected to proceed incrementally:

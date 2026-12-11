@@ -5,6 +5,7 @@ import { createIdentity, deriveNodeId, identityFromSeed } from './identity.js';
 import { contentIdForText, normalizePostText, validateOwnPost, validatePost } from './posts.js';
 import { MAX_KNOWN_SERVERS, isRelayableAnnouncement, isServerId, normalizeSignalingEndpoint } from './discovery.js';
 import { validateInteractionEvent } from './events.js';
+import { MAX_BLOCKED_AUTHORS, normalizeBlockedWords } from './moderation.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
@@ -337,6 +338,52 @@ export async function saveNodeSettings(database, settings) {
   return validated;
 }
 
+function validateModerationSettings(settings) {
+  if (!settings || typeof settings !== 'object' || Object.keys(settings).sort().join(',') !== 'blockedAuthors,blockedWords' ||
+    !Array.isArray(settings.blockedWords) || !settings.blockedWords.every((word) => typeof word === 'string') ||
+    !Array.isArray(settings.blockedAuthors) ||
+    !settings.blockedAuthors.every((author) => typeof author === 'string' && /^sha256:[0-9a-f]{64}$/u.test(author))) {
+    throw new TypeError('Moderation settings are invalid.');
+  }
+  const blockedAuthors = [...new Set(settings.blockedAuthors)];
+  if (blockedAuthors.length > MAX_BLOCKED_AUTHORS) throw new RangeError(`At most ${MAX_BLOCKED_AUTHORS} nodes may be blocked.`);
+  return { blockedWords: normalizeBlockedWords(settings.blockedWords), blockedAuthors };
+}
+
+export async function getModerationSettings(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('moderation'));
+  if (!record) return { blockedWords: [], blockedAuthors: [] };
+  const { key: _key, ...settings } = record;
+  return validateModerationSettings(settings);
+}
+
+export async function saveModerationSettings(database, settings) {
+  const validated = validateModerationSettings(settings);
+  await transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    transaction.objectStore('settings').put({ key: 'moderation', ...validated });
+  });
+  return validated;
+}
+
+// Deletes received posts, and their texts unless another received post uses
+// the same text. The node's own posts are in other stores and never affected.
+export function deleteReceivedPosts(database, postIds) {
+  return transactionResult(database, ['received-posts', 'received-contents'], 'readwrite', (transaction) => {
+    const posts = transaction.objectStore('received-posts');
+    const contents = transaction.objectStore('received-contents');
+    const request = posts.getAll();
+    request.onsuccess = () => {
+      const deletedIds = new Set(postIds);
+      const isDeleted = ({ payload }) => deletedIds.has(payload.post_id);
+      const keptContents = new Set(request.result.filter((post) => !isDeleted(post)).map(({ payload }) => payload.content_id));
+      for (const { payload } of request.result.filter(isDeleted)) {
+        posts.delete(payload.post_id);
+        if (!keptContents.has(payload.content_id)) contents.delete(payload.content_id);
+      }
+    };
+  });
+}
+
 export async function saveOwnPost(database, signedPost, text) {
   const identity = await getLocalIdentity(database);
   if (!identity) throw new Error('Create a node identity before publishing posts.');
@@ -445,6 +492,10 @@ export async function saveInteractionEvent(database, publicKey, event) {
 export async function listInteractionEvents(database) {
   const events = await requestResult(database.transaction('events').objectStore('events').getAll());
   return events.sort((left, right) => left.payload.event_id.localeCompare(right.payload.event_id));
+}
+
+export async function listEventsForPost(database, postId) {
+  return requestResult(database.transaction('events').objectStore('events').index('by_target_post').getAll(postId));
 }
 
 export async function listAllPosts(database) {

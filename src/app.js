@@ -1,7 +1,8 @@
 import { createIdentity, deriveNodeId, signEnvelope } from './identity.js';
-import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
+import { createPost, countPostCodePoints, normalizePostText, validatePost } from './posts.js';
 import { createIdenticon } from './identicon.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
+import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
@@ -24,6 +25,7 @@ import { PeerConnections } from './webrtc.js';
 import { MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, PEER_PROTOCOL_VERSION } from './peer-protocol.js';
 import {
   MAX_IGNORED_SERVERS,
+  deleteReceivedPosts,
   getLocalIdentity,
   getAllPostContents,
   openLocalDatabase,
@@ -34,10 +36,13 @@ import {
   updateNetworkSettings,
   getNodeSettings,
   saveNodeSettings,
+  getModerationSettings,
+  saveModerationSettings,
   getPostRecord,
   getInteractionEvent,
   getPeerIdentity,
   listAllPosts,
+  listEventsForPost,
   listInteractionEvents,
   saveInteractionEvent,
   saveReceivedPost,
@@ -74,6 +79,10 @@ const elements = {
   nodeSettingsStatus: document.querySelector('#node-settings-status'),
   iceServers: document.querySelector('#ice-servers'),
   signalingStatus: document.querySelector('#signaling-status'),
+  moderationForm: document.querySelector('#moderation-form'),
+  blockedWords: document.querySelector('#blocked-words'),
+  blockedAuthors: document.querySelector('#blocked-authors'),
+  moderationStatus: document.querySelector('#moderation-status'),
   nodeIdenticon: document.querySelector('#node-identicon'),
   knownNodes: document.querySelector('#known-nodes'),
   availableNodes: document.querySelector('#available-nodes'),
@@ -105,6 +114,7 @@ let peerConnections;
 let networkGeneration = 0;
 let networkSettings;
 let nodeSettings;
+let moderationSettings = { blockedWords: [], blockedAuthors: [] };
 let replyTargetId = null;
 let syncRequestChain = Promise.resolve();
 let catalogSendChain = Promise.resolve();
@@ -124,6 +134,8 @@ const peerStates = new Map();
 const peerErrors = new Map();
 const peerRetryAfter = new Map();
 const seenGossipHops = new Map();
+// Posts discarded since the page opened, so catalogs do not request them again.
+const discardedPostIds = new Set();
 const routePostId = (() => {
   const match = window.location.pathname.match(/^\/posts\/([^/]+)\/?$/u);
   if (!match) return null;
@@ -188,8 +200,10 @@ function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
     const button = document.createElement('button');
     button.className = 'button button-quiet button-small';
     button.type = 'button';
-    button.textContent = identity.nodeId < nodeId ? 'Connect' : 'Wait for offer';
     const state = peerStates.get(nodeId);
+    if (state === 'connected') button.textContent = 'Connected';
+    else if (state === 'connecting') button.textContent = 'Connecting…';
+    else button.textContent = identity.nodeId < nodeId ? 'Connect' : 'Wait for offer';
     button.disabled = !peerConnections || identity.nodeId > nodeId || state === 'connected' || state === 'connecting' ||
       peerConnections.peers.size >= peerConnections.maxConnections;
     button.addEventListener('click', async () => {
@@ -530,10 +544,92 @@ function renderServers() {
   }
 }
 
+// The owner's propagation policy for a post. The node always offers its own.
+function postPropagation(post, counts) {
+  return post.payload.author === identity.nodeId ? 'normal' : propagationLevel(counts, nodeSettings);
+}
+
+// Returns true when the owner's policy discards a received post. Only posts
+// with a valid signature are remembered as discarded.
+async function discardIfBlocked(publicKey, post, text) {
+  if (!post.payload || !isBlockedPost(post, text, moderationSettings, identity.nodeId)) return false;
+  if (!(await validatePost(publicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
+  discardedPostIds.add(post.payload.post_id);
+  if (discardedPostIds.size > 10_000) discardedPostIds.delete(discardedPostIds.values().next().value);
+  return true;
+}
+
+async function blockedPostIds(settings) {
+  const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
+  return posts.filter((post) => isBlockedPost(post, contents.get(post.payload.content_id), settings, identity.nodeId))
+    .map((post) => post.payload.post_id);
+}
+
+async function deleteBlockedPosts() {
+  const ids = await blockedPostIds(moderationSettings);
+  for (const id of ids) discardedPostIds.add(id);
+  if (ids.length) await deleteReceivedPosts(database, ids);
+}
+
+// Saves new blocks, asking first when they would delete stored posts. Returns
+// whether the owner went ahead.
+async function changeModeration(changes, question) {
+  // Normalize first, so the question counts exactly what will be deleted.
+  const settings = { ...changes, blockedWords: normalizeBlockedWords(changes.blockedWords) };
+  const { length } = await blockedPostIds(settings);
+  const consequence = length
+    ? `${length} stored ${length === 1 ? 'post' : 'posts'} will be permanently deleted from this device, including any you liked or replied to.` : '';
+  const prompt = [question, consequence].filter(Boolean).join(' ');
+  if (prompt && !window.confirm(prompt)) return false;
+  moderationSettings = await saveModerationSettings(database, settings);
+  discardedPostIds.clear();
+  await deleteBlockedPosts();
+  renderModeration();
+  await renderPosts();
+  return true;
+}
+
+async function blockAuthor(nodeId) {
+  try {
+    await changeModeration({
+      ...moderationSettings, blockedAuthors: [...moderationSettings.blockedAuthors, nodeId],
+    }, `Block node ${shortNodeId(nodeId)}?`);
+  } catch (error) {
+    report(error.message || 'Could not block this node.', true);
+  }
+}
+
+function renderModeration() {
+  elements.blockedWords.value = moderationSettings.blockedWords.join('\n');
+  elements.blockedAuthors.replaceChildren();
+  for (const nodeId of moderationSettings.blockedAuthors) {
+    const item = document.createElement('li');
+    const label = document.createElement('code');
+    label.textContent = shortNodeId(nodeId);
+    label.title = nodeId;
+    const button = document.createElement('button');
+    button.className = 'button button-quiet button-small';
+    button.type = 'button';
+    button.textContent = 'Unblock';
+    button.addEventListener('click', () => {
+      changeModeration({
+        ...moderationSettings, blockedAuthors: moderationSettings.blockedAuthors.filter((id) => id !== nodeId),
+      }).catch((error) => {
+        elements.moderationStatus.textContent = error.message || 'Could not unblock this node.';
+      });
+    });
+    item.append(createIdenticon(nodeId), label, button);
+    elements.blockedAuthors.append(item);
+  }
+}
+
 function sendCatalog(nodeId) {
   catalogSendChain = catalogSendChain.then(async () => {
-    const posts = (await listAllPosts(database)).slice(0, 10_000);
     const events = (await listInteractionEvents(database)).slice(0, 10_000);
+    const counts = countInteractions(events, moderationSettings.blockedAuthors);
+    const posts = (await listAllPosts(database))
+      .filter((post) => shouldOffer(postPropagation(post, counts.get(post.payload.post_id))))
+      .slice(0, 10_000);
     for (let index = 0; index < posts.length; index += 256) {
       peerConnections.sendMessage(nodeId, 'POST_CATALOG', {
         ids: posts.slice(index, index + 256).map((post) => post.payload.post_id),
@@ -592,16 +688,19 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (message.type === 'GOSSIP_POST') {
     const { hop_count: hopCount, post, public_key: authorPublicKey, text } = message.payload;
     const postId = post.payload?.post_id;
+    if (await discardIfBlocked(authorPublicKey, post, text)) return;
     const alreadyStored = Boolean(await getPostRecord(database, postId));
     await saveReceivedPost(database, authorPublicKey, post, text);
     if (!alreadyStored) await renderPosts();
     if (shouldForwardGossip(postId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
+      const counts = countInteractions(await listEventsForPost(database, postId), moderationSettings.blockedAuthors);
+      const level = postPropagation(post, counts.get(postId));
       broadcastPeerMessage('GOSSIP_POST', {
         hop_count: hopCount + 1,
         post,
         public_key: authorPublicKey,
         text,
-      }, { excludeNodeId: nodeId });
+      }, { excludeNodeId: nodeId, accept: () => shouldOffer(level) });
     }
     return;
   }
@@ -623,7 +722,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   const { ids } = message.payload;
   if (message.type === 'POST_CATALOG') {
     const missing = [];
-    for (const id of ids) if (!(await getPostRecord(database, id))) missing.push(id);
+    for (const id of ids) if (!discardedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
   } else if (message.type === 'EVENT_CATALOG') {
     const missing = [];
@@ -666,7 +765,8 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     if (!authorPublicKey || await deriveNodeId(authorPublicKey) !== author) {
       throw new TypeError('Post author key does not match the signed post.');
     }
-    await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
+    const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
+    if (!discarded) await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
     const postId = message.payload.post.payload.post_id;
     const lookupEntry = message.payload.request_id
       ? [message.payload.request_id, pendingPostLookups.get(message.payload.request_id)]
@@ -675,9 +775,9 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     if (lookup?.postId === postId && lookup.awaitingPeers.has(nodeId)) {
       clearTimeout(lookup.timeout);
       pendingPostLookups.delete(requestId);
-      lookup.resolve(true);
+      lookup.resolve(!discarded);
     }
-    await renderPosts();
+    if (!discarded) await renderPosts();
   } else if (message.type === 'POST_NOT_FOUND') {
     const { request_id: requestId, post_id: postId } = message.payload;
     const lookup = pendingPostLookups.get(requestId);
@@ -695,10 +795,10 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   }
 }
 
-function broadcastPeerMessage(type, payload, { excludeNodeId } = {}) {
+function broadcastPeerMessage(type, payload, { excludeNodeId, accept = () => true } = {}) {
   let sent = false;
   for (const nodeId of peerConnections?.peers.keys() ?? []) {
-    if (nodeId === excludeNodeId) continue;
+    if (nodeId === excludeNodeId || !accept()) continue;
     try {
       peerConnections.sendMessage(nodeId, type, payload);
       sent = true;
@@ -779,16 +879,8 @@ async function renderPosts() {
     listAllPosts(database), listInteractionEvents(database), getAllPostContents(database),
   ]);
   const active = activeInteractions(events);
-  const countsByPost = new Map();
+  const countsByPost = countInteractions(events, moderationSettings.blockedAuthors);
   const repliesByPost = new Map();
-  for (const event of active) {
-    const targetId = event.payload.target_post_id;
-    const counts = countsByPost.get(targetId) ?? { likes: 0, shares: 0, flags: 0 };
-    if (event.type === 'like_event') counts.likes += 1;
-    else if (event.type === 'share_event') counts.shares += 1;
-    else if (event.type === 'flag_event') counts.flags += 1;
-    countsByPost.set(targetId, counts);
-  }
   for (const post of posts) {
     const parentId = post.payload.answer_to;
     if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
@@ -877,6 +969,14 @@ async function renderPosts() {
     shareTip.hidden = true;
     shareControl.append(share, shareTip);
     actions.append(like, flag, reply, shareControl);
+    if (post.payload.author !== identity.nodeId) {
+      const block = document.createElement('button');
+      block.className = 'button button-quiet button-small';
+      block.type = 'button';
+      block.textContent = 'Block node';
+      block.addEventListener('click', () => void blockAuthor(post.payload.author));
+      actions.append(block);
+    }
 
     item.append(meta, body, actions);
     elements.postList.append(item);
@@ -1028,6 +1128,9 @@ async function initialize() {
     networkSettings = await getNetworkSettings(database);
     nodeSettings = await getNodeSettings(database);
     applyNodeSettings(nodeSettings);
+    moderationSettings = await getModerationSettings(database);
+    renderModeration();
+    await deleteBlockedPosts();
     elements.maxServers.value = String(networkSettings.maxServers);
     renderServers();
     elements.iceServers.value = JSON.stringify(networkSettings.iceServers);
@@ -1111,6 +1214,18 @@ elements.saveNodeSettings.addEventListener('click', async () => {
     elements.nodeSettingsStatus.textContent = 'Node settings saved on this device.';
   } catch (error) {
     elements.nodeSettingsStatus.textContent = error.message || 'Could not save node settings.';
+  }
+});
+
+elements.moderationForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const saved = await changeModeration({
+      ...moderationSettings, blockedWords: elements.blockedWords.value.split('\n'),
+    });
+    elements.moderationStatus.textContent = saved ? 'Blocked words saved on this device.' : 'Nothing was changed.';
+  } catch (error) {
+    elements.moderationStatus.textContent = error.message || 'Could not save the blocked words.';
   }
 });
 
@@ -1214,6 +1329,7 @@ elements.importForm.addEventListener('submit', async (event) => {
   try {
     await importLocalBackup(database, await file.text(), elements.importPassphrase.value);
     identity = await getLocalIdentity(database);
+    await deleteBlockedPosts();
     showNode();
     await renderPosts();
     report('Backup restored for this node.');

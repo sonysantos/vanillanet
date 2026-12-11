@@ -6,7 +6,11 @@ import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
 import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
+  deleteReceivedPosts,
   getLocalIdentity,
+  getModerationSettings,
+  listEventsForPost,
+  saveModerationSettings,
   getLocalIdentityRecord,
   getNetworkSettings,
   getNodeSettings,
@@ -270,6 +274,49 @@ test('migrates the first server list, which had no announcements', async () => {
     assert.deepEqual(settings.servers, [serverEntry('wss://signal.example.net/')]);
     assert.deepEqual(settings.ignoredServerIds, []);
     assert.equal(settings.maxServers, 4);
+  } finally {
+    database.close();
+  }
+});
+
+test('persists validated moderation settings', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.deepEqual(await getModerationSettings(database), { blockedWords: [], blockedAuthors: [] });
+    const author = `sha256:${'a'.repeat(64)}`;
+    const saved = { blockedWords: ['spam'], blockedAuthors: [author] };
+    assert.deepEqual(await saveModerationSettings(database, { blockedWords: ['SPAM', ''], blockedAuthors: [author, author] }), saved);
+    assert.deepEqual(await getModerationSettings(database), saved);
+    await assert.rejects(saveModerationSettings(database, { ...saved, blockedAuthors: ['x'] }), TypeError);
+    await assert.rejects(saveModerationSettings(database, { ...saved, extra: 1 }), TypeError);
+    assert.deepEqual(await getModerationSettings(database), saved);
+  } finally {
+    database.close();
+  }
+});
+
+test('deletes received posts but keeps own posts and shared text', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const local = await identityFromSeed(seed);
+    await saveLocalIdentity(database, local);
+    const author = await identityFromSeed(Uint8Array.from({ length: 32 }, () => 7));
+    const own = await createPost(local, 'same text');
+    const first = await createPost(author, 'same text');
+    const second = await createPost(author, 'same text');
+    await saveOwnPost(database, own, 'same text');
+    await saveReceivedPost(database, author.publicKey, first, 'same text');
+    await saveReceivedPost(database, author.publicKey, second, 'same text');
+    const like = await createInteractionEvent(local, first.payload.post_id, 'like', 1);
+    await saveInteractionEvent(database, local.publicKey, like);
+    assert.deepEqual(await listEventsForPost(database, first.payload.post_id), [like]);
+
+    await deleteReceivedPosts(database, [first.payload.post_id, own.payload.post_id]);
+    assert.equal(await getPostRecord(database, first.payload.post_id), null);
+    assert.equal((await getPostRecord(database, second.payload.post_id)).text, 'same text');
+    await deleteReceivedPosts(database, [second.payload.post_id]);
+    assert.deepEqual(await listAllPosts(database), [own]);
+    assert.equal((await getPostRecord(database, own.payload.post_id)).text, 'same text');
   } finally {
     database.close();
   }
