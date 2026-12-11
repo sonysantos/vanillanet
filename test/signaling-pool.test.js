@@ -261,3 +261,52 @@ test('reaches nodes on different real servers and survives losing one', async ()
     await second.close();
   }
 });
+
+const owned = (url) => ({ url, serverId: '', source: 'manual' });
+const discovered = (url) => ({ url, serverId: '', source: 'discovered' });
+
+test('uses discovered servers only while every owner server is down', () => withTimers(async () => {
+  const { pool, clients, urls, status } = createPool([owned(A), discovered(B)]);
+  pool.start();
+  assert.deepEqual(urls(), [A]);
+  clients[0].accept();
+  await flush();
+  clients[0].lose();
+  assert.deepEqual(urls(), [A], 'a brief interruption does not use the reserve');
+  mock.timers.tick(1_000);
+  clients[1].reject(new Error('refused'));
+  await flush();
+  assert.deepEqual(urls(), [A, A, B]);
+  clients[2].accept();
+  await flush();
+  assert.equal(status(B), 'connected');
+
+  mock.timers.tick(2_000);
+  assert.equal(clients[3].url, A, 'the owner server is still retried');
+  clients[3].accept();
+  await flush();
+  assert.equal(status(A), 'connected');
+  assert.equal(status(B), 'idle');
+  assert.equal(clients[2].disconnected, true);
+  pool.stop();
+}));
+
+test('promoting a discovered server makes it a regular one', async () => {
+  const { pool, clients, urls } = createPool([owned(A), discovered(B)]);
+  pool.start();
+  clients[0].accept();
+  await flush();
+  pool.setServers([owned(A), owned(B)]);
+  assert.deepEqual(urls(), [A, B]);
+  pool.stop();
+});
+
+test('alternates between servers that list the same node', async () => {
+  const { pool, clients } = createPool([A, B]);
+  pool.start();
+  for (const client of clients) client.accept();
+  await flush();
+  for (const client of clients) client.setNodes(node('1'));
+  assert.deepEqual([1, 2, 3].map(() => pool.routeFor(node('1'))), [A, B, A]);
+  pool.stop();
+});

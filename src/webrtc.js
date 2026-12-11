@@ -1,4 +1,4 @@
-import { deriveNodeId } from './identity.js';
+import { deriveNodeId, verifyEnvelope } from './identity.js';
 import { MAX_PEER_MESSAGE_BYTES, parsePeerMessage, serializePeerMessage } from './peer-protocol.js';
 
 function validNodeId(value) {
@@ -22,8 +22,24 @@ function allowMessageRate(timestamps, now) {
   return true;
 }
 
+// Returns the DTLS certificate fingerprints of an SDP description. Any line
+// that mentions a fingerprint in another form is rejected, because the browser
+// might accept a certificate that the HELLO proof does not cover.
+export function dtlsFingerprint(sdp) {
+  const fingerprints = new Set();
+  for (const line of String(sdp ?? '').split(/\r\n|\n|\r/u)) {
+    if (!/fingerprint/iu.test(line)) continue;
+    const match = /^a=fingerprint:([a-z0-9-]+) ([0-9a-f]{2}(?::[0-9a-f]{2})+)$/iu.exec(line);
+    if (!match) throw new TypeError('Session description has an invalid fingerprint.');
+    fingerprints.add(`${match[1].toLowerCase()} ${match[2].toUpperCase()}`);
+  }
+  if (fingerprints.size === 0) throw new TypeError('Session description has no fingerprint.');
+  return [...fingerprints].sort().join(',');
+}
+
+// `sign(envelope)` signs with the node's identity, which this class never sees.
 export class PeerConnections extends EventTarget {
-  constructor({ nodeId, publicKey, signaling, iceServers = [], maxConnections = 1 }) {
+  constructor({ nodeId, publicKey, sign, signaling, iceServers = [], maxConnections = 1 }) {
     super();
     if (!validNodeId(nodeId)) throw new TypeError('Local node ID is invalid.');
     if (!Array.isArray(iceServers) || iceServers.length > 8) throw new TypeError('At most 8 ICE server entries are allowed.');
@@ -32,6 +48,7 @@ export class PeerConnections extends EventTarget {
     }
     this.nodeId = nodeId;
     this.publicKey = publicKey;
+    this.sign = sign;
     this.signaling = null;
     this.iceServers = iceServers;
     this.maxConnections = maxConnections;
@@ -78,7 +95,9 @@ export class PeerConnections extends EventTarget {
     try {
       const offer = await connection.peer.createOffer();
       await connection.peer.setLocalDescription(offer);
-      this.signaling.sendSignal(nodeId, 'offer', connection.peer.localDescription.toJSON(), via);
+      const description = connection.peer.localDescription.toJSON();
+      connection.localSdp = description.sdp;
+      this.signaling.sendSignal(nodeId, 'offer', description, via);
     } catch (error) {
       this.#teardown(connection, 'failed', error?.message);
       throw error;
@@ -128,6 +147,9 @@ export class PeerConnections extends EventTarget {
       remoteDescriptionSet: false,
       ignoreOffer: false,
       makingOffer: false,
+      localSdp: null,
+      remoteSdp: null,
+      helloSent: null,
       remotePublicKey: null,
       outbound: [],
       queuedBytes: 0,
@@ -141,7 +163,7 @@ export class PeerConnections extends EventTarget {
       inboundTimer: null,
       polite: nodeId > this.nodeId,
       timeout: setTimeout(() => {
-        if (peer.connectionState !== 'connected') this.#teardown(connection, 'timeout');
+        if (!connection.remotePublicKey) this.#teardown(connection, 'timeout');
       }, 45_000),
     };
     connection.timeout.unref?.();
@@ -168,7 +190,6 @@ export class PeerConnections extends EventTarget {
         this.#teardown(connection, state);
         return;
       }
-      if (state === 'connected') clearTimeout(connection.timeout);
       this.#emitState(nodeId, state);
     };
     peer.ondatachannel = ({ channel }) => {
@@ -187,7 +208,10 @@ export class PeerConnections extends EventTarget {
       if (connection.closed) return;
       channel.bufferedAmountLowThreshold = 64 * 1024;
       channel.onbufferedamountlow = () => this.#drain(connection);
-      this.#sendControl(connection, 'HELLO', { node_id: this.nodeId, public_key: this.publicKey });
+      connection.helloSent = this.#sendHello(connection);
+      connection.helloSent.catch((error) => {
+        this.#teardown(connection, 'failed', error?.message || 'Could not authenticate to the peer.');
+      });
       this.#emitState(nodeId, 'connected');
     };
     channel.onmessage = (event) => this.#receive(connection, event.data);
@@ -263,7 +287,14 @@ export class PeerConnections extends EventTarget {
       if (message.payload.node_id !== nodeId || await deriveNodeId(message.payload.public_key) !== nodeId) {
         throw new TypeError('Peer HELLO identity does not match the signaling sender.');
       }
+      if (connection.remotePublicKey) throw new TypeError('Peer sent HELLO more than once.');
+      if (!(await this.#verifyHello(connection, message.payload))) {
+        throw new TypeError('Peer HELLO proof is invalid.');
+      }
+      // The remote node accepts nothing from this one before its HELLO.
+      await connection.helloSent;
       if (connection.closed) return;
+      clearTimeout(connection.timeout);
       connection.remotePublicKey = message.payload.public_key;
       this.#sendControl(connection, 'PING', { node_id: this.nodeId });
       this.#drain(connection);
@@ -278,6 +309,34 @@ export class PeerConnections extends EventTarget {
       if (!connection.remotePublicKey) throw new TypeError('Peer must authenticate with HELLO first.');
       this.dispatchEvent(new CustomEvent('peer-message', { detail: { nodeId, publicKey: connection.remotePublicKey, message } }));
     }
+  }
+
+  // The proof signs the DTLS certificates that each side sees on this very
+  // connection. A signaling server that impersonates a node, or sits between
+  // two nodes with its own certificates, therefore cannot produce or reuse it.
+  async #sendHello(connection) {
+    const proof = await this.sign({
+      protocol: 'vanilla',
+      version: 1,
+      type: 'peer_hello',
+      payload: {
+        node_id: this.nodeId,
+        peer_node_id: connection.nodeId,
+        fingerprint: dtlsFingerprint(connection.localSdp),
+        peer_fingerprint: dtlsFingerprint(connection.remoteSdp),
+      },
+    });
+    if (connection.closed || connection.channel?.readyState !== 'open') return;
+    this.#sendControl(connection, 'HELLO', { node_id: this.nodeId, public_key: this.publicKey, proof });
+  }
+
+  async #verifyHello(connection, { public_key: publicKey, proof }) {
+    const payload = proof.payload ?? {};
+    return proof.type === 'peer_hello' && Object.keys(payload).length === 4 &&
+      payload.node_id === connection.nodeId && payload.peer_node_id === this.nodeId &&
+      payload.fingerprint === dtlsFingerprint(connection.remoteSdp) &&
+      payload.peer_fingerprint === dtlsFingerprint(connection.localSdp) &&
+      verifyEnvelope(publicKey, proof);
   }
 
   // HELLO, PING, and PONG bypass the application queue but still count toward
@@ -407,12 +466,15 @@ export class PeerConnections extends EventTarget {
     await peer.setRemoteDescription(description);
     connection.settingRemoteAnswer = false;
     connection.remoteDescriptionSet = true;
+    connection.remoteSdp = data.sdp;
     for (const candidate of connection.pendingCandidates.splice(0)) await this.#addCandidate(connection, candidate);
 
     if (kind === 'offer') {
       await peer.setLocalDescription(await peer.createAnswer());
       if (connection.closed) return;
-      this.signaling.sendSignal(nodeId, 'answer', peer.localDescription.toJSON(), connection.via);
+      const answer = peer.localDescription.toJSON();
+      connection.localSdp = answer.sdp;
+      this.signaling.sendSignal(nodeId, 'answer', answer, connection.via);
     }
   }
 

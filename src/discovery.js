@@ -5,6 +5,12 @@ export const SERVER_ANNOUNCEMENT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const MAX_SERVER_ANNOUNCEMENT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const MAX_SERVER_ENDPOINTS = 8;
+// Limit for storing and relaying an announcement between nodes.
+export const MAX_SERVER_ANNOUNCEMENT_BYTES = 4 * 1024;
+export const MAX_KNOWN_SERVERS = 32;
+// Announcements of a known server spread again only when renewed by at least
+// this much, so a server cannot flood the network by reissuing them.
+export const MIN_ANNOUNCEMENT_RENEWAL_MS = 60 * 60 * 1000;
 export const SERVER_CAPABILITIES = Object.freeze(['signaling']);
 
 const SERVER_ID = /^sha256:[0-9a-f]{64}$/u;
@@ -28,6 +34,70 @@ export function normalizeSignalingEndpoint(value) {
   }
   if (url.username || url.password || url.hash) throw new TypeError('Signaling endpoint must not contain credentials or a fragment.');
   return url.href;
+}
+
+// Whether an endpoint points at this machine or a private network. Such an
+// endpoint received from another node could aim this browser at local services.
+export function isLocalEndpoint(value) {
+  const host = new URL(value).hostname;
+  return /^(localhost|.*\.localhost|.*\.local)\.?$/u.test(host) ||
+    /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./u.test(host) ||
+    /^\[(::|f[c-f])/u.test(host);
+}
+
+export function isRelayableAnnouncement(envelope) {
+  return Boolean(envelope) && new TextEncoder().encode(JSON.stringify(envelope)).length <= MAX_SERVER_ANNOUNCEMENT_BYTES;
+}
+
+export function isNewerAnnouncement(envelope, previous) {
+  if (!previous) return true;
+  return Date.parse(envelope.payload.issued_at) - Date.parse(previous.payload.issued_at) >= MIN_ANNOUNCEMENT_RENEWAL_MS;
+}
+
+// Announcements worth sending to another node: one per server, unexpired.
+export function relayableAnnouncements(servers, now = Date.now()) {
+  const byServer = new Map();
+  for (const { announcement } of servers) {
+    if (!announcement || Date.parse(announcement.payload.expires_at) <= now) continue;
+    const previous = byServer.get(announcement.payload.server_id);
+    if (!previous || isNewerAnnouncement(announcement, previous)) byServer.set(announcement.payload.server_id, announcement);
+  }
+  return [...byServer.values()];
+}
+
+// Frees one place in a full list by dropping the least useful discovered
+// server. Servers chosen by the owner are never dropped.
+export function makeServerRoom(servers) {
+  if (servers.length < MAX_KNOWN_SERVERS) return servers;
+  const discovered = servers.filter(({ source }) => source === 'discovered');
+  if (discovered.length === 0) return servers;
+  const worst = discovered.reduce((left, right) => (right.failures > left.failures ? right : left));
+  return servers.filter((server) => server !== worst);
+}
+
+// Merges an already verified announcement received from a node. Returns the
+// same array when the announcement adds nothing.
+export function mergeDiscoveredServer(servers, envelope, { allowLocal = false, ignoredServerIds = [] } = {}) {
+  const { server_id: serverId, endpoints } = envelope.payload;
+  if (!isRelayableAnnouncement(envelope)) return servers;
+  const known = servers.find((server) => server.serverId === serverId);
+  if (known && !isNewerAnnouncement(envelope, known.announcement)) return servers;
+  const url = endpoints.find((endpoint) => allowLocal || !isLocalEndpoint(endpoint));
+  if (known) {
+    const moved = known.source === 'discovered' && url && !servers.some((server) => server.url === url);
+    return servers.map((server) => (server === known
+      ? { ...server, url: moved ? url : server.url, announcement: envelope } : server));
+  }
+  if (!url || ignoredServerIds.includes(serverId) || servers.some((server) => server.url === url)) return servers;
+  let room = servers;
+  if (servers.length >= MAX_KNOWN_SERVERS) {
+    // Only a server that already proved unreachable makes way for a new one;
+    // otherwise invented announcements could push out every known server.
+    const unreachable = servers.find(({ source, failures }) => source === 'discovered' && failures >= 5);
+    if (!unreachable) return servers;
+    room = servers.filter((server) => server !== unreachable);
+  }
+  return [...room, { url, serverId, source: 'discovered', lastConnectedAt: null, failures: 0, announcement: envelope }];
 }
 
 function canonicalTimestamp(value, label) {

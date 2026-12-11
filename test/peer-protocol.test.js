@@ -22,3 +22,16 @@ test('rejects duplicate JSON fields, malformed catalogs, unsupported messages, a
   assert.throws(() => parsePeerMessage(serializePeerMessage('GOODBYE', {})), /not supported/u);
   assert.throws(() => parsePeerMessage(' '.repeat(64 * 1024 + 1)), /byte limit/u);
 });
+
+test('validates HELLO proofs and bounded server lists', () => {
+  const hello = { node_id: `sha256:${'a'.repeat(64)}`, public_key: 'key', proof: { type: 'peer_hello' } };
+  assert.equal(parsePeerMessage(serializePeerMessage('HELLO', hello)).type, 'HELLO');
+  const { proof: _proof, ...withoutProof } = hello;
+  assert.throws(() => parsePeerMessage(serializePeerMessage('HELLO', withoutProof)), /HELLO is invalid/u);
+
+  const list = (announcements) => parsePeerMessage(serializePeerMessage('BOOTSTRAP_LIST', { announcements }));
+  assert.equal(list([{ type: 'bootstrap_announce' }]).payload.announcements.length, 1);
+  for (const announcements of [[], Array(9).fill({}), ['x'], [{ text: 'x'.repeat(4096) }]]) {
+    assert.throws(() => list(announcements), /BOOTSTRAP_LIST is invalid/u);
+  }
+});

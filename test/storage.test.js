@@ -62,7 +62,7 @@ test('creates one stable automatic identity when multiple tabs start together', 
 });
 
 function serverEntry(url, overrides = {}) {
-  return { url, serverId: '', source: 'manual', lastConnectedAt: null, failures: 0, ...overrides };
+  return { url, serverId: '', source: 'manual', lastConnectedAt: null, failures: 0, announcement: null, ...overrides };
 }
 
 test('persists validated automatic network settings', async () => {
@@ -71,6 +71,7 @@ test('persists validated automatic network settings', async () => {
     const defaults = await getNetworkSettings(database);
     assert.deepEqual(defaults, {
       servers: [serverEntry('ws://localhost:8787/', { source: 'builtin' })],
+      ignoredServerIds: [],
       maxServers: 3,
       iceServers: [],
       autoConnect: true,
@@ -80,6 +81,7 @@ test('persists validated automatic network settings', async () => {
         serverEntry('wss://signal.example.net', { serverId: `sha256:${'a'.repeat(64)}` }),
         serverEntry('wss://other.example.net'),
       ],
+      ignoredServerIds: [`sha256:${'c'.repeat(64)}`],
       maxServers: 2,
       iceServers: [{ urls: 'stun:stun.example.net:3478' }],
       autoConnect: false,
@@ -91,6 +93,8 @@ test('persists validated automatic network settings', async () => {
     await rejects({ servers: [serverEntry('ws://signal.example.net')] }, /must use wss/u);
     await rejects({ servers: [serverEntry('wss://a.example'), serverEntry('wss://a.example/')] }, /already in the list/u);
     await rejects({ servers: [serverEntry('wss://a.example', { serverId: 'vanilla-local' })] }, /sha256: identifier/u);
+    await rejects({ servers: [serverEntry('wss://a.example', { announcement: { payload: 'x'.repeat(5000) } })] }, /announcement is invalid/u);
+    await rejects({ ignoredServerIds: ['x'] }, /Ignored server IDs/u);
     await rejects({ maxServers: 9 }, /between 1 and 8/u);
     await rejects({ servers: Array.from({ length: 33 }, (_, n) => serverEntry(`wss://s${n}.example`)) }, /At most 32/u);
     assert.deepEqual(await getNetworkSettings(database), saved);
@@ -245,6 +249,27 @@ test('does not save posts before a local identity exists', async () => {
     const identity = await identityFromSeed(seed);
     const post = await createPost(identity, 'local only');
     await assert.rejects(saveOwnPost(database, post, 'local only'), /Create a node identity/u);
+  } finally {
+    database.close();
+  }
+});
+
+test('migrates the first server list, which had no announcements', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const { announcement: _announcement, ...server } = serverEntry('wss://signal.example.net/');
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('settings', 'readwrite');
+      transaction.objectStore('settings').put({
+        key: 'network', servers: [server], maxServers: 4, iceServers: [], autoConnect: true,
+      });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    const settings = await getNetworkSettings(database);
+    assert.deepEqual(settings.servers, [serverEntry('wss://signal.example.net/')]);
+    assert.deepEqual(settings.ignoredServerIds, []);
+    assert.equal(settings.maxServers, 4);
   } finally {
     database.close();
   }

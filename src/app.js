@@ -1,14 +1,24 @@
-import { createIdentity, deriveNodeId } from './identity.js';
+import { createIdentity, deriveNodeId, signEnvelope } from './identity.js';
 import { createPost, countPostCodePoints, normalizePostText } from './posts.js';
 import { createIdenticon } from './identicon.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, importLocalBackup } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
-import { normalizeSignalingEndpoint } from './discovery.js';
-import { PeerConnections } from './webrtc.js';
-import { MAX_GOSSIP_HOPS } from './peer-protocol.js';
 import {
+  isLocalEndpoint,
+  isNewerAnnouncement,
+  isRelayableAnnouncement,
+  makeServerRoom,
+  mergeDiscoveredServer,
+  normalizeSignalingEndpoint,
+  relayableAnnouncements,
+  verifyServerAnnouncement,
+} from './discovery.js';
+import { PeerConnections } from './webrtc.js';
+import { MAX_GOSSIP_HOPS, MAX_SERVER_LIST_ITEMS } from './peer-protocol.js';
+import {
+  MAX_IGNORED_SERVERS,
   getLocalIdentity,
   getAllPostContents,
   openLocalDatabase,
@@ -275,12 +285,23 @@ function attachSignalingHandlers(activeSignaling) {
   });
   activeSignaling.addEventListener('server-connected', (event) => {
     if (signaling !== activeSignaling) return;
-    const { url, serverId } = event.detail;
+    const { url, serverId, announcement: received } = event.detail;
+    const announcement = isRelayableAnnouncement(received) ? received : null;
+    let spread = false;
     // Trust on first use: the first key a server proves is pinned, so a
     // different key at the same URL is rejected later.
-    void changeServer(url, (server) => ({
-      ...server, serverId: server.serverId || serverId, lastConnectedAt: new Date().toISOString(), failures: 0,
-    }));
+    void changeServer(url, (server) => {
+      spread = Boolean(announcement) && isNewerAnnouncement(announcement, server.announcement);
+      return {
+        ...server,
+        serverId: server.serverId || serverId,
+        lastConnectedAt: new Date().toISOString(),
+        failures: 0,
+        announcement: announcement ?? server.announcement,
+      };
+    }).then(() => {
+      if (spread) broadcastServers([announcement]);
+    });
   });
   activeSignaling.addEventListener('server-failed', (event) => {
     if (signaling !== activeSignaling) return;
@@ -310,10 +331,58 @@ async function removeServer(url) {
     await changeNetworkSettings((settings) => ({
       ...settings,
       servers: settings.servers.filter((server) => server.url !== url),
+      // Other nodes still announce a removed server; do not rediscover it.
+      ignoredServerIds: [...new Set([
+        ...settings.ignoredServerIds,
+        ...settings.servers.filter((server) => server.url === url && server.serverId).map(({ serverId }) => serverId),
+      ])].slice(-MAX_IGNORED_SERVERS),
     }));
   } catch (error) {
     elements.signalingStatus.textContent = error.message || 'Could not remove the signaling server.';
   }
+}
+
+function serverListMessages(announcements) {
+  const messages = [];
+  for (let index = 0; index < announcements.length; index += MAX_SERVER_LIST_ITEMS) {
+    messages.push({ announcements: announcements.slice(index, index + MAX_SERVER_LIST_ITEMS) });
+  }
+  return messages;
+}
+
+function broadcastServers(announcements, options) {
+  for (const message of serverListMessages(announcements)) broadcastPeerMessage('BOOTSTRAP_LIST', message, options);
+}
+
+async function receiveServerList(nodeId, announcements) {
+  const valid = [];
+  for (const announcement of announcements) {
+    try {
+      await verifyServerAnnouncement(announcement);
+      valid.push(announcement);
+    } catch {
+      // An expired or invalid announcement does not invalidate the others.
+    }
+  }
+  if (valid.length === 0) return;
+  // Local endpoints matter only to nodes that already use a local server.
+  const statuses = signaling?.statuses ?? new Map();
+  const allowLocal = networkSettings.servers.some(({ url, source }) =>
+    source !== 'discovered' && isLocalEndpoint(url) && statuses.get(url)?.status === 'connected');
+  let accepted = [];
+  await changeNetworkSettings((settings) => {
+    let { servers } = settings;
+    accepted = valid.filter((announcement) => {
+      const merged = mergeDiscoveredServer(servers, announcement, {
+        allowLocal, ignoredServerIds: settings.ignoredServerIds,
+      });
+      const changed = merged !== servers;
+      servers = merged;
+      return changed;
+    });
+    return { ...settings, servers };
+  });
+  if (accepted.length) broadcastServers(accepted, { excludeNodeId: nodeId });
 }
 
 function renderSignalingSummary() {
@@ -342,7 +411,7 @@ function serverButton(label, url, onClick) {
 function renderServers() {
   elements.serverList.replaceChildren();
   const statuses = signaling?.statuses ?? new Map();
-  for (const { url, serverId } of networkSettings?.servers ?? []) {
+  for (const { url, serverId, source } of networkSettings?.servers ?? []) {
     const item = document.createElement('li');
     const label = document.createElement('code');
     label.textContent = url;
@@ -350,9 +419,11 @@ function renderServers() {
     const status = document.createElement('span');
     status.className = 'peer-status';
     const { status: state = 'idle', error } = statuses.get(url) ?? {};
-    status.textContent = error ? `${state}: ${error}` : state;
+    const origin = source === 'discovered' ? 'discovered · ' : '';
+    const stateLabel = source === 'discovered' && state === 'idle' ? 'reserve' : state;
+    status.textContent = `${origin}${error ? `${stateLabel}: ${error}` : stateLabel}`;
     item.append(label, status);
-    if (serverId) {
+    if (serverId && source !== 'discovered') {
       item.append(serverButton('Forget key', url, () => changeServer(url, (server) => ({ ...server, serverId: '' }))));
     }
     item.append(serverButton('Remove', url, () => removeServer(url)));
@@ -398,11 +469,18 @@ function queueSyncRequests(nodeId, type, ids) {
 
 async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (type === 'HELLO') {
+    for (const message of serverListMessages(relayableAnnouncements(networkSettings.servers))) {
+      peerConnections.sendMessage(nodeId, 'BOOTSTRAP_LIST', message);
+    }
     await sendCatalog(nodeId);
     return;
   }
   if (type === 'PONG') {
     elements.signalingStatus.textContent = `WebRTC DataChannel is active with ${nodeId.slice(0, 20)}…`;
+    return;
+  }
+  if (message.type === 'BOOTSTRAP_LIST') {
+    await receiveServerList(nodeId, message.payload.announcements);
     return;
   }
   if (message.type === 'GOSSIP_POST') {
@@ -574,6 +652,7 @@ function startNetwork() {
   peerConnections = new PeerConnections({
     nodeId: identity.nodeId,
     publicKey: identity.publicKey,
+    sign: (envelope) => signEnvelope(identity, envelope),
     signaling,
     iceServers: networkSettings.iceServers,
     maxConnections: nodeSettings.maxConnections,
@@ -1078,8 +1157,18 @@ elements.serverForm.addEventListener('submit', async (event) => {
       source: 'manual',
       lastConnectedAt: null,
       failures: 0,
+      announcement: null,
     };
-    await changeNetworkSettings((settings) => ({ ...settings, servers: [...settings.servers, server] }));
+    await changeNetworkSettings((settings) => {
+      // Adding a discovered server by hand promotes it.
+      const discovered = settings.servers.find(({ url, source }) => url === server.url && source === 'discovered');
+      const others = makeServerRoom(settings.servers.filter((known) => known !== discovered));
+      return {
+        ...settings,
+        servers: [...others, discovered
+          ? { ...discovered, source: 'manual', serverId: server.serverId || discovered.serverId } : server],
+      };
+    });
     elements.serverForm.reset();
   } catch (error) {
     elements.signalingStatus.textContent = error.message || 'Could not add the signaling server.';

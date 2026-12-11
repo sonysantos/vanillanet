@@ -7,17 +7,23 @@ function retryDelay(failures) {
   return Math.min(MAX_RETRY_DELAY_MS, 1_000 * (2 ** Math.min(Math.max(failures - 1, 0), 5)));
 }
 
+// Misses in a row before a server counts as down, so that a brief interruption
+// does not reveal this node's address to reserve servers.
+const DOWN_AFTER_MISSES = 2;
+
 // Keeps up to `maxActive` signaling servers connected and presents them as one
-// signaling channel. Servers are keyed by URL. Events:
+// signaling channel. Servers are keyed by URL. Discovered servers are a reserve,
+// used only while every server chosen by the owner is down. Events:
 // - 'nodes': union of the nodes present on connected servers
 // - 'signal': a client signal plus `via`, the URL of the server that carried it
 // - 'unavailable': node ID that a server could not reach
 // - 'status': a server changed state
-// - 'server-connected' { url, serverId } and 'server-failed' { url, error }
+// - 'server-connected' { url, serverId, announcement } and 'server-failed' { url, error }
 export class SignalingPool extends EventTarget {
   #entries = new Map();
   #running = false;
   #timer = null;
+  #lastRoutes = new Map();
 
   constructor({
     identity,
@@ -56,15 +62,19 @@ export class SignalingPool extends EventTarget {
       this.#drop(entry);
       this.#entries.delete(url);
     }
-    for (const { url, serverId, failures = 0 } of servers) {
+    for (const { url, serverId, source, failures = 0 } of servers) {
       const entry = this.#entries.get(url);
+      const reserve = source === 'discovered';
       if (!entry) {
         this.#entries.set(url, {
-          url, serverId, failures, retryAt: 0, status: 'idle', error: null, client: null, timeout: null,
+          url, serverId, failures, reserve, misses: 0, retryAt: 0, status: 'idle', error: null, client: null, timeout: null,
         });
-      } else if (entry.serverId !== serverId) {
-        entry.serverId = serverId;
-        entry.retryAt = 0;
+      } else {
+        entry.reserve = reserve;
+        if (entry.serverId !== serverId) {
+          entry.serverId = serverId;
+          entry.retryAt = 0;
+        }
       }
     }
     if (nodesChanged) this.#emitNodes();
@@ -87,9 +97,14 @@ export class SignalingPool extends EventTarget {
   // Selects the server for a new negotiation. Every signal of that negotiation
   // must then pass the returned URL to sendSignal().
   routeFor(nodeId) {
-    const entry = this.#connected().find(({ client }) => client.nodes.has(nodeId));
-    if (!entry) throw new Error('The node is not available on any connected signaling server.');
-    return entry.url;
+    const urls = this.#connected().filter(({ client }) => client.nodes.has(nodeId)).map(({ url }) => url);
+    if (urls.length === 0) throw new Error('The node is not available on any connected signaling server.');
+    // Alternate between servers, so one that falsely lists a node cannot
+    // capture every attempt to reach it.
+    const url = urls[(urls.indexOf(this.#lastRoutes.get(nodeId)) + 1) % urls.length];
+    if (this.#lastRoutes.size >= 4096) this.#lastRoutes.clear();
+    this.#lastRoutes.set(nodeId, url);
+    return url;
   }
 
   sendSignal(nodeId, kind, data, via) {
@@ -122,24 +137,36 @@ export class SignalingPool extends EventTarget {
     clearTimeout(this.#timer);
     this.#timer = null;
     if (!this.#running) return;
+    const reserveNeeded = this.#reserveNeeded();
+    let dropped = false;
+    if (!reserveNeeded) {
+      for (const entry of this.#entries.values()) {
+        if (!entry.reserve || !entry.client) continue;
+        this.#drop(entry);
+        dropped = true;
+      }
+    }
     const active = [...this.#entries.values()].filter(({ client }) => client);
     const now = Date.now();
     // A server keeps one connection per node, so a second URL for a server that
     // is already in use would only make the two connections evict each other.
     const inUse = new Set(active.map(({ serverId }) => serverId).filter(Boolean));
     const candidates = [...this.#entries.values()]
-      .filter((entry) => !entry.client)
+      .filter((entry) => !entry.client && (reserveNeeded || !entry.reserve))
       .sort((left, right) => left.failures - right.failures);
     let nextRetry = Infinity;
-    let activeCount = active.length;
+    // The reserve has its own slots, so it never delays retrying a primary.
+    const slots = new Map([false, true].map((reserve) => [
+      reserve, this.maxActive - active.filter((entry) => entry.reserve === reserve).length,
+    ]));
     for (const entry of candidates) {
-      if (activeCount >= this.maxActive) return;
+      if (slots.get(entry.reserve) <= 0) continue;
       if (entry.serverId && inUse.has(entry.serverId)) continue;
       if (entry.retryAt > now) {
         nextRetry = Math.min(nextRetry, entry.retryAt);
         continue;
       }
-      activeCount += 1;
+      slots.set(entry.reserve, slots.get(entry.reserve) - 1);
       if (entry.serverId) inUse.add(entry.serverId);
       this.#connect(entry);
     }
@@ -147,6 +174,15 @@ export class SignalingPool extends EventTarget {
       this.#timer = setTimeout(() => this.#fill(), Math.max(1, nextRetry - now));
       this.#timer.unref?.();
     }
+    if (dropped) {
+      this.#emitNodes();
+      this.#emit('status');
+    }
+  }
+
+  #reserveNeeded() {
+    return [...this.#entries.values()].every(({ reserve, misses, retryAt }) =>
+      reserve || misses >= DOWN_AFTER_MISSES || (misses > 0 && retryAt === Infinity));
   }
 
   #connect(entry) {
@@ -175,10 +211,14 @@ export class SignalingPool extends EventTarget {
       clearTimeout(entry.timeout);
       entry.status = 'connected';
       entry.failures = 0;
+      entry.misses = 0;
       entry.serverId = client.serverId;
       this.#emit('status');
-      this.#emit('server-connected', { url: entry.url, serverId: client.serverId });
+      this.#emit('server-connected', {
+        url: entry.url, serverId: client.serverId, announcement: client.serverAnnouncement,
+      });
       this.#emitNodes();
+      this.#fill();
     }, (error) => this.#failConnect(entry, client, error));
     this.#emit('status');
   }
@@ -192,6 +232,7 @@ export class SignalingPool extends EventTarget {
 
   #retryLater(entry, message) {
     entry.failures += 1;
+    entry.misses += 1;
     entry.error = message;
     entry.retryAt = this.autoReconnect ? Date.now() + retryDelay(entry.failures) : Infinity;
     this.#drop(entry, 'waiting');

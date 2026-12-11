@@ -1,10 +1,12 @@
+import { MAX_SERVER_ANNOUNCEMENT_BYTES } from './discovery.js';
 import { parseJsonMessage, utf8Length } from './signaling-protocol.js';
 
 export const MAX_PEER_MESSAGE_BYTES = 64 * 1024;
 export const MAX_CATALOG_ITEMS = 256;
 export const MAX_REQUEST_ITEMS = 16;
-export const PEER_PROTOCOL_VERSION = 2;
+export const PEER_PROTOCOL_VERSION = 3;
 export const MAX_GOSSIP_HOPS = 5;
+export const MAX_SERVER_LIST_ITEMS = 8;
 const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -26,8 +28,14 @@ export function parsePeerMessage(data) {
     Array.isArray(message.payload)) throw new TypeError('Peer message envelope is invalid.');
   const { type, payload } = message;
   if (type === 'HELLO') {
-    if (!exactKeys(payload, ['node_id', 'public_key']) || !NODE_ID.test(payload.node_id) ||
+    if (!exactKeys(payload, ['node_id', 'public_key', 'proof']) || !NODE_ID.test(payload.node_id) ||
+      !payload.proof || typeof payload.proof !== 'object' || Array.isArray(payload.proof) ||
       typeof payload.public_key !== 'string' || payload.public_key.length > 128) throw new TypeError('HELLO is invalid.');
+  } else if (type === 'BOOTSTRAP_LIST') {
+    if (!exactKeys(payload, ['announcements']) || !Array.isArray(payload.announcements) ||
+      payload.announcements.length === 0 || payload.announcements.length > MAX_SERVER_LIST_ITEMS ||
+      !payload.announcements.every((item) => item && typeof item === 'object' && !Array.isArray(item) &&
+        utf8Length(JSON.stringify(item)) <= MAX_SERVER_ANNOUNCEMENT_BYTES)) throw new TypeError('BOOTSTRAP_LIST is invalid.');
   } else if (type === 'PING' || type === 'PONG') {
     if (!exactKeys(payload, ['node_id']) || !NODE_ID.test(payload.node_id)) throw new TypeError(`${type} is invalid.`);
   } else if (type === 'POST_CATALOG' || type === 'EVENT_CATALOG') {

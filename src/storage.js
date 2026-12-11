@@ -3,21 +3,22 @@ import canonicalize from 'canonicalize';
 import { decryptBackup, encryptBackup } from './backup.js';
 import { createIdentity, deriveNodeId, identityFromSeed } from './identity.js';
 import { contentIdForText, normalizePostText, validateOwnPost, validatePost } from './posts.js';
-import { isServerId, normalizeSignalingEndpoint } from './discovery.js';
+import { MAX_KNOWN_SERVERS, isRelayableAnnouncement, isServerId, normalizeSignalingEndpoint } from './discovery.js';
 import { validateInteractionEvent } from './events.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
 export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   servers: Object.freeze([Object.freeze({
-    url: 'ws://localhost:8787/', serverId: '', source: 'builtin', lastConnectedAt: null, failures: 0,
+    url: 'ws://localhost:8787/', serverId: '', source: 'builtin', lastConnectedAt: null, failures: 0, announcement: null,
   })]),
+  ignoredServerIds: Object.freeze([]),
   maxServers: 3,
   iceServers: [],
   autoConnect: true,
 });
-export const MAX_KNOWN_SERVERS = 32;
-const SERVER_SOURCES = ['builtin', 'manual'];
+export const MAX_IGNORED_SERVERS = 64;
+const SERVER_SOURCES = ['builtin', 'manual', 'discovered'];
 export const DEFAULT_NODE_SETTINGS = Object.freeze({
   maxConnections: 10,
   affinityShare: 0.7,
@@ -161,11 +162,14 @@ export async function getOrCreateLocalIdentity(database) {
 
 function validateServer(server) {
   if (!server || typeof server !== 'object' || Array.isArray(server) ||
-    Object.keys(server).sort().join(',') !== 'failures,lastConnectedAt,serverId,source,url') {
+    Object.keys(server).sort().join(',') !== 'announcement,failures,lastConnectedAt,serverId,source,url') {
     throw new TypeError('Signaling server entry contains unsupported or missing fields.');
   }
   if (typeof server.serverId !== 'string' || (server.serverId !== '' && !isServerId(server.serverId))) {
     throw new TypeError('Server ID must be empty or a sha256: identifier derived from the server key.');
+  }
+  if (server.announcement !== null && !(isRelayableAnnouncement(server.announcement) && server.announcement.payload)) {
+    throw new TypeError('Server announcement is invalid.');
   }
   if (!SERVER_SOURCES.includes(server.source) || !Number.isSafeInteger(server.failures) || server.failures < 0 ||
     (server.lastConnectedAt !== null && (typeof server.lastConnectedAt !== 'string' || !Number.isFinite(Date.parse(server.lastConnectedAt))))) {
@@ -174,9 +178,16 @@ function validateServer(server) {
   return { ...server, url: normalizeSignalingEndpoint(server.url) };
 }
 
-// Earlier versions stored a single signalingUrl and serverId.
 function migrateNetworkSettings({ key: _key, ...settings }) {
-  if (!Object.hasOwn(settings, 'signalingUrl')) return settings;
+  if (!Object.hasOwn(settings, 'signalingUrl')) {
+    // The first server list had no announcements or ignored servers.
+    return {
+      ignoredServerIds: [],
+      ...settings,
+      servers: settings.servers.map((server) => ({ announcement: null, ...server })),
+    };
+  }
+  // Earlier versions stored a single signalingUrl and serverId.
   const { signalingUrl, serverId, ...rest } = settings;
   const [builtin] = DEFAULT_NETWORK_SETTINGS.servers;
   let url = builtin.url;
@@ -190,6 +201,7 @@ function migrateNetworkSettings({ key: _key, ...settings }) {
   }
   return {
     ...rest,
+    ignoredServerIds: [],
     maxServers: DEFAULT_NETWORK_SETTINGS.maxServers,
     servers: [{ ...builtin, url, serverId: pinnedId, source: url === builtin.url ? 'builtin' : 'manual' }],
   };
@@ -200,13 +212,17 @@ function validateNetworkSettings(settings) {
     throw new TypeError('Network settings must be an object.');
   }
   const keys = Object.keys(settings).sort();
-  const expected = ['autoConnect', 'iceServers', 'maxServers', 'servers'];
+  const expected = ['autoConnect', 'iceServers', 'ignoredServerIds', 'maxServers', 'servers'];
   if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
     throw new TypeError('Network settings contain unsupported or missing fields.');
   }
   if (typeof settings.autoConnect !== 'boolean') throw new TypeError('autoConnect must be a boolean.');
   if (!Number.isSafeInteger(settings.maxServers) || settings.maxServers < 1 || settings.maxServers > 8) {
     throw new RangeError('Simultaneous signaling servers must be between 1 and 8.');
+  }
+  if (!Array.isArray(settings.ignoredServerIds) || settings.ignoredServerIds.length > MAX_IGNORED_SERVERS ||
+    !settings.ignoredServerIds.every(isServerId)) {
+    throw new TypeError('Ignored server IDs are invalid.');
   }
   if (!Array.isArray(settings.servers) || settings.servers.length > MAX_KNOWN_SERVERS) {
     throw new RangeError(`At most ${MAX_KNOWN_SERVERS} signaling servers may be saved.`);
@@ -243,6 +259,7 @@ function validateNetworkSettings(settings) {
   }
   return {
     servers,
+    ignoredServerIds: [...settings.ignoredServerIds],
     maxServers: settings.maxServers,
     iceServers: structuredClone(settings.iceServers),
     autoConnect: settings.autoConnect,

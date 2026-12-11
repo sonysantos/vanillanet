@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { PeerConnections } from '../src/webrtc.js';
-import { createIdentity } from '../src/identity.js';
+import { PeerConnections, dtlsFingerprint } from '../src/webrtc.js';
+import { createIdentity, signEnvelope } from '../src/identity.js';
 import { peerEnvelope } from '../src/peer-protocol.js';
+
+const localFingerprint = 'AA:01';
+const remoteFingerprint = 'BB:02';
+const sdpWith = (fingerprint) => `v=0\r\na=fingerprint:sha-256 ${fingerprint}\r\n`;
+const fakeSdp = sdpWith(localFingerprint);
 
 class FakeDataChannel {
   constructor() {
@@ -40,11 +45,11 @@ class FakePeerConnection {
   }
 
   async createOffer() {
-    return { type: 'offer', sdp: 'v=0\r\n' };
+    return { type: 'offer', sdp: fakeSdp };
   }
 
   async createAnswer() {
-    return { type: 'answer', sdp: 'v=0\r\n' };
+    return { type: 'answer', sdp: fakeSdp };
   }
 
   async setLocalDescription(description) {
@@ -97,16 +102,38 @@ async function deliverSignal(signaling, fromNodeId, kind, data, via) {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-async function openAuthenticatedChannel(peers, local, remote) {
+async function helloFrame(sender, receiver, {
+  signer: signingIdentity = sender, fingerprint = remoteFingerprint, peerFingerprint = localFingerprint,
+} = {}) {
+  const proof = await signEnvelope(signingIdentity, {
+    protocol: 'vanilla',
+    version: 1,
+    type: 'peer_hello',
+    payload: {
+      node_id: sender.nodeId,
+      peer_node_id: receiver.nodeId,
+      fingerprint: `sha-256 ${fingerprint}`,
+      peer_fingerprint: `sha-256 ${peerFingerprint}`,
+    },
+  });
+  return JSON.stringify(peerEnvelope('HELLO', { node_id: sender.nodeId, public_key: sender.publicKey, proof }));
+}
+
+async function openChannel(peers, remote) {
   await peers.connect(remote.nodeId);
+  await deliverSignal(peers.signaling, remote.nodeId, 'answer', { type: 'answer', sdp: sdpWith(remoteFingerprint) });
   const channel = FakePeerConnection.instances.at(-1).channel;
   channel.onopen();
-  await channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', {
-    node_id: remote.nodeId,
-    public_key: remote.publicKey,
-  })) });
   return channel;
 }
+
+async function openAuthenticatedChannel(peers, local, remote) {
+  const channel = await openChannel(peers, remote);
+  await channel.onmessage({ data: await helloFrame(remote, local) });
+  return channel;
+}
+
+const signer = (identity) => (envelope) => signEnvelope(identity, envelope);
 
 async function orderedIdentities() {
   const first = await createIdentity();
@@ -131,7 +158,7 @@ test('the lower node ID initiates one offer and phase 2 limits the client to one
 
   try {
     await peerConnections.connect(firstPeerId);
-    assert.deepEqual(sent, [[firstPeerId, 'offer', { type: 'offer', sdp: 'v=0\r\n' }, undefined]]);
+    assert.deepEqual(sent, [[firstPeerId, 'offer', { type: 'offer', sdp: fakeSdp }, undefined]]);
     assert.equal(FakePeerConnection.instances[0].channel.label, 'vanilla-v1');
     await assert.rejects(peerConnections.connect(secondPeerId), /one active peer/u);
 
@@ -155,26 +182,18 @@ test('authenticates the DataChannel HELLO key and sends bounded application mess
   const remote = first.nodeId < second.nodeId ? second : first;
   const signaling = new EventTarget();
   signaling.sendSignal = () => {};
-  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling });
   try {
-    await peers.connect(remote.nodeId);
-    const channel = FakePeerConnection.instances.at(-1).channel;
-    channel.onopen();
+    const channel = await openChannel(peers, remote);
     let verifiedPeer;
     peers.addEventListener('peer-message', (event) => {
       if (event.detail.type === 'HELLO') verifiedPeer = event.detail.nodeId;
     });
-    await channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', {
-      node_id: remote.nodeId,
-      public_key: remote.publicKey,
-    })) });
+    await channel.onmessage({ data: await helloFrame(remote, local) });
     assert.equal(verifiedPeer, remote.nodeId);
     peers.sendMessage(remote.nodeId, 'POST_CATALOG', { ids: [] });
     assert.ok(channel.sent.some((message) => JSON.parse(message).type === 'POST_CATALOG'));
-    await channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', {
-      node_id: remote.nodeId,
-      public_key: local.publicKey,
-    })) });
+    await channel.onmessage({ data: await helloFrame({ ...local, nodeId: remote.nodeId }, local, { signer: local }) });
     assert.equal(channel.readyState, 'closed');
   } finally {
     peers.close();
@@ -233,7 +252,7 @@ test('late events from a replaced connection do not affect the new connection', 
 test('a rejected message tears down the connection and frees the slot', async () => {
   const restore = installFakePeerConnection();
   const [local, remote] = await orderedIdentities();
-  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
   const states = recordStates(peers);
   try {
     const channel = await openAuthenticatedChannel(peers, local, remote);
@@ -254,7 +273,7 @@ test('an unusable ICE candidate does not tear down the connection', async () => 
   const peers = new PeerConnections({ nodeId: highNodeId, signaling });
   const states = recordStates(peers);
   try {
-    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: fakeSdp });
     assert.deepEqual(signaling.sent.map(([, kind]) => kind), ['answer']);
     await deliverSignal(signaling, lowNodeId, 'ice', { candidate: 'invalid', sdpMid: '0' });
     await deliverSignal(signaling, lowNodeId, 'ice', { candidate: 'valid', sdpMid: '0' });
@@ -275,9 +294,9 @@ test('a fresh offer replaces a stale connection held by the answering node', asy
   const peers = new PeerConnections({ nodeId: highNodeId, signaling, maxConnections: 1 });
   const states = recordStates(peers);
   try {
-    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: fakeSdp });
     const stale = peers.peers.get(lowNodeId).peer;
-    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: 'v=0\r\n' });
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: fakeSdp });
 
     const fresh = peers.peers.get(lowNodeId).peer;
     assert.notEqual(fresh, stale);
@@ -296,7 +315,7 @@ test('queued messages are drained within the 200 messages per second limit', asy
   // frames share one timestamp and the window boundary is deterministic.
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const [local, remote] = await orderedIdentities();
-  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
   try {
     const channel = await openAuthenticatedChannel(peers, local, remote);
     for (let index = 0; index < 250; index += 1) peers.sendMessage(remote.nodeId, 'POST_CATALOG', { ids: [] });
@@ -322,7 +341,7 @@ async function withInboundPeer(run) {
   const restore = installFakePeerConnection();
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const [local, remote] = await orderedIdentities();
-  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
   const states = recordStates(peers);
   const received = [];
   peers.addEventListener('peer-message', (event) => {
@@ -389,15 +408,13 @@ test('overflowing the inbound queue by bytes closes the connection', async () =>
 test('frames that follow HELLO wait for the HELLO key check', async () => {
   const restore = installFakePeerConnection();
   const [local, remote] = await orderedIdentities();
-  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, signaling: fakeSignaling() });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
   const states = recordStates(peers);
   const received = [];
   peers.addEventListener('peer-message', (event) => received.push(event.detail.type ?? event.detail.message.type));
   try {
-    await peers.connect(remote.nodeId);
-    const channel = FakePeerConnection.instances.at(-1).channel;
-    channel.onopen();
-    channel.onmessage({ data: JSON.stringify(peerEnvelope('HELLO', { node_id: remote.nodeId, public_key: remote.publicKey })) });
+    const channel = await openChannel(peers, remote);
+    channel.onmessage({ data: await helloFrame(remote, local) });
     await channel.onmessage({ data: catalogFrame });
     assert.deepEqual(received, ['HELLO', 'POST_CATALOG']);
     assert.equal(states.includes('failed'), false);
@@ -413,7 +430,7 @@ test('signals from another server cannot replace or alter a negotiation', async 
   const peers = new PeerConnections({ nodeId: highNodeId, signaling, maxConnections: 2 });
   const states = recordStates(peers);
   try {
-    const offer = { type: 'offer', sdp: 'v=0\r\n' };
+    const offer = { type: 'offer', sdp: fakeSdp };
     await deliverSignal(signaling, lowNodeId, 'offer', offer, 'wss://a.example/');
     const { peer } = peers.peers.get(lowNodeId);
     assert.equal(signaling.sent[0][3], 'wss://a.example/');
@@ -451,4 +468,82 @@ test('an outgoing negotiation keeps the server chosen for its offer', async () =
     peers.close();
     restore();
   }
+});
+
+test('rejects a HELLO that does not prove the node key on this connection', async () => {
+  const [local, remote] = await orderedIdentities();
+  const attacker = await createIdentity();
+  const frames = {
+    'signed by another key': await helloFrame(remote, local, { signer: attacker }),
+    'relayed from a connection with another certificate': await helloFrame(remote, local, { fingerprint: 'CC:03' }),
+    'made for another local certificate': await helloFrame(remote, local, { peerFingerprint: 'CC:03' }),
+    'made for another receiver': await helloFrame(remote, attacker),
+    'reflected from the local node': await helloFrame(local, remote),
+  };
+  for (const [name, data] of Object.entries(frames)) {
+    const restore = installFakePeerConnection();
+    const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
+    let messages = 0;
+    peers.addEventListener('peer-message', () => { messages += 1; });
+    try {
+      const channel = await openChannel(peers, remote);
+      await channel.onmessage({ data });
+      assert.equal(channel.readyState, 'closed', name);
+      assert.equal(messages, 0, name);
+    } finally {
+      peers.close();
+      restore();
+    }
+  }
+});
+
+test('sends its own proof before any other message', async () => {
+  const restore = installFakePeerConnection();
+  const [local, remote] = await orderedIdentities();
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
+  try {
+    const channel = await openAuthenticatedChannel(peers, local, remote);
+    const [hello, ping] = channel.sent.map((frame) => JSON.parse(frame));
+    assert.equal(hello.type, 'HELLO');
+    assert.equal(ping.type, 'PING');
+    assert.deepEqual(hello.payload.proof.payload, {
+      node_id: local.nodeId,
+      peer_node_id: remote.nodeId,
+      fingerprint: `sha-256 ${localFingerprint}`,
+      peer_fingerprint: `sha-256 ${remoteFingerprint}`,
+    });
+    await channel.onmessage({ data: await helloFrame(remote, local) });
+    assert.equal(channel.readyState, 'closed', 'a second HELLO is rejected');
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('a connected peer that never authenticates loses its slot', async () => {
+  const restore = installFakePeerConnection();
+  const [local, remote] = await orderedIdentities();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const peers = new PeerConnections({ nodeId: local.nodeId, publicKey: local.publicKey, sign: signer(local), signaling: fakeSignaling() });
+  const states = recordStates(peers);
+  try {
+    await openChannel(peers, remote);
+    const { peer } = peers.peers.get(remote.nodeId);
+    peer.connectionState = 'connected';
+    peer.onconnectionstatechange();
+    mock.timers.tick(45_000);
+    assert.equal(peers.peers.size, 0);
+    assert.equal(states.at(-1), 'timeout');
+  } finally {
+    mock.timers.reset();
+    peers.close();
+    restore();
+  }
+});
+
+test('reads DTLS fingerprints strictly', () => {
+  assert.equal(dtlsFingerprint('v=0\r\na=fingerprint:SHA-256 ab:CD\r\nm=x\r\na=fingerprint:sha-256 AB:CD\r\n'), 'sha-256 AB:CD');
+  assert.equal(dtlsFingerprint('a=fingerprint:sha-256 BB:02\na=fingerprint:sha-256 AA:01'), 'sha-256 AA:01,sha-256 BB:02');
+  assert.throws(() => dtlsFingerprint('v=0\r\n'), /no fingerprint/u);
+  assert.throws(() => dtlsFingerprint('a=fingerprint:sha-256 AA:01\r\n a=fingerprint:sha-256 BB:02'), /invalid fingerprint/u);
 });

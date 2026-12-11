@@ -486,6 +486,16 @@ signals of a WebRTC negotiation use the server that carried its offer,
 and signals about that peer from another server are ignored, because a
 signaling server vouches for the sender of each signal it forwards.
 
+Servers learned from other nodes are kept as a reserve, pinned to the
+announced server ID, and contacted only while every server chosen by the
+owner is down; this limits which servers learn the node's IP address. An
+announcement proves who issued it, not that the server is reachable.
+Endpoints on loopback or private networks are ignored unless the node is
+itself connected to a local server that its owner chose. A removed server
+is not rediscovered. When the list is full, a new server replaces only a
+discovered server that failed at least five times. Expired announcements
+are not relayed, but their servers remain candidates of last resort.
+
 The initial list may come from: (1) the application distribution; (2)
 already connected nodes; or (3) manual configuration or import. The
 built-in list is only a starting point, not a permanent authority.
@@ -624,12 +634,24 @@ Suggested initial types:
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
 
-Peer messages use a strict version-2 JSON envelope over the WebRTC
-DataChannel. Version 2 is incompatible with version 1: an older client
-rejects the envelope and closes the DataChannel. `HELLO` contains
-`node_id` and `public_key`; the
-receiver derives the ID from the key and requires it to match the
-signaling-authenticated peer. After that check, peers exchange batches
+Peer messages use a strict version-3 JSON envelope over the WebRTC
+DataChannel. Version 3 is incompatible with earlier versions: an older
+client rejects the envelope and closes the DataChannel. `HELLO` contains
+`node_id`, `public_key`, and `proof`; the
+receiver derives the ID from the key and requires it to match the node
+named by the signaling server. `proof` is a signed `peer_hello` envelope
+whose payload contains exactly `node_id`, `peer_node_id`, `fingerprint`,
+and `peer_fingerprint`: the sender and receiver IDs and the DTLS
+certificate fingerprints in the sender's and receiver's SDP. Each
+fingerprint is a lowercase hash name, a space, and uppercase hexadecimal
+bytes separated by colons; several are sorted and joined by commas. The
+proof binds the node key to this connection, so a signaling server cannot
+impersonate a node or relay its proof. A peer that has not authenticated
+within 45 seconds is disconnected.
+`BOOTSTRAP_LIST` carries 1 to 8 signed `bootstrap_announce` records of up
+to 4 KiB each. Nodes send the unexpired announcements they know after
+`HELLO`, and forward one to other neighbors when it is new to them or at
+least one hour newer than the one they hold. After that check, peers exchange batches
 of up to 256 post IDs with `POST_CATALOG` and event IDs with
 `EVENT_CATALOG`. Each requests missing IDs in `POST_REQUEST` or
 `EVENT_REQUEST` batches of up to 16. The client automatically requests
@@ -673,8 +695,8 @@ of 20,000 recently seen record IDs to stop loops. Gossip frames carry the
 original author's public key and are verified before storage or relay.
 History responses use the maximum hop count and are not gossiped again;
 catalog exchange remains the recovery path for requested history.
-All version-1 peer clients must be upgraded before they can connect to
-version-2 clients. Signaling messages and signed post/event envelopes
+All older peer clients must be upgraded before they can connect to
+version-3 clients. Signaling messages and signed post/event envelopes
 remain at their separately defined protocol versions.
 
 ### 11.3 Initial signaling recipient authentication
@@ -1008,8 +1030,9 @@ through protocol versioning.
     over the client's fresh nonce. Clients pin the server ID on first
     use when none is configured. Initial service limits and message
     schemas are defined in Section 9.2.1.
--   **Phase 4 peer protocol:** JSON envelope version 2, incompatible
-    with version 1; 64 KiB frames; up to 200 incoming and outgoing
+-   **Peer protocol:** JSON envelope version 3, incompatible with
+    earlier versions; `HELLO` proves the node key over the connection's
+    DTLS fingerprints; 64 KiB frames; up to 200 incoming and outgoing
     messages per second per peer, with incoming bursts held in a bounded
     queue of 400 messages and 512 KiB; outbound buffer cap of 256 KiB;
     gossip hop limit of 5; in-memory deduplication window of 20,000

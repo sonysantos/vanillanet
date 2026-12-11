@@ -41,8 +41,10 @@ that the server proves possession of its key, remembers that server ID,
 discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first,
 up to its configured connection limit. Both profiles must run a client
-that supports peer protocol version 2; version 1 clients cannot connect
-to them. Nodes exchange catalogs and relay new posts and events up to
+that supports peer protocol version 3; older clients cannot connect
+to them. Connected nodes share the signaling servers they know, which the
+Network panel lists as discovered and uses only when every server you
+added is unreachable. Nodes exchange catalogs and relay new posts and events up to
 five hops. Both should show each other's posts and interaction counts
 after connection and history sync complete. Replies, likes, shares, and flags
 are signed and sent peer to peer. Click an active Like or Flag again to
