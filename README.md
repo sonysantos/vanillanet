@@ -244,20 +244,12 @@ which flagged posts this node offers to others.
 The initial moderation proposal uses local, approximate counts of flags
 and likes:
 
-  -----------------------------------------------------------------------
-  Condition                           Default behavior
-  ----------------------------------- -----------------------------------
-  Fewer than 100 known flags          No flag-based propagation penalty
-
-  At least 100 flags, and flags are   Normal propagation
-  no more than 1.1 × likes
-
-  At least 100 flags, and flags       Reduced propagation
-  exceed 1.1 × likes
-
-  At least 100 flags, and flags       Do not recommend to new peers
-  exceed 2 × likes
-  -----------------------------------------------------------------------
+| Condition | Default behavior |
+|---|---|
+| Fewer than 100 known flags | No flag-based propagation penalty |
+| At least 100 flags, and flags are no more than 1.1 × likes | Normal propagation |
+| At least 100 flags, and flags exceed 1.1 × likes | Reduced propagation |
+| At least 100 flags, and flags exceed 2 × likes | Do not recommend to new peers |
 
 These are proposed defaults, not immutable network-wide rules. Each node
 can configure its own thresholds.
