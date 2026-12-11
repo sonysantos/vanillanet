@@ -1199,10 +1199,9 @@ function setSidebarOpen(open) {
   elements.technicalSidebar.classList.toggle('is-open', open);
   elements.technicalSidebar.setAttribute('aria-hidden', String(!open));
   elements.technicalSidebar.inert = !open;
-  elements.sidebarBackdrop.setAttribute('aria-hidden', String(!open));
-  elements.sidebarBackdrop.inert = !open;
   elements.sidebarToggle.setAttribute('aria-expanded', String(open));
-  elements.sidebarToggle.setAttribute('aria-label', open ? 'Close node menu' : 'Open node menu');
+  elements.sidebarToggle.title = open ? 'Close node menu' : 'Open node menu';
+  elements.sidebarToggle.setAttribute('aria-label', elements.sidebarToggle.title);
   document.body.classList.toggle('sidebar-open', open);
   if (open) elements.technicalSidebar.querySelector('summary')?.focus();
   else elements.sidebarToggle.focus();

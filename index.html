@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu">☰</button>
+    <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu" title="Open node menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" /></svg></button>
     <main class="page-shell">
       <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
       <section class="intro" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></div><div id="node-identicon" class="node-identicon"></div></section>
@@ -37,7 +37,7 @@
       </section>
       <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><span>Signaling carries setup data; posts travel directly between connected nodes.</span></footer>
     </main>
-    <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close node menu" aria-hidden="true" inert></button>
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
     <aside id="technical-sidebar" class="technical-sidebar" aria-label="Node settings and tools" aria-hidden="true" inert>
           <details class="sidebar-group"><summary>Node settings</summary><div class="sidebar-content">
             <p class="quiet-note">Local preferences. Some affect features planned for later phases.</p>
