@@ -19,6 +19,17 @@ export function countPostCodePoints(text) {
   return Array.from(normalizePostText(text)).length;
 }
 
+// Returns the longest start of `inserted` that keeps a post within the length
+// limit when placed between `before` and `after`.
+export function fitPostInsertion(before, inserted, after) {
+  // The cut leaves room for characters that normalization combines.
+  const points = Array.from(normalizePostText(inserted).slice(0, 8 * MAX_POST_CODE_POINTS));
+  const fits = (length) => countPostCodePoints(before + points.slice(0, length).join('') + after) <= MAX_POST_CODE_POINTS;
+  let length = points.length;
+  while (length > 0 && !fits(length)) length -= 1;
+  return points.slice(0, length).join('');
+}
+
 export async function contentIdForText(text) {
   const normalized = normalizePostText(text);
   const bytes = encoder.encode(normalized);

@@ -1,5 +1,5 @@
 import { createIdentity, deriveNodeId, signEnvelope } from './identity.js';
-import { createPost, countPostCodePoints, normalizePostText, validatePost } from './posts.js';
+import { createPost, countPostCodePoints, fitPostInsertion, normalizePostText, validatePost } from './posts.js';
 import { createIdenticon } from './identicon.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
@@ -181,7 +181,9 @@ function showNode() {
   elements.nodeId.textContent = identity.nodeId;
   const identicon = createIdenticon(identity.nodeId, { size: 180 });
   identicon.setAttribute('aria-label', `Identicon of your node ${identity.nodeId}`);
-  elements.nodeIdenticon.replaceChildren(identicon);
+  const label = document.createElement('code');
+  label.textContent = `${identity.nodeId.slice(0, 15)}…`;
+  elements.nodeIdenticon.replaceChildren(identicon, label);
   elements.nodeIdenticon.title = identity.nodeId;
 }
 
@@ -1257,11 +1259,47 @@ elements.copyNodeId.addEventListener('click', async () => {
   }
 });
 
+// Stops typing at the length limit and cuts pasted text to what fits.
+elements.text.addEventListener('beforeinput', (event) => {
+  if (!event.inputType.startsWith('insert') || event.isComposing) return;
+  const inserted = event.inputType === 'insertLineBreak' ? '\n'
+    : event.data ?? event.dataTransfer?.getData('text/plain') ?? '';
+  const { value, selectionStart, selectionEnd } = elements.text;
+  const before = value.slice(0, selectionStart);
+  const after = value.slice(selectionEnd);
+  if (countPostCodePoints(before + inserted + after) <= 255) return;
+  event.preventDefault();
+  const fitting = fitPostInsertion(before, inserted, after);
+  // Unlike assigning the value, this keeps the browser's undo history.
+  if (fitting) document.execCommand('insertText', false, fitting);
+});
+
+// Input methods cannot be stopped while composing, so their text is cut after.
+elements.text.addEventListener('compositionend', () => {
+  const { value, selectionEnd } = elements.text;
+  if (countPostCodePoints(value) <= 255) return;
+  const before = fitPostInsertion('', value.slice(0, selectionEnd), value.slice(selectionEnd));
+  elements.text.value = before + value.slice(selectionEnd);
+  elements.text.setSelectionRange(before.length, before.length);
+  elements.text.dispatchEvent(new Event('input'));
+});
+
 elements.text.addEventListener('input', () => {
   const count = countPostCodePoints(elements.text.value);
   elements.characterCount.textContent = `${count} / 255 code points`;
   elements.characterCount.classList.toggle('over-limit', count > 255);
   elements.publish.disabled = count === 0 || count > 255;
+});
+
+// Ctrl+Enter (Command+Enter on macOS) publishes and Shift+Enter starts a line.
+// Enter alone publishes a single-line text and starts a line in a longer one.
+elements.text.addEventListener('keydown', (event) => {
+  // Enter also confirms text composed with an input method editor.
+  if (event.key !== 'Enter' || event.isComposing) return;
+  const forced = event.ctrlKey || event.metaKey;
+  if (!forced && (event.shiftKey || event.altKey || elements.text.value.includes('\n'))) return;
+  event.preventDefault();
+  if (!event.repeat && !elements.publish.disabled) elements.form.requestSubmit();
 });
 
 elements.form.addEventListener('submit', async (event) => {
