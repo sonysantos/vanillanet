@@ -697,7 +697,10 @@ responses for unknown request IDs. It searches only currently connected
 peers; if none are connected, it reports a miss immediately. Otherwise,
 it reports a miss after every queried peer responds negatively or the
 lookup timeout expires.
-`LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, and `SHARE_EVENT` carry the signed event. Posts,
+`LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, and `SHARE_EVENT` carry an event signed by
+the sender. A node answers `EVENT_REQUEST` for another author's event with
+`GOSSIP_EVENT`, which includes the author's public key, at the maximum hop
+count so that it is not forwarded. Posts,
 text, and events travel directly over the DataChannel and never through
 the signaling server. Duplicate IDs with identical records are ignored;
 conflicting records are rejected. WebRTC messages are limited to 64

@@ -678,6 +678,12 @@ function queueSyncRequests(nodeId, type, ids) {
   return syncRequestChain;
 }
 
+// The public key that verifies an author's records, if this node knows it.
+async function authorPublicKeyFor(nodeId) {
+  if (nodeId === identity.nodeId) return identity.publicKey;
+  return (await getPeerIdentity(database, nodeId))?.public_key;
+}
+
 async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (type === 'HELLO') {
     for (const message of announcementMessages(relayableAnnouncements(networkSettings.servers))) {
@@ -749,10 +755,9 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     for (const id of ids) {
       const record = await getPostRecord(database, id);
       if (record?.text !== null && record?.post) {
-        const author = record.post.payload.author;
-        const authorIdentity = author === identity.nodeId ? identity : await getPeerIdentity(database, author);
-        if (authorIdentity?.publicKey) {
-          const payload = { ...record, hop_count: MAX_GOSSIP_HOPS, public_key: authorIdentity.publicKey };
+        const authorPublicKey = await authorPublicKeyFor(record.post.payload.author);
+        if (authorPublicKey) {
+          const payload = { ...record, hop_count: MAX_GOSSIP_HOPS, public_key: authorPublicKey };
           if (requestId) payload.request_id = requestId;
           peerConnections.sendMessage(nodeId, 'POST_DATA', payload);
         } else if (requestId) {
@@ -765,7 +770,14 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   } else if (message.type === 'EVENT_REQUEST') {
     for (const id of ids) {
       const event = await getInteractionEvent(database, id);
-      if (event) {
+      if (event && event.payload.author !== identity.nodeId) {
+        // An event by another author travels with the key that verifies it.
+        // At the hop limit, the receiver keeps it without forwarding it.
+        const authorPublicKey = await authorPublicKeyFor(event.payload.author);
+        if (authorPublicKey) {
+          peerConnections.sendMessage(nodeId, 'GOSSIP_EVENT', { event, hop_count: MAX_GOSSIP_HOPS, public_key: authorPublicKey });
+        }
+      } else if (event) {
         const eventType = {
           like_event: 'LIKE_EVENT',
           flag_event: 'FLAG_EVENT',
