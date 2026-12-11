@@ -11,6 +11,22 @@ const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const SATURATION_COUNT = 100;
 const encoder = new TextEncoder();
 
+// Changes one weight, in whole percents, and moves the difference to the other
+// weights in order, so that the total stays 100. A raise takes from the first
+// other weights; a cut gives to the first one with room.
+export function balanceWeights(percents, index, value) {
+  const result = [...percents];
+  let rest = Math.max(0, Math.min(100, Math.round(value))) - result[index];
+  result[index] += rest;
+  for (let other = 0; other < result.length && rest !== 0; other += 1) {
+    if (other === index) continue;
+    const change = rest > 0 ? Math.min(rest, result[other]) : Math.max(rest, result[other] - 100);
+    result[other] -= change;
+    rest -= change;
+  }
+  return result;
+}
+
 // Bytes of a post for the storage limit: its signed record and its text.
 export function postSize(post, text = '') {
   return encoder.encode(JSON.stringify(post)).length + encoder.encode(text).length;

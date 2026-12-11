@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MAX_TEMPORARY_POSTS, planRetention, postSize, retentionScore } from '../src/retention.js';
+import { MAX_TEMPORARY_POSTS, balanceWeights, planRetention, postSize, retentionScore } from '../src/retention.js';
 
 const now = Date.UTC(2026, 11, 11);
 const day = 24 * 60 * 60 * 1000;
@@ -75,4 +75,15 @@ test('scores posts by the configured weights', () => {
   assert.equal(score({ positive: 100 }), score({ positive: 100_000 }), 'counts saturate');
   assert.equal(score({ flags: 5 }, { retentionFlagsWeight: 0 }), score({}));
   assert.equal(score({ createdAt: new Date(now + day).toISOString() }), 0, 'a future date earns no recency');
+});
+
+test('balances weights to keep a total of 100%', () => {
+  assert.deepEqual(balanceWeights([40, 25, 20, 15], 1, 35), [30, 35, 20, 15], 'a raise takes from the first');
+  assert.deepEqual(balanceWeights([10, 25, 50, 15], 2, 80), [0, 5, 80, 15], 'then from the next ones');
+  assert.deepEqual(balanceWeights([40, 25, 20, 15], 0, 30), [30, 35, 20, 15], 'a cut gives to the first other');
+  assert.deepEqual(balanceWeights([40, 25, 20, 15], 2, 0), [60, 25, 0, 15]);
+  assert.deepEqual(balanceWeights([90, 0, 0, 10], 3, 0), [100, 0, 0, 0]);
+  assert.deepEqual(balanceWeights([0, 100, 0, 0], 1, 0), [100, 0, 0, 0]);
+  assert.deepEqual(balanceWeights([40, 25, 20, 15], 3, 100), [0, 0, 0, 100]);
+  assert.deepEqual(balanceWeights([40, 25, 20, 15], 0, 140), [100, 0, 0, 0]);
 });

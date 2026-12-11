@@ -5,7 +5,7 @@ import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
-import { planRetention } from './retention.js';
+import { balanceWeights, planRetention } from './retention.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
@@ -28,6 +28,7 @@ import { PeerConnections } from './webrtc.js';
 import { MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, PEER_PROTOCOL_VERSION } from './peer-protocol.js';
 import {
   MAX_IGNORED_SERVERS,
+  RETENTION_WEIGHT_KEYS,
   addEvictedPostIds,
   clearEvictedPostIds,
   deleteReceivedPosts,
@@ -1377,6 +1378,9 @@ async function initialize() {
   }
 }
 
+// Slider positions of the retention weights, which always add up to 100.
+let retentionPercents = {};
+
 const nodeSettingControls = {
   maxConnections: ['max-connections', 'max-connections-value', (value) => String(value)],
   affinityShare: ['affinity-share', 'affinity-share-value', (value) => `${Math.round(value * 100)}%`],
@@ -1390,17 +1394,38 @@ const nodeSettingControls = {
   suppressRatio: ['suppress-ratio', 'suppress-ratio-value', (value) => Number(value).toFixed(1)],
 };
 
+// Settings stored as fractions are shown on sliders from 0 to 100.
+const PERCENT_SETTINGS = new Set(['affinityShare', ...RETENTION_WEIGHT_KEYS]);
+const sliderValue = (key, value) => (PERCENT_SETTINGS.has(key) ? Math.round(value * 100) : value);
+const settingValue = (key, value) => (PERCENT_SETTINGS.has(key) ? value / 100 : value);
+
+function showNodeSetting(key, sliderNumber) {
+  const [inputId, outputId, format] = nodeSettingControls[key];
+  document.querySelector(`#${inputId}`).value = String(sliderNumber);
+  document.querySelector(`#${outputId}`).value = format(settingValue(key, sliderNumber));
+}
+
 function applyNodeSettings(settings) {
-  for (const [key, [inputId, outputId, format]] of Object.entries(nodeSettingControls)) {
+  for (const [key, [inputId]] of Object.entries(nodeSettingControls)) {
     const input = document.querySelector(`#${inputId}`);
-    input.value = String(key === 'affinityShare' ? Math.round(settings[key] * 100) : settings[key]);
-    document.querySelector(`#${outputId}`).value = format(settings[key]);
+    showNodeSetting(key, sliderValue(key, settings[key]));
     input.oninput = () => {
       const value = Number(input.value);
-      document.querySelector(`#${outputId}`).value = format(key === 'affinityShare' ? value / 100 : value);
+      if (RETENTION_WEIGHT_KEYS.includes(key)) {
+        // Weights keep adding up to 100%, so moving one moves others.
+        const previous = RETENTION_WEIGHT_KEYS.map((weightKey) => retentionPercents[weightKey]);
+        const balanced = balanceWeights(previous, RETENTION_WEIGHT_KEYS.indexOf(key), value);
+        RETENTION_WEIGHT_KEYS.forEach((weightKey, index) => {
+          retentionPercents[weightKey] = balanced[index];
+          showNodeSetting(weightKey, balanced[index]);
+        });
+        return;
+      }
+      showNodeSetting(key, value);
       if (key === 'affinityShare') document.querySelector('#exploration-share-value').value = `${100 - value}%`;
     };
   }
+  retentionPercents = Object.fromEntries(RETENTION_WEIGHT_KEYS.map((key) => [key, sliderValue(key, settings[key])]));
   document.querySelector('#exploration-share-value').value = `${Math.round((1 - settings.affinityShare) * 100)}%`;
 }
 
@@ -1427,8 +1452,7 @@ document.addEventListener('keydown', (event) => {
 elements.saveNodeSettings.addEventListener('click', async () => {
   try {
     const values = Object.fromEntries(Object.entries(nodeSettingControls).map(([key, [inputId]]) => {
-      const raw = Number(document.querySelector(`#${inputId}`).value);
-      return [key, key === 'affinityShare' ? raw / 100 : raw];
+      return [key, settingValue(key, Number(document.querySelector(`#${inputId}`).value))];
     }));
     const { length } = (await planLocalRetention(values)).deleteIds;
     if (length > 0 && !window.confirm(`${length} temporary ${length === 1 ? 'post exceeds' : 'posts exceed'} the storage limit and will be permanently deleted from this device. Continue?`)) {

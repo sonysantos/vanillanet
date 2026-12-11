@@ -157,10 +157,16 @@ test('persists bounded local node preferences', async () => {
   try {
     const defaults = await getNodeSettings(database);
     assert.equal(defaults.affinityShare, 0.7);
-    const settings = { ...defaults, affinityShare: 0.8, maxConnections: 20, retentionAgeWeight: 0.5 };
+    const settings = { ...defaults, affinityShare: 0.8, maxConnections: 20, retentionAgeWeight: 0.5, retentionLikesWeight: 0.15 };
     assert.deepEqual(await saveNodeSettings(database, settings), settings);
     assert.deepEqual(await getNodeSettings(database), settings);
     await assert.rejects(saveNodeSettings(database, { ...settings, affinityShare: 1.1 }), /affinityShare/u);
+    await assert.rejects(saveNodeSettings(database, { ...settings, retentionFlagsWeight: 0 }), /100%/u);
+    // Weights saved by an earlier version, which all read as zero, are reset.
+    const zeroed = { key: 'node', ...settings, retentionAgeWeight: 0, retentionLikesWeight: 0, retentionRepliesWeight: 0, retentionFlagsWeight: 0 };
+    await new Promise((resolve) => { database.transaction('settings', 'readwrite').objectStore('settings').put(zeroed).onsuccess = resolve; });
+    assert.deepEqual(await getNodeSettings(database), { ...settings, ...Object.fromEntries(
+      ['retentionAgeWeight', 'retentionLikesWeight', 'retentionRepliesWeight', 'retentionFlagsWeight'].map((key) => [key, defaults[key]])) });
   } finally {
     database.close();
   }

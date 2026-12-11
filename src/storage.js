@@ -298,6 +298,10 @@ export async function saveNetworkSettings(database, settings) {
   return updateNetworkSettings(database, () => settings);
 }
 
+export const RETENTION_WEIGHT_KEYS = ['retentionAgeWeight', 'retentionLikesWeight', 'retentionRepliesWeight', 'retentionFlagsWeight'];
+
+const weightTotal = (settings) => RETENTION_WEIGHT_KEYS.reduce((total, key) => total + settings[key], 0);
+
 function validateNodeSettings(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
     Object.keys(settings).sort().join(',') !== Object.keys(DEFAULT_NODE_SETTINGS).sort().join(',')) {
@@ -321,6 +325,9 @@ function validateNodeSettings(settings) {
       throw new RangeError(`${key} must be between ${minimum} and ${maximum}.`);
     }
   }
+  if (Math.abs(weightTotal(settings) - 1) > 0.005) {
+    throw new RangeError('Retention score weights must add up to 100%.');
+  }
   return { ...settings };
 }
 
@@ -328,6 +335,10 @@ export async function getNodeSettings(database) {
   const record = await requestResult(database.transaction('settings').objectStore('settings').get('node'));
   if (!record) return { ...DEFAULT_NODE_SETTINGS };
   const { key: _key, ...settings } = record;
+  // Earlier versions could save weights that do not add up to 100%.
+  if (RETENTION_WEIGHT_KEYS.every((key) => typeof settings[key] === 'number') && Math.abs(weightTotal(settings) - 1) > 0.005) {
+    for (const key of RETENTION_WEIGHT_KEYS) settings[key] = DEFAULT_NODE_SETTINGS[key];
+  }
   return validateNodeSettings(settings);
 }
 
