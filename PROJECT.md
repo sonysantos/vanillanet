@@ -297,16 +297,20 @@ explicit and safe. The format must allow indexes to be rebuilt from
 records, avoiding reliance on serialized indexes as the sole source of
 truth.
 
-Encrypted backup version 2 includes the local identity, owned and
-received posts and text, signed interaction events, and peer public keys
-needed to verify those records. The importer continues to accept version
-1 backups. Import replaces the local identity, posts, text, events, and
-peer public keys with those in the backup, even when the backup belongs
+Encrypted backup version 3 includes the local identity, owned and
+received posts and text, signed interaction events, peer public keys
+needed to verify those records, the published interests, and the blocked
+words and nodes. These last two describe the node's owner, unlike node,
+network, and storage settings, which belong to each browser profile and
+stay out of backups. The importer continues to accept versions 1 and 2,
+which keep the current interests and blocks. Import replaces the local
+identity, posts, text, events, peer public keys, and, from version 3,
+interests and blocks with those in the backup, even when the backup belongs
 to a different node. All records are first decrypted and validated. The
 interface then warns the owner that current data will be replaced, warns
 again if the node identity would change, and asks for confirmation. The
 replacement is atomic: if it fails, local data is unchanged. Local
-settings are kept, and local blocks apply to the restored posts.
+settings are kept, and blocks apply to the restored posts.
 
 ## 7. Interests and filters
 
@@ -314,8 +318,16 @@ Each node may publish up to 10 keywords or phrases representing the
 owner's interests. They help find nodes with shared interests, but must
 not exclude connections with nodes that have different interests.
 
+The initial implementation normalizes interests like blocked words
+(compatibility forms, letter case, invisible characters, and spacing
+are ignored) and stores at most 10 of 64 UTF-16 code units. They are
+sent in the node's announcements, which are renewed within a minute of
+a change. Interests received from other nodes are compared after the
+same normalization.
+
 Each node may also keep a local list of blocked words or phrases. By
-default, this list is private and need not be disclosed.
+default, this list is private and need not be disclosed; it is included
+only in the owner's encrypted backups.
 
 The node should first receive metadata/catalogs and decide whether to
 request full text. Blocked words may be checked in metadata when
@@ -353,6 +365,19 @@ Affinity must not be the only criterion. Reserve some connections for
 exploring nodes with little or no affinity to avoid islands and
 homophily. An initial experimental split may be 70% affinity and 30%
 exploration, but it must be configurable and evaluated in practice.
+
+The initial implementation computes `J` from the interests in the
+announcements this node knows. When it opens a connection, it fills
+`round(maxConnections × affinityShare)` connections with the candidates
+of highest `J > 0` and the rest with random candidates without shared
+interests; neither part leaves a connection unused while the other has
+candidates. Every connected peer with `J > 0` counts toward the affinity
+part. A node without known interests is an exploration candidate. Only
+the lower `node_id` starts a connection (Section 18, Phase 2), and
+incoming connections are accepted while there is room, so affinity
+steers only connections this node starts. Existing connections are not
+replaced by better candidates. Availability, stability, and connection
+quality are not yet considered.
 
 Keep a small list of neighbor candidates in addition to active
 connections. When a connection fails, try known candidates and request
@@ -487,7 +512,7 @@ indication; actual availability must be tested.
 
 The initial `node_announce` record is a signed envelope whose payload
 contains exactly `node_id`, `public_key`, `protocol_version` (of the peer
-protocol), `interests` (empty until Phase 6), `server_ids` (the 1 to 8
+protocol), `interests` (the owner's normalized interests), `server_ids` (the 1 to 8
 signaling servers the node is connected to), `issued_at`, and
 `expires_at`. An unexpired announcement is the availability indication.
 It lasts one hour and is renewed halfway through or when the servers
@@ -672,7 +697,8 @@ Suggested initial types:
 -   `CLEAR_EVENT`: clears the author's current like/flag choice.
 -   `SHARE_EVENT`: share event.
 -   `FLAG_EVENT`: flag event.
--   `INTERESTS`: interests published by the node.
+-   `INTERESTS`: interests published by the node. The initial
+    implementation sends them in node announcements instead.
 -   `PING` / `PONG`: activity check.
 -   `GOODBYE`: voluntary connection shutdown.
 
@@ -832,8 +858,8 @@ minimum flags 0--1000; moderation ratios 0--5; and retention weights
 0--100 percent per factor. These bounds are local interface limits, not
 protocol constraints. Settings are stored in IndexedDB and are not
 included in encrypted backups. Phase 4 enforces the configured
-connection limit. Affinity and exploration preferences remain stored
-for later use because nodes do not yet publish interests. Moderation
+connection limit, and Phase 6 uses the affinity share to choose
+neighbors (Section 8). Moderation
 settings are enforced (Section 12), as are retention settings
 (Section 5.2).
 
@@ -1069,10 +1095,10 @@ through protocol versioning.
     these fixed parameters, authenticates/decrypts before parsing, checks
     signatures and content IDs, and, once the owner confirms, replaces
     all local identity and content data atomically (Section 5.3). Export
-    version 2 includes owned and
-    received posts, their text, signed interaction history, and peer
-    public keys needed to verify received records. Version 1 remains
-    importable.
+    version 3 includes owned and
+    received posts, their text, signed interaction history, peer
+    public keys needed to verify received records, interests, and
+    blocks. Versions 1 and 2 remain importable.
 -   **Concurrent like/flag updates:** use a per-author/per-target
     revision number; highest revision wins, with lexicographically
     greatest event ID as deterministic tie-breaker. Keep superseded

@@ -6,6 +6,7 @@ import { contentIdForText, normalizePostText, validateOwnPost, validatePost } fr
 import { MAX_KNOWN_SERVERS, isRelayableAnnouncement, isServerId, normalizeSignalingEndpoint } from './discovery.js';
 import { validateInteractionEvent } from './events.js';
 import { MAX_BLOCKED_AUTHORS, normalizeBlockedWords } from './moderation.js';
+import { normalizeInterests } from './affinity.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
@@ -362,6 +363,27 @@ function validateModerationSettings(settings) {
   return { blockedWords: normalizeBlockedWords(settings.blockedWords), blockedAuthors };
 }
 
+function validateInterests(interests) {
+  if (!Array.isArray(interests) || !interests.every((interest) => typeof interest === 'string')) {
+    throw new TypeError('Interests are invalid.');
+  }
+  return normalizeInterests(interests);
+}
+
+// Interests are public: they go into this node's announcements.
+export async function getInterests(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('interests'));
+  return record ? validateInterests(record.interests) : [];
+}
+
+export async function saveInterests(database, interests) {
+  const validated = validateInterests(interests);
+  await transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    transaction.objectStore('settings').put({ key: 'interests', interests: validated });
+  });
+  return validated;
+}
+
 export async function getModerationSettings(database) {
   const record = await requestResult(database.transaction('settings').objectStore('settings').get('moderation'));
   if (!record) return { blockedWords: [], blockedAuthors: [] };
@@ -594,22 +616,27 @@ export async function getAllPostContents(database) {
 export async function exportLocalBackup(database, passphrase) {
   const identity = await getLocalIdentity(database);
   if (!identity) throw new Error('Create a node identity before exporting a backup.');
-  const [posts, localContents, remoteContents, events, peerIdentities] = await Promise.all([
+  const [posts, localContents, remoteContents, events, peerIdentities, interests, moderation] = await Promise.all([
     listAllPosts(database),
     requestResult(database.transaction('contents').objectStore('contents').getAll()),
     requestResult(database.transaction('received-contents').objectStore('received-contents').getAll()),
     listInteractionEvents(database),
     listPeerIdentities(database),
+    getInterests(database),
+    getModerationSettings(database),
   ]);
   const contentById = new Map([...localContents, ...remoteContents].map((content) => [content.content_id, content]));
   return encryptBackup({
     format: 'vanilla-local-data',
-    version: 2,
+    version: 3,
     identity,
     posts,
     contents: [...contentById.values()],
     events,
     peer_identities: peerIdentities,
+    // The owner's public interests and private blocks; device settings stay out.
+    interests,
+    moderation: { blocked_words: moderation.blockedWords, blocked_authors: moderation.blockedAuthors },
   }, passphrase);
 }
 
@@ -625,21 +652,22 @@ function assertExactKeys(value, expected, label) {
 }
 
 function validateBackupData(data) {
-  const keys = data?.version === 1
-    ? ['format', 'version', 'identity', 'posts', 'contents']
-    : ['format', 'version', 'identity', 'posts', 'contents', 'events', 'peer_identities'];
+  const keys = ['format', 'version', 'identity', 'posts', 'contents'];
+  if (data?.version >= 2) keys.push('events', 'peer_identities');
+  if (data?.version === 3) keys.push('interests', 'moderation');
   assertExactKeys(data, keys, 'Backup data');
-  if (data.format !== 'vanilla-local-data' || ![1, 2].includes(data.version) || !Array.isArray(data.posts) ||
-    !Array.isArray(data.contents) || (data.version === 2 && (!Array.isArray(data.events) || !Array.isArray(data.peer_identities)))) {
+  if (data.format !== 'vanilla-local-data' || ![1, 2, 3].includes(data.version) || !Array.isArray(data.posts) ||
+    !Array.isArray(data.contents) || (data.version >= 2 && (!Array.isArray(data.events) || !Array.isArray(data.peer_identities)))) {
     throw new TypeError('Backup data format is not supported.');
   }
+  if (data.version === 3) assertExactKeys(data.moderation, ['blocked_words', 'blocked_authors'], 'Backup moderation');
   assertExactKeys(data.identity, ['nodeId', 'publicKey', 'privateSeed'], 'Backup identity');
 }
 
 async function validateBackupRecords(data) {
   validateBackupData(data);
   if (data.posts.length > 10_000 || data.contents.length > 10_000 ||
-    (data.version === 2 && (data.events.length > 10_000 || data.peer_identities.length > 10_000))) {
+    (data.version >= 2 && (data.events.length > 10_000 || data.peer_identities.length > 10_000))) {
     throw new RangeError('Backup may contain at most 10,000 posts and content records.');
   }
   const identity = await identityFromSeed(data.identity.privateSeed);
@@ -648,7 +676,7 @@ async function validateBackupRecords(data) {
   }
 
   const publicKeyByNodeId = new Map([[identity.nodeId, identity.publicKey]]);
-  if (data.version === 2) {
+  if (data.version >= 2) {
     for (const peerIdentity of data.peer_identities) {
       assertExactKeys(peerIdentity, ['node_id', 'public_key'], 'Backup peer identity');
       if (await deriveNodeId(peerIdentity.public_key) !== peerIdentity.node_id ||
@@ -721,14 +749,19 @@ function sameJsonValue(left, right) {
 export async function readLocalBackup(serialized, passphrase) {
   const data = await decryptBackup(serialized, passphrase);
   const { identity } = await validateBackupRecords(data);
-  // Version 1 backups contain no events or peer identities.
+  // Version 1 backups contain no events or peer identities, and versions 1 and
+  // 2 no interests or moderation, so a restore keeps the current ones.
   const { posts, contents, events = [], peer_identities: peerIdentities = [] } = data;
-  return { identity, posts, contents, events, peerIdentities };
+  const interests = data.version === 3 ? validateInterests(data.interests) : null;
+  const moderation = data.version === 3
+    ? validateModerationSettings({ blockedWords: data.moderation.blocked_words, blockedAuthors: data.moderation.blocked_authors })
+    : null;
+  return { identity, posts, contents, events, peerIdentities, interests, moderation };
 }
 
 // Replaces the identity, posts, and events with those of a backup returned by
 // readLocalBackup(). Settings are kept. If anything fails, nothing changes.
-export function replaceLocalData(database, { identity, posts, contents, events, peerIdentities }) {
+export function replaceLocalData(database, { identity, posts, contents, events, peerIdentities, interests = null, moderation = null }) {
   const isOwn = (post) => post.payload.author === identity.nodeId;
   const contentIds = (list) => new Set(list.map((post) => post.payload.content_id));
   const ownPosts = posts.filter(isOwn);
@@ -744,11 +777,14 @@ export function replaceLocalData(database, { identity, posts, contents, events, 
     events,
     'peer-identities': peerIdentities,
   };
-  return transactionResult(database, Object.keys(records), 'readwrite', (transaction) => {
+  return transactionResult(database, [...Object.keys(records), 'settings'], 'readwrite', (transaction) => {
     for (const [name, values] of Object.entries(records)) {
       const store = transaction.objectStore(name);
       store.clear();
       for (const value of values) store.put(value);
     }
+    const settings = transaction.objectStore('settings');
+    if (interests) settings.put({ key: 'interests', interests });
+    if (moderation) settings.put({ key: 'moderation', ...moderation });
   });
 }

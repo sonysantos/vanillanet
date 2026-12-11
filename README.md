@@ -87,8 +87,10 @@ The identity and posts remain in each browser's IndexedDB. Signed posts
 and interaction events are sent directly to connected peers; the
 signaling server sees SDP and ICE connection metadata, not post content.
 Use **Backup and restore** to download an encrypted copy or restore one.
-Restoring replaces the identity and all posts in this browser, after a
-confirmation, so back up the current data first if you want to keep it.
+Backups also contain your interests and blocks, but not the settings of
+this browser. Restoring replaces the identity, all posts, interests, and
+blocks in this browser, after a confirmation, so back up the current
+data first if you want to keep it.
 Clearing the browser's site data can permanently remove the identity,
 so keep the backup file and its passphrase safe.
 
@@ -198,6 +200,14 @@ decision.
 Users should be able to export and import a local copy of their data.
 Browser storage can still be cleared by the user or browser, so exports
 and backups remain important.
+
+## Interests
+
+In the Interests panel, a node owner can publish up to 10 words or
+phrases. They are public: they travel in the node's announcements. Most
+new connections go to nodes with shared interests, and the rest, set by
+the exploration share in Node settings, to other nodes, so that nodes
+with different interests stay connected.
 
 ## Local moderation
 

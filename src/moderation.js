@@ -8,13 +8,13 @@ export const REDUCED_PROPAGATION_SHARE = 0.5;
 
 // Compatibility forms, letter case, invisible characters, and spacing do not
 // distinguish blocked words. Accents do.
-function comparable(text) {
+export function comparableText(text) {
   return text.normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu, '').replace(/\s+/gu, ' ').trim();
 }
 
 // Turns owner input into a list of unique words or phrases.
 export function normalizeBlockedWords(words) {
-  const normalized = [...new Set(words.map(comparable).filter(Boolean))];
+  const normalized = [...new Set(words.map(comparableText).filter(Boolean))];
   if (normalized.length > MAX_BLOCKED_WORDS) throw new RangeError(`At most ${MAX_BLOCKED_WORDS} words or phrases may be blocked.`);
   if (normalized.some((word) => Array.from(word).length > MAX_BLOCKED_WORD_LENGTH)) {
     throw new RangeError(`Blocked words may have at most ${MAX_BLOCKED_WORD_LENGTH} characters.`);
@@ -41,7 +41,7 @@ export function isBlockedPost(post, text, { blockedWords, blockedAuthors }, loca
   if (author === localNodeId) return false;
   if (blockedAuthors.includes(author)) return true;
   if (typeof text !== 'string' || blockedWords.length === 0) return false;
-  const searchable = comparable(text);
+  const searchable = comparableText(text);
   return blockedWords.some((word) => containsWord(searchable, word));
 }
 

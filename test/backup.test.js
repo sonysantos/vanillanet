@@ -23,6 +23,10 @@ import {
   saveNodeSettings,
   readLocalBackup,
   replaceLocalData,
+  getInterests,
+  saveInterests,
+  getModerationSettings,
+  saveModerationSettings,
 } from '../src/storage.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
@@ -91,7 +95,7 @@ test('exports and restores identity, signed posts, and content idempotently', as
   }
 });
 
-test('version 2 backup restores received posts and signed interaction history', async () => {
+test('backup restores received posts and signed interaction history', async () => {
   const source = await createTestDatabase();
   const destination = await createTestDatabase();
   try {
@@ -116,7 +120,7 @@ test('version 2 backup restores received posts and signed interaction history', 
 
     const serialized = await exportLocalBackup(source.database, passphrase);
     const backup = await decryptBackup(serialized, passphrase);
-    assert.equal(backup.version, 2);
+    assert.equal(backup.version, 3);
     await restore(destination.database, serialized, passphrase);
     assert.equal((await listAllPosts(destination.database)).length, 2);
     assert.equal((await getLocalIdentity(destination.database)).nodeId, owner.nodeId);
@@ -237,6 +241,36 @@ test('does not import records with invalid signatures', async () => {
     );
     assert.equal(await getLocalIdentity(destination.database), null);
     assert.deepEqual(await listOwnPosts(destination.database), []);
+  } finally {
+    source.database.close();
+    destination.database.close();
+  }
+});
+
+test('backups carry interests and blocks, which a restore replaces', async () => {
+  const source = await createTestDatabase();
+  const destination = await createTestDatabase();
+  try {
+    const owner = await identityFromSeed(seed);
+    const blocked = await identityFromSeed(Uint8Array.from(seed, (byte) => byte + 3));
+    await saveLocalIdentity(source.database, owner);
+    await saveInterests(source.database, ['Free software', 'music']);
+    await saveModerationSettings(source.database, { blockedWords: ['spam'], blockedAuthors: [blocked.nodeId] });
+    const serialized = await exportLocalBackup(source.database, passphrase);
+
+    await saveInterests(destination.database, ['cooking']);
+    await saveModerationSettings(destination.database, { blockedWords: ['other'], blockedAuthors: [] });
+    await restore(destination.database, serialized, passphrase);
+    assert.deepEqual(await getInterests(destination.database), ['free software', 'music']);
+    assert.deepEqual(await getModerationSettings(destination.database), { blockedWords: ['spam'], blockedAuthors: [blocked.nodeId] });
+
+    // Older backups have neither, so the current ones stay.
+    const { version: _version, interests: _interests, moderation: _moderation, ...older } = await decryptBackup(serialized, passphrase);
+    await restore(source.database, await encryptBackup({ ...older, version: 2 }, passphrase), passphrase);
+    assert.deepEqual(await getInterests(source.database), ['free software', 'music']);
+
+    const tampered = { ...await decryptBackup(serialized, passphrase), interests: Array(11).fill('x').map((x, n) => x + n) };
+    await assert.rejects(readLocalBackup(await encryptBackup(tampered, passphrase), passphrase), /10 interests/);
   } finally {
     source.database.close();
     destination.database.close();

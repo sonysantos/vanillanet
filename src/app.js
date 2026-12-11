@@ -6,6 +6,7 @@ import { groupConversations, postWithReplies } from './conversations.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
+import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
@@ -32,6 +33,8 @@ import {
   addEvictedPostIds,
   clearEvictedPostIds,
   deleteReceivedPosts,
+  getInterests,
+  saveInterests,
   getEvictedPostIds,
   getLocalIdentity,
   getAllPostContents,
@@ -89,6 +92,9 @@ const elements = {
   signalingStatus: document.querySelector('#signaling-status'),
   moderationForm: document.querySelector('#moderation-form'),
   blockedWords: document.querySelector('#blocked-words'),
+  interestsForm: document.querySelector('#interests-form'),
+  interests: document.querySelector('#interests'),
+  interestsStatus: document.querySelector('#interests-status'),
   blockedAuthors: document.querySelector('#blocked-authors'),
   moderationStatus: document.querySelector('#moderation-status'),
   nodeIdenticon: document.querySelector('#node-identicon'),
@@ -125,6 +131,8 @@ let networkGeneration = 0;
 let networkSettings;
 let nodeSettings;
 let moderationSettings = { blockedWords: [], blockedAuthors: [] };
+// Published in this node's announcements.
+let ownInterests = [];
 let replyTargetId = null;
 let syncRequestChain = Promise.resolve();
 let catalogSendChain = Promise.resolve();
@@ -228,8 +236,15 @@ function shortNodeId(nodeId) {
   return `${hash.slice(0, 8)}…${hash.slice(-8)}`;
 }
 
+// Interests that other nodes published in their announcements.
+function knownInterests() {
+  const byNode = new Map((nodeDirectory?.list() ?? []).map(({ payload }) => [payload.node_id, payload.interests]));
+  return (nodeId) => byNode.get(nodeId);
+}
+
 function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
   elements.availableNodes.replaceChildren();
+  const interestsOf = knownInterests();
   for (const nodeId of nodeIds) {
     const item = document.createElement('li');
     const label = document.createElement('code');
@@ -253,7 +268,13 @@ function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
         button.disabled = false;
       }
     });
-    item.append(label, button);
+    const theirs = interestsOf(nodeId);
+    const shared = theirs ? sharedInterests(ownInterests, theirs) : [];
+    const note = document.createElement('span');
+    note.className = 'peer-status';
+    note.textContent = shared.length > 0 ? `${shared.length} shared ${shared.length === 1 ? 'interest' : 'interests'}` : '';
+    note.title = theirs ? `Interests: ${theirs.join(', ') || 'none'}` : 'Interests not announced yet';
+    item.append(label, note, button);
     elements.availableNodes.append(item);
   }
 }
@@ -321,7 +342,14 @@ function maybeConnectToPeer() {
   const candidates = [...signaling.nodes]
     .filter((nodeId) => identity.nodeId < nodeId && !peerConnections.peers.has(nodeId))
     .sort();
-  const candidate = candidates.find((nodeId) => (peerRetryAfter.get(nodeId) ?? 0) <= now);
+  const candidate = chooseCandidate({
+    candidates: candidates.filter((nodeId) => (peerRetryAfter.get(nodeId) ?? 0) <= now),
+    peers: [...peerConnections.peers.keys()],
+    interestsOf: knownInterests(),
+    ownInterests,
+    affinityShare: nodeSettings.affinityShare,
+    maxConnections: peerConnections.maxConnections,
+  });
   if (!candidate) {
     const nextRetry = candidates.reduce((earliest, nodeId) => Math.min(earliest, peerRetryAfter.get(nodeId) ?? Infinity), Infinity);
     if (Number.isFinite(nextRetry)) schedulePeerRetry(Math.max(250, nextRetry - now));
@@ -449,7 +477,8 @@ async function announceSelf() {
   if (serverIds.length === 0 || announcementPending) return;
   if (ownAnnouncement) {
     const { payload } = ownAnnouncement;
-    const unchanged = payload.server_ids.join() === serverIds.join();
+    const unchanged = payload.server_ids.join() === serverIds.join() &&
+      JSON.stringify(payload.interests) === JSON.stringify(ownInterests);
     const interval = unchanged ? NODE_ANNOUNCEMENT_LIFETIME_MS / 2 : MIN_NODE_ANNOUNCEMENT_INTERVAL_MS;
     const remaining = Date.parse(payload.issued_at) + interval - Date.now();
     if (remaining > 0) {
@@ -460,7 +489,7 @@ async function announceSelf() {
   announcementPending = true;
   const activeSignaling = signaling;
   try {
-    const announcement = await createNodeAnnouncement(identity, { serverIds, protocolVersion: PEER_PROTOCOL_VERSION });
+    const announcement = await createNodeAnnouncement(identity, { serverIds, protocolVersion: PEER_PROTOCOL_VERSION, interests: ownInterests });
     if (signaling === activeSignaling) {
       ownAnnouncement = announcement;
       broadcastNodes([announcement]);
@@ -486,6 +515,7 @@ async function receiveNodeList(nodeId, announcements) {
   }
   if (accepted.length === 0) return;
   renderKnownNodes();
+  renderNetworkNodes();
   broadcastNodes(accepted, { excludeNodeId: nodeId });
 }
 
@@ -690,6 +720,10 @@ function scheduleRetention() {
     retentionTimer = null;
     void applyRetention();
   }, RETENTION_DELAY_MS);
+}
+
+function renderInterests() {
+  elements.interests.value = ownInterests.join('\n');
 }
 
 function renderModeration() {
@@ -970,6 +1004,8 @@ function attachPeerHandlers(activePeerConnections) {
 const NETWORK_LOCK = 'vanilla-node-network';
 let networkLock = 'none';
 let networkWanted = false;
+// Whether this tab told the owner that it waits for another tab.
+let waitingReported = false;
 
 function startNetwork() {
   networkWanted = true;
@@ -983,7 +1019,7 @@ function startNetwork() {
       networkLock = 'held';
       if (networkWanted) {
         startNetworkNow();
-        report('The other tab closed, so this tab now connects this node.');
+        if (waitingReported) report('The other tab closed, so this tab now connects this node.');
       }
       return new Promise(() => {});
     });
@@ -993,6 +1029,7 @@ function startNetwork() {
       const message = 'This node is already connected in another tab of this browser. It will connect here when that tab closes.';
       elements.signalingStatus.textContent = message;
       report(message);
+      waitingReported = true;
     }
   }, 300);
 }
@@ -1352,6 +1389,8 @@ async function initialize() {
     applyNodeSettings(nodeSettings);
     moderationSettings = await getModerationSettings(database);
     renderModeration();
+    ownInterests = await getInterests(database);
+    renderInterests();
     await deleteBlockedPosts();
     evictedPostIds = new Set(await getEvictedPostIds(database));
     scheduleRetention();
@@ -1488,6 +1527,19 @@ elements.moderationForm.addEventListener('submit', async (event) => {
   }
 });
 
+elements.interestsForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    ownInterests = await saveInterests(database, elements.interests.value.split('\n'));
+    renderInterests();
+    renderNetworkNodes();
+    void announceSelf();
+    elements.interestsStatus.textContent = 'Interests saved. Neighbors learn about them within a minute.';
+  } catch (error) {
+    elements.interestsStatus.textContent = error.message || 'Could not save the interests.';
+  }
+});
+
 elements.createIdentity.addEventListener('click', async () => {
   elements.createIdentity.disabled = true;
   try {
@@ -1613,7 +1665,9 @@ async function confirmRestore(backup) {
   const lines = [];
   if (current) {
     lines.push(
-      'All data on this device will be replaced by the backup. Posts and interactions that are not in the backup will be permanently deleted.',
+      backup.interests
+        ? 'All data on this device will be replaced by the backup, including interests and blocks. Posts and interactions that are not in the backup will be permanently deleted.'
+        : 'All data on this device will be replaced by the backup. Posts and interactions that are not in the backup will be permanently deleted. This older backup has no interests or blocks, so the current ones stay.',
       `On this device: ${describe(current.nodeId, (await listAllPosts(database)).length)}`,
       `In the backup: ${describe(backup.identity.nodeId, backup.posts.length)}`,
     );
@@ -1651,6 +1705,10 @@ elements.importForm.addEventListener('submit', async (event) => {
     seenGossipHops.clear();
     discardedPostIds.clear();
     identity = await getLocalIdentity(database);
+    moderationSettings = await getModerationSettings(database);
+    ownInterests = await getInterests(database);
+    renderModeration();
+    renderInterests();
     await deleteBlockedPosts();
     showNode();
     showNodeRoute();

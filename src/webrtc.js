@@ -42,7 +42,7 @@ export function dtlsFingerprint(sdp) {
 function iceFailureReason({ remoteCandidates, hiddenRemoteCandidates }) {
   if (remoteCandidates === 0) return 'No network address was received from this node.';
   if (remoteCandidates === hiddenRemoteCandidates) {
-    return 'No network path to this node: its browser hides its local address (mDNS), and that name was not reachable.';
+    return 'No network path to this node. Its browser hides its local address (mDNS); the name may not resolve here, or a firewall or browser extension may block the connection.';
   }
   return 'No network path to this node was found.';
 }
