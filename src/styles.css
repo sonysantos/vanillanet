@@ -121,6 +121,12 @@ textarea::placeholder { color: #a1a398; }
 .empty-mark { color: #90a083; font-size: 22px; }
 .post-list { display: grid; gap: 11px; margin: 15px 0 0; padding: 0; list-style: none; }
 .post-card { padding: 17px 19px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.post + .post { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.post-level-1, .post-level-2, .post-level-3 { --reply-indent: 22px; padding-left: 14px; border-left: 2px solid #cfdac6; }
+.post-level-1 { margin-left: calc(var(--reply-indent) * 1); }
+.post-level-2 { margin-left: calc(var(--reply-indent) * 2); }
+.post-level-3 { margin-left: calc(var(--reply-indent) * 3); }
+.reply-link { display: inline-block; margin-top: 10px; color: var(--muted); font-size: 11px; }
 .post-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .post-meta { color: var(--muted); font-size: 10px; }
 .post-meta > a { color: inherit; text-decoration: none; }
@@ -173,6 +179,7 @@ a.post-author:hover .signed-label { text-decoration: underline; }
   .node-identicon svg { flex: 0 0 auto; width: 96px; height: 96px; }
   .node-identicon code { font-size: 10px; }
   .panel { padding: 19px 17px; }
+  .post-level-1, .post-level-2, .post-level-3 { --reply-indent: 10px; padding-left: 10px; }
   .composer-footer { align-items: flex-end; }
   .composer-footer .button { max-width: 58%; text-align: center; }
   .backup-controls { flex-direction: column; }

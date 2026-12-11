@@ -2,6 +2,7 @@ import { createIdentity, deriveNodeId, signEnvelope } from './identity.js';
 import { createPost, countPostCodePoints, fitPostInsertion, normalizePostText, validatePost } from './posts.js';
 import { createIdenticon } from './identicon.js';
 import { createIcon } from './icons.js';
+import { groupConversations, postWithReplies } from './conversations.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
@@ -165,6 +166,8 @@ const pendingPostLookups = new Map();
 // Progress of the search for the post of a /posts/{id} page: null when there
 // is nothing to report, 'searching', or 'missing'.
 let postSearch = null;
+// Deeper replies keep the indent of this level.
+const MAX_REPLY_INDENT = 3;
 const FIRST_PEER_WAIT_MS = 15_000;
 
 function shouldForwardGossip(id, hopCount) {
@@ -928,7 +931,7 @@ async function renderPosts() {
     if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
   }
   let visiblePosts = posts;
-  if (routePostId !== null) visiblePosts = posts.filter((post) => post.payload.post_id === routePostId);
+  if (routePostId !== null) visiblePosts = postWithReplies(posts, routePostId).map(({ post }) => post);
   else if (routeNodeId !== null) visiblePosts = posts.filter((post) => post.payload.author === routeNodeId);
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
@@ -951,92 +954,105 @@ async function renderPosts() {
     elements.postList.hidden = false;
   }
 
-  for (const post of visiblePosts) {
-    const item = document.createElement('li');
-    item.className = 'post-card';
+  for (const conversation of groupConversations(visiblePosts)) {
+    const card = document.createElement('li');
+    card.className = 'post-card';
+    for (const { post, level } of conversation) {
+      const item = document.createElement('article');
+      item.className = `post post-level-${Math.min(level, MAX_REPLY_INDENT)}`;
 
-    const meta = document.createElement('div');
-    meta.className = 'post-meta';
-    const timestamp = document.createElement('time');
-    timestamp.dateTime = post.payload.created_at;
-    timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
-    const postLink = document.createElement('a');
-    postLink.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
-    postLink.title = 'Open this post';
-    postLink.append(timestamp);
-    const author = document.createElement('span');
-    author.className = 'post-author';
-    const signed = document.createElement('span');
-    signed.className = 'signed-label';
-    signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
-    const authorLink = document.createElement('a');
-    authorLink.className = 'post-author';
-    authorLink.href = `/nodes/${post.payload.author}`;
-    authorLink.title = `Show posts from ${post.payload.author}`;
-    authorLink.append(createIdenticon(post.payload.author), signed);
-    author.append(authorLink);
-    if (post.payload.author !== identity.nodeId) {
-      const block = document.createElement('button');
-      block.className = 'block-node';
-      block.type = 'button';
-      block.title = 'Block node';
-      block.setAttribute('aria-label', `Block node ${shortNodeId(post.payload.author)}`);
-      block.append(createIcon('block'));
-      block.addEventListener('click', () => void blockAuthor(post.payload.author));
-      author.append(block);
+      const meta = document.createElement('div');
+      meta.className = 'post-meta';
+      const timestamp = document.createElement('time');
+      timestamp.dateTime = post.payload.created_at;
+      timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
+      const postLink = document.createElement('a');
+      postLink.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
+      postLink.title = 'Open this post';
+      postLink.append(timestamp);
+      const author = document.createElement('span');
+      author.className = 'post-author';
+      const signed = document.createElement('span');
+      signed.className = 'signed-label';
+      signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
+      const authorLink = document.createElement('a');
+      authorLink.className = 'post-author';
+      authorLink.href = `/nodes/${post.payload.author}`;
+      authorLink.title = `Show posts from ${post.payload.author}`;
+      authorLink.append(createIdenticon(post.payload.author), signed);
+      author.append(authorLink);
+      if (post.payload.author !== identity.nodeId) {
+        const block = document.createElement('button');
+        block.className = 'block-node';
+        block.type = 'button';
+        block.title = 'Block node';
+        block.setAttribute('aria-label', `Block node ${shortNodeId(post.payload.author)}`);
+        block.append(createIcon('block'));
+        block.addEventListener('click', () => void blockAuthor(post.payload.author));
+        author.append(block);
+      }
+      meta.append(postLink, author);
+
+      const body = document.createElement('p');
+      body.className = 'post-body';
+      body.textContent = contents.get(post.payload.content_id) ?? '[Post text is unavailable]';
+
+      const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, shares: 0, flags: 0 };
+      const replyCount = repliesByPost.get(post.payload.post_id) ?? 0;
+      const localEvent = active.find((event) => event.payload.author === identity.nodeId &&
+        event.payload.target_post_id === post.payload.post_id &&
+        (event.type === 'like_event' || event.type === 'flag_event'));
+      const actions = document.createElement('div');
+      actions.className = 'post-actions';
+      const like = document.createElement('button');
+      like.className = 'button button-quiet button-small';
+      like.type = 'button';
+      const ownLike = localEvent?.type === 'like_event';
+      setActionContent(like, 'like', 'Like', counts.likes);
+      like.classList.toggle('is-own-interaction', ownLike);
+      like.setAttribute('aria-pressed', String(ownLike));
+      like.addEventListener('click', () => void setInteraction(post.payload.post_id, 'like'));
+      const flag = document.createElement('button');
+      flag.className = 'button button-quiet button-small';
+      flag.type = 'button';
+      const ownFlag = localEvent?.type === 'flag_event';
+      setActionContent(flag, 'flag', 'Flag as inappropriate', counts.flags);
+      flag.classList.toggle('is-own-interaction', ownFlag);
+      flag.setAttribute('aria-pressed', String(ownFlag));
+      flag.addEventListener('click', () => void setInteraction(post.payload.post_id, 'flag'));
+      const reply = document.createElement('button');
+      reply.className = 'button button-quiet button-small';
+      reply.type = 'button';
+      setActionContent(reply, 'reply', 'Reply', replyCount);
+      reply.addEventListener('click', () => beginReply(post));
+      const shareControl = document.createElement('span');
+      shareControl.className = 'share-control';
+      const share = document.createElement('button');
+      share.className = 'button button-quiet button-small';
+      share.type = 'button';
+      setActionContent(share, 'share', 'Copy link to share', counts.shares ?? 0);
+      share.dataset.sharePostId = post.payload.post_id;
+      share.addEventListener('click', () => void sharePost(post.payload.post_id));
+      const shareTip = document.createElement('span');
+      shareTip.className = 'share-tip';
+      shareTip.setAttribute('role', 'status');
+      shareTip.textContent = 'Post link copied.';
+      shareTip.hidden = true;
+      shareControl.append(share, shareTip);
+      actions.append(like, flag, reply, shareControl);
+
+      item.append(meta);
+      if (level === 0 && post.payload.answer_to) {
+        const context = document.createElement('a');
+        context.className = 'reply-link';
+        context.href = `/posts/${encodeURIComponent(post.payload.answer_to)}`;
+        context.textContent = 'In reply to another post';
+        item.append(context);
+      }
+      item.append(body, actions);
+      card.append(item);
     }
-    meta.append(postLink, author);
-
-    const body = document.createElement('p');
-    body.className = 'post-body';
-    body.textContent = contents.get(post.payload.content_id) ?? '[Post text is unavailable]';
-
-    const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, shares: 0, flags: 0 };
-    const replyCount = repliesByPost.get(post.payload.post_id) ?? 0;
-    const localEvent = active.find((event) => event.payload.author === identity.nodeId &&
-      event.payload.target_post_id === post.payload.post_id &&
-      (event.type === 'like_event' || event.type === 'flag_event'));
-    const actions = document.createElement('div');
-    actions.className = 'post-actions';
-    const like = document.createElement('button');
-    like.className = 'button button-quiet button-small';
-    like.type = 'button';
-    const ownLike = localEvent?.type === 'like_event';
-    setActionContent(like, 'like', 'Like', counts.likes);
-    like.classList.toggle('is-own-interaction', ownLike);
-    like.setAttribute('aria-pressed', String(ownLike));
-    like.addEventListener('click', () => void setInteraction(post.payload.post_id, 'like'));
-    const flag = document.createElement('button');
-    flag.className = 'button button-quiet button-small';
-    flag.type = 'button';
-    const ownFlag = localEvent?.type === 'flag_event';
-    setActionContent(flag, 'flag', 'Flag as inappropriate', counts.flags);
-    flag.classList.toggle('is-own-interaction', ownFlag);
-    flag.setAttribute('aria-pressed', String(ownFlag));
-    flag.addEventListener('click', () => void setInteraction(post.payload.post_id, 'flag'));
-    const reply = document.createElement('button');
-    reply.className = 'button button-quiet button-small';
-    reply.type = 'button';
-    setActionContent(reply, 'reply', 'Reply', replyCount);
-    reply.addEventListener('click', () => beginReply(post));
-    const shareControl = document.createElement('span');
-    shareControl.className = 'share-control';
-    const share = document.createElement('button');
-    share.className = 'button button-quiet button-small';
-    share.type = 'button';
-    setActionContent(share, 'share', 'Copy link to share', counts.shares ?? 0);
-    share.dataset.sharePostId = post.payload.post_id;
-    share.addEventListener('click', () => void sharePost(post.payload.post_id));
-    const shareTip = document.createElement('span');
-    shareTip.className = 'share-tip';
-    shareTip.setAttribute('role', 'status');
-    shareTip.textContent = 'Post link copied.';
-    shareTip.hidden = true;
-    shareControl.append(share, shareTip);
-    actions.append(like, flag, reply, shareControl);
-
-    item.append(meta, body, actions);
-    elements.postList.append(item);
+    elements.postList.append(card);
   }
 }
 
