@@ -19,9 +19,20 @@ control its content.
 > signaling server, and establish a WebRTC DataChannel with another
 > browser. Connected nodes exchange missing post history and signed
 > like/share/flag events directly over that channel. Replies are first-class
-> signed posts. Multi-peer connections, catalog-based replication, and
-> bounded gossip are implemented; interest-based selection, moderation,
-> and retention remain future work.
+> signed posts. Multi-peer connections, catalog-based replication, bounded
+> gossip, interest-based neighbor selection, local moderation, and
+> automatic cleanup of temporary posts are implemented. Robustness work
+> (limits, browser tests, and protocol documentation) is in progress.
+
+## Vanilla is a proof of concept
+
+Vanilla shows that a useful application can run directly between
+browsers over WebRTC. Its main objective is to inspire people to build
+other decentralized applications the same way, such as monetized content
+networks, video streaming, e-commerce, and marketplaces. These need no
+Big Tech company behind them, no server acting as a single point of
+failure, and no organization that could be threatened or coerced, or
+that might use biased algorithms to shape what people see.
 
 ## Run locally
 
@@ -235,13 +246,13 @@ and likes:
   Fewer than 100 known flags          No flag-based propagation penalty
 
   At least 100 flags, and flags are   Normal propagation
-  no more than 1.1 × likes            
+  no more than 1.1 × likes
 
   At least 100 flags, and flags       Reduced propagation
-  exceed 1.1 × likes                  
+  exceed 1.1 × likes
 
   At least 100 flags, and flags       Do not recommend to new peers
-  exceed 2 × likes                    
+  exceed 2 × likes
   -----------------------------------------------------------------------
 
 These are proposed defaults, not immutable network-wide rules. Each node
