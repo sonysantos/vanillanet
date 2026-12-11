@@ -1,6 +1,7 @@
 import { createIdentity, deriveNodeId, signEnvelope } from './identity.js';
 import { createPost, countPostCodePoints, fitPostInsertion, normalizePostText, validatePost } from './posts.js';
 import { createIdenticon } from './identicon.js';
+import { createIcon } from './icons.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
@@ -876,6 +877,16 @@ function startNetwork() {
   renderSignalingSummary();
 }
 
+// Shows an icon and a count, with the action spelled out for tooltips and
+// screen readers.
+function setActionContent(button, icon, label, count) {
+  const number = document.createElement('span');
+  number.textContent = String(count);
+  button.replaceChildren(createIcon(icon), number);
+  button.title = label;
+  button.setAttribute('aria-label', `${label} (${count})`);
+}
+
 async function renderPosts() {
   const [posts, events, contents] = await Promise.all([
     listAllPosts(database), listInteractionEvents(database), getAllPostContents(database),
@@ -922,6 +933,16 @@ async function renderPosts() {
     signed.textContent = post.payload.author === identity.nodeId ? 'Your node' : `Node ${post.payload.author.slice(0, 15)}…`;
     signed.title = post.payload.author;
     author.append(createIdenticon(post.payload.author), signed);
+    if (post.payload.author !== identity.nodeId) {
+      const block = document.createElement('button');
+      block.className = 'block-node';
+      block.type = 'button';
+      block.title = 'Block node';
+      block.setAttribute('aria-label', `Block node ${shortNodeId(post.payload.author)}`);
+      block.append(createIcon('block'));
+      block.addEventListener('click', () => void blockAuthor(post.payload.author));
+      author.append(block);
+    }
     meta.append(postLink, author);
 
     const body = document.createElement('p');
@@ -939,7 +960,7 @@ async function renderPosts() {
     like.className = 'button button-quiet button-small';
     like.type = 'button';
     const ownLike = localEvent?.type === 'like_event';
-    like.textContent = `${ownLike ? 'Liked' : 'Like'} · ${counts.likes}`;
+    setActionContent(like, 'like', 'Like', counts.likes);
     like.classList.toggle('is-own-interaction', ownLike);
     like.setAttribute('aria-pressed', String(ownLike));
     like.addEventListener('click', () => void setInteraction(post.payload.post_id, 'like'));
@@ -947,21 +968,21 @@ async function renderPosts() {
     flag.className = 'button button-quiet button-small';
     flag.type = 'button';
     const ownFlag = localEvent?.type === 'flag_event';
-    flag.textContent = `${ownFlag ? 'Flagged' : 'Flag'} · ${counts.flags}`;
+    setActionContent(flag, 'flag', 'Flag as inappropriate', counts.flags);
     flag.classList.toggle('is-own-interaction', ownFlag);
     flag.setAttribute('aria-pressed', String(ownFlag));
     flag.addEventListener('click', () => void setInteraction(post.payload.post_id, 'flag'));
     const reply = document.createElement('button');
     reply.className = 'button button-quiet button-small';
     reply.type = 'button';
-    reply.textContent = `Reply · ${replyCount}`;
+    setActionContent(reply, 'reply', 'Reply', replyCount);
     reply.addEventListener('click', () => beginReply(post));
     const shareControl = document.createElement('span');
     shareControl.className = 'share-control';
     const share = document.createElement('button');
     share.className = 'button button-quiet button-small';
     share.type = 'button';
-    share.textContent = `Share · ${counts.shares ?? 0}`;
+    setActionContent(share, 'share', 'Copy link to share', counts.shares ?? 0);
     share.dataset.sharePostId = post.payload.post_id;
     share.addEventListener('click', () => void sharePost(post.payload.post_id));
     const shareTip = document.createElement('span');
@@ -971,14 +992,6 @@ async function renderPosts() {
     shareTip.hidden = true;
     shareControl.append(share, shareTip);
     actions.append(like, flag, reply, shareControl);
-    if (post.payload.author !== identity.nodeId) {
-      const block = document.createElement('button');
-      block.className = 'button button-quiet button-small';
-      block.type = 'button';
-      block.textContent = 'Block node';
-      block.addEventListener('click', () => void blockAuthor(post.payload.author));
-      actions.append(block);
-    }
 
     item.append(meta, body, actions);
     elements.postList.append(item);

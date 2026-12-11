@@ -127,6 +127,11 @@ textarea::placeholder { color: #a1a398; }
 .signed-label { color: #63805b; font: 10px/1.4 var(--mono); }
 .post-body { margin: 15px 0 17px; color: #2b3029; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .post-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.post-actions .button { gap: 7px; font-size: 11px; }
+.post-actions .is-own-interaction .icon { fill: currentColor; fill-opacity: .3; }
+.block-node { display: inline-flex; padding: 5px; border: 0; border-radius: 50%; color: #a1a496; background: none; }
+.block-node:hover, .block-node:focus-visible { color: #a34836; background: #f3e5e0; }
 .post-actions .button.is-own-interaction { color: #294522; background: #e1ecd9; box-shadow: inset 0 0 0 1.5px #557b4d; }
 .share-control { position: relative; display: inline-flex; }
 .share-tip { position: absolute; z-index: 2; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 7px 10px; border-radius: 6px; color: #fff; background: #30372d; box-shadow: 0 3px 10px #20251d33; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none; }
