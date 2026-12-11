@@ -271,6 +271,20 @@ formula. Evaluate normalization, including logarithmic normalization for
 counts. Do not allow counts received from a single node to be treated as
 unquestionable truth.
 
+The initial implementation uses that formula with the owner's weights.
+`A` halves every seven days and is 0 for a post dated over five minutes
+in the future. `L`, `P`, and `F` are `ln(1 + n) / ln(101)`, at most 1,
+and ignore events from blocked authors. The size of a post is the UTF-8
+size of its signed record and text. When temporary posts exceed the
+limit, or 9,000 posts, the lowest scores are deleted until at most 90%
+is used. The post open at `/posts/{id}`, its replies, and a post being
+answered are kept meanwhile. The node remembers the last 10,000 deleted
+IDs and does not download them again, unless the owner opens the post's
+link; raising the limit clears that list and requests again the
+posts that connected peers offered. The interface asks for
+confirmation when new settings would delete posts. Interaction events
+of deleted posts are kept.
+
 ### 5.3 Export and import
 
 Users can export a local copy and import it later. The format must
@@ -820,8 +834,8 @@ protocol constraints. Settings are stored in IndexedDB and are not
 included in encrypted backups. Phase 4 enforces the configured
 connection limit. Affinity and exploration preferences remain stored
 for later use because nodes do not yet publish interests. Moderation
-settings are enforced (Section 12); retention settings remain preferences
-until temporary content garbage collection is implemented.
+settings are enforced (Section 12), as are retention settings
+(Section 5.2).
 
 ## 12. Propagation and local moderation
 

@@ -18,6 +18,7 @@ export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   iceServers: [],
   autoConnect: true,
 });
+export const MAX_EVICTED_POSTS = 10_000;
 export const MAX_IGNORED_SERVERS = 64;
 const SERVER_SOURCES = ['builtin', 'manual', 'discovered'];
 export const DEFAULT_NODE_SETTINGS = Object.freeze({
@@ -363,6 +364,30 @@ export async function saveModerationSettings(database, settings) {
     transaction.objectStore('settings').put({ key: 'moderation', ...validated });
   });
   return validated;
+}
+
+// IDs of posts that the storage cleanup deleted, oldest first, so that this node
+// does not download them again.
+export async function getEvictedPostIds(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('evicted-posts'));
+  return record?.ids ?? [];
+}
+
+export function addEvictedPostIds(database, ids) {
+  return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    const store = transaction.objectStore('settings');
+    const request = store.get('evicted-posts');
+    request.onsuccess = () => {
+      const all = [...new Set([...request.result?.ids ?? [], ...ids])];
+      store.put({ key: 'evicted-posts', ids: all.slice(-MAX_EVICTED_POSTS) });
+    };
+  });
+}
+
+export function clearEvictedPostIds(database) {
+  return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    transaction.objectStore('settings').delete('evicted-posts');
+  });
 }
 
 // Deletes received posts, and their texts unless another received post uses

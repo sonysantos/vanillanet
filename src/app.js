@@ -5,6 +5,7 @@ import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
+import { planRetention } from './retention.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
 import { SignalingPool } from './signaling-pool.js';
@@ -27,7 +28,10 @@ import { PeerConnections } from './webrtc.js';
 import { MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, PEER_PROTOCOL_VERSION } from './peer-protocol.js';
 import {
   MAX_IGNORED_SERVERS,
+  addEvictedPostIds,
+  clearEvictedPostIds,
   deleteReceivedPosts,
+  getEvictedPostIds,
   getLocalIdentity,
   getAllPostContents,
   openLocalDatabase,
@@ -78,6 +82,7 @@ const elements = {
   technicalSidebar: document.querySelector('#technical-sidebar'),
   sidebarBackdrop: document.querySelector('#sidebar-backdrop'),
   saveNodeSettings: document.querySelector('#save-node-settings'),
+  temporaryUsage: document.querySelector('#temporary-usage'),
   nodeSettingsStatus: document.querySelector('#node-settings-status'),
   iceServers: document.querySelector('#ice-servers'),
   signalingStatus: document.querySelector('#signaling-status'),
@@ -140,6 +145,15 @@ const peerRetryAfter = new Map();
 const seenGossipHops = new Map();
 // Posts discarded since the page opened, so catalogs do not request them again.
 const discardedPostIds = new Set();
+// Posts deleted by the storage cleanup, also kept in the local database.
+let evictedPostIds = new Set();
+// Post IDs that each connected peer offered or sent, so that posts skipped by the
+// storage cleanup can be requested again if the owner raises the limit.
+const offeredPostIds = new Map();
+const MAX_OFFERED_POSTS_PER_PEER = 10_000;
+const RETENTION_DELAY_MS = 2_000;
+let retentionTimer = null;
+let retentionChain = Promise.resolve();
 const routePostId = (() => {
   const match = window.location.pathname.match(/^\/posts\/([^/]+)\/?$/u);
   if (!match) return null;
@@ -270,12 +284,14 @@ function stopNetwork({ disableAuto = false } = {}) {
   ownAnnouncement = null;
   peerRetryTimer = null;
   if (disableAuto) automaticConnectionEnabled = false;
+  networkWanted = false;
   const oldPeers = peerConnections;
   peerConnections = null;
   oldPeers?.close();
   const oldSignaling = signaling;
   signaling = null;
   peerStates.clear();
+  offeredPostIds.clear();
   peerErrors.clear();
   peerRetryAfter.clear();
   peerAttemptPending = false;
@@ -284,7 +300,6 @@ function stopNetwork({ disableAuto = false } = {}) {
   renderServers();
   renderPeerStates();
   renderAppStatus();
-  networkWanted = false;
   elements.signalingConnect.disabled = false;
   elements.signalingDisconnect.disabled = true;
   elements.signalingStatus.textContent = 'Not connected to a signaling server.';
@@ -623,6 +638,59 @@ async function blockAuthor(nodeId) {
   }
 }
 
+async function planLocalRetention(settings) {
+  const [posts, contents, events] = await Promise.all([
+    listAllPosts(database), getAllPostContents(database), listInteractionEvents(database),
+  ]);
+  // Do not delete what the owner is reading or answering right now.
+  const keepIds = new Set(routePostId ? postWithReplies(posts, routePostId).map(({ post }) => post.payload.post_id) : []);
+  if (replyTargetId) keepIds.add(replyTargetId);
+  return planRetention({
+    posts, contents, events, settings, keepIds, localNodeId: identity.nodeId, blockedAuthors: moderationSettings.blockedAuthors,
+  });
+}
+
+// Deletes temporary posts over the storage limit, one run at a time.
+function applyRetention() {
+  retentionChain = retentionChain.then(async () => {
+    const { deleteIds, usedBytes, limitBytes } = await planLocalRetention(nodeSettings);
+    if (deleteIds.length > 0) {
+      // Recorded first, so an interrupted cleanup does not download them again.
+      await addEvictedPostIds(database, deleteIds);
+      evictedPostIds = new Set(await getEvictedPostIds(database));
+      await deleteReceivedPosts(database, deleteIds);
+      await renderPosts();
+    }
+    elements.temporaryUsage.textContent = `${Math.ceil(usedBytes / 1024)} KB of ${limitBytes / 1024} KB in use by temporary posts.`;
+  }).catch((error) => {
+    elements.temporaryUsage.textContent = error.message || 'Could not clean up temporary posts.';
+  });
+  return retentionChain;
+}
+
+function rememberOffer(nodeId, postId) {
+  const offered = offeredPostIds.get(nodeId) ?? new Set();
+  if (offered.size < MAX_OFFERED_POSTS_PER_PEER) offered.add(postId);
+  offeredPostIds.set(nodeId, offered);
+}
+
+// Asks connected peers again for posts they offered that this node lacks.
+async function requestOfferedPosts() {
+  for (const [nodeId, ids] of offeredPostIds) {
+    if (peerStates.get(nodeId) !== 'connected') continue;
+    const missing = [];
+    for (const id of ids) if (!discardedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
+    if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
+  }
+}
+
+function scheduleRetention() {
+  retentionTimer ??= setTimeout(() => {
+    retentionTimer = null;
+    void applyRetention();
+  }, RETENTION_DELAY_MS);
+}
+
 function renderModeration() {
   elements.blockedWords.value = moderationSettings.blockedWords.join('\n');
   elements.blockedAuthors.replaceChildren();
@@ -720,7 +788,10 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     const postId = post.payload?.post_id;
     if (await discardIfBlocked(authorPublicKey, post, text)) return;
     const alreadyStored = Boolean(await getPostRecord(database, postId));
+    rememberOffer(nodeId, postId);
+    if (!alreadyStored && evictedPostIds.has(postId)) return;
     await saveReceivedPost(database, authorPublicKey, post, text);
+    scheduleRetention();
     if (!alreadyStored) await renderPosts();
     if (shouldForwardGossip(postId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
       const counts = countInteractions(await listEventsForPost(database, postId), moderationSettings.blockedAuthors);
@@ -751,8 +822,9 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   }
   const { ids } = message.payload;
   if (message.type === 'POST_CATALOG') {
+    for (const id of ids) rememberOffer(nodeId, id);
     const missing = [];
-    for (const id of ids) if (!discardedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
+    for (const id of ids) if (!discardedPostIds.has(id) && !evictedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
   } else if (message.type === 'EVENT_CATALOG') {
     const missing = [];
@@ -801,9 +873,15 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     if (!authorPublicKey || await deriveNodeId(authorPublicKey) !== author) {
       throw new TypeError('Post author key does not match the signed post.');
     }
-    const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
-    if (!discarded) await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
     const postId = message.payload.post.payload.post_id;
+    const isWanted = [...pendingPostLookups.values()].some((pending) => pending.postId === postId);
+    rememberOffer(nodeId, postId);
+    if (evictedPostIds.has(postId) && !isWanted) return;
+    const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
+    if (!discarded) {
+      await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
+      scheduleRetention();
+    }
     const lookupEntry = message.payload.request_id
       ? [message.payload.request_id, pendingPostLookups.get(message.payload.request_id)]
       : [...pendingPostLookups].find(([, pending]) => pending.postId === postId && pending.awaitingPeers.has(nodeId));
@@ -864,6 +942,7 @@ function attachPeerHandlers(activePeerConnections) {
           lookup.resolve(false);
         }
       }
+      offeredPostIds.delete(nodeId);
       peerStates.set(nodeId, 'retrying');
       peerRetryAfter.set(nodeId, Date.now() + 5_000);
       schedulePeerRetry();
@@ -884,8 +963,42 @@ function attachPeerHandlers(activePeerConnections) {
   });
 }
 
+// Tabs of one browser profile share the node identity, and a signaling server
+// keeps one connection per node, so only one tab may run the network. The tab
+// that holds this lock keeps it until it closes; the others wait for it.
+const NETWORK_LOCK = 'vanilla-node-network';
+let networkLock = 'none';
+let networkWanted = false;
+
 function startNetwork() {
+  networkWanted = true;
+  if (!navigator.locks || networkLock === 'held') {
+    startNetworkNow();
+    return;
+  }
+  if (networkLock === 'none') {
+    networkLock = 'waiting';
+    navigator.locks.request(NETWORK_LOCK, () => {
+      networkLock = 'held';
+      if (networkWanted) {
+        startNetworkNow();
+        report('The other tab closed, so this tab now connects this node.');
+      }
+      return new Promise(() => {});
+    });
+  }
+  setTimeout(() => {
+    if (networkLock === 'waiting' && networkWanted) {
+      const message = 'This node is already connected in another tab of this browser. It will connect here when that tab closes.';
+      elements.signalingStatus.textContent = message;
+      report(message);
+    }
+  }, 300);
+}
+
+function startNetworkNow() {
   stopNetwork();
+  networkWanted = true;
   nodeDirectory = new NodeDirectory(identity.nodeId);
   renderKnownNodes();
   signaling = new SignalingPool({
@@ -963,42 +1076,8 @@ async function renderPosts() {
       item.className = `post post-level-${Math.min(level, MAX_REPLY_INDENT)}`;
 
       const meta = document.createElement('div');
-// Tabs of one browser profile share the node identity, and a signaling server
-// keeps one connection per node, so only one tab may run the network. The tab
-// that holds this lock keeps it until it closes; the others wait for it.
-const NETWORK_LOCK = 'vanilla-node-network';
-let networkLock = 'none';
-let networkWanted = false;
-
       meta.className = 'post-meta';
-  networkWanted = true;
-  if (!navigator.locks || networkLock === 'held') {
-    startNetworkNow();
-    return;
-  }
-  if (networkLock === 'none') {
-    networkLock = 'waiting';
-    navigator.locks.request(NETWORK_LOCK, () => {
-      networkLock = 'held';
-      if (networkWanted) {
-        startNetworkNow();
-        report('The other tab closed, so this tab now connects this node.');
-      }
-      return new Promise(() => {});
-    });
-  }
-  setTimeout(() => {
-    if (networkLock === 'waiting' && networkWanted) {
-      const message = 'This node is already connected in another tab of this browser. It will connect here when that tab closes.';
-      elements.signalingStatus.textContent = message;
-      report(message);
-    }
-  }, 300);
-}
-
-function startNetworkNow() {
       const timestamp = document.createElement('time');
-  networkWanted = true;
       timestamp.dateTime = post.payload.created_at;
       timestamp.textContent = new Date(post.payload.created_at).toLocaleString();
       const postLink = document.createElement('a');
@@ -1210,6 +1289,8 @@ async function setInteraction(targetPostId, kind) {
     const nextKind = nextInteractionKind(current, kind);
     const signedEvent = await createInteractionEvent(identity, targetPostId, nextKind, currentRevision + 1);
     await saveInteractionEvent(database, identity.publicKey, signedEvent);
+    // Removing a like can make the post temporary again.
+    scheduleRetention();
     const delivered = broadcastPeerMessage('GOSSIP_EVENT', {
       event: signedEvent,
       hop_count: 1,
@@ -1271,6 +1352,8 @@ async function initialize() {
     moderationSettings = await getModerationSettings(database);
     renderModeration();
     await deleteBlockedPosts();
+    evictedPostIds = new Set(await getEvictedPostIds(database));
+    scheduleRetention();
     elements.maxServers.value = String(networkSettings.maxServers);
     renderServers();
     elements.iceServers.value = JSON.stringify(networkSettings.iceServers);
@@ -1347,7 +1430,19 @@ elements.saveNodeSettings.addEventListener('click', async () => {
       const raw = Number(document.querySelector(`#${inputId}`).value);
       return [key, key === 'affinityShare' ? raw / 100 : raw];
     }));
+    const { length } = (await planLocalRetention(values)).deleteIds;
+    if (length > 0 && !window.confirm(`${length} temporary ${length === 1 ? 'post exceeds' : 'posts exceed'} the storage limit and will be permanently deleted from this device. Continue?`)) {
+      elements.nodeSettingsStatus.textContent = 'Nothing was changed.';
+      return;
+    }
+    // A larger limit has room for posts that were deleted before.
+    if (values.temporaryStorageLimit > nodeSettings.temporaryStorageLimit) {
+      await clearEvictedPostIds(database);
+      evictedPostIds = new Set();
+      await requestOfferedPosts();
+    }
     nodeSettings = await saveNodeSettings(database, values);
+    void applyRetention();
     applyNodeSettings(nodeSettings);
     peerConnections?.setMaxConnections(nodeSettings.maxConnections);
     maybeConnectToPeer();
@@ -1536,6 +1631,7 @@ elements.importForm.addEventListener('submit', async (event) => {
     showNode();
     showNodeRoute();
     await renderPosts();
+    scheduleRetention();
     report('Backup restored for this node.');
     if (resumeConnection) {
       automaticConnectionEnabled = true;

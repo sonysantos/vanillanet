@@ -6,7 +6,11 @@ import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
 import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
+  MAX_EVICTED_POSTS,
+  addEvictedPostIds,
+  clearEvictedPostIds,
   deleteReceivedPosts,
+  getEvictedPostIds,
   getLocalIdentity,
   getModerationSettings,
   listEventsForPost,
@@ -317,6 +321,23 @@ test('deletes received posts but keeps own posts and shared text', async () => {
     await deleteReceivedPosts(database, [second.payload.post_id]);
     assert.deepEqual(await listAllPosts(database), [own]);
     assert.equal((await getPostRecord(database, own.payload.post_id)).text, 'same text');
+  } finally {
+    database.close();
+  }
+});
+
+test('remembers a bounded list of evicted posts', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.deepEqual(await getEvictedPostIds(database), []);
+    await Promise.all([addEvictedPostIds(database, ['a', 'b']), addEvictedPostIds(database, ['b', 'c'])]);
+    assert.deepEqual(await getEvictedPostIds(database), ['a', 'b', 'c']);
+    await addEvictedPostIds(database, Array.from({ length: MAX_EVICTED_POSTS - 1 }, (_, n) => `n${n}`));
+    const ids = await getEvictedPostIds(database);
+    assert.equal(ids.length, MAX_EVICTED_POSTS);
+    assert.equal(ids[0], 'c');
+    await clearEvictedPostIds(database);
+    assert.deepEqual(await getEvictedPostIds(database), []);
   } finally {
     database.close();
   }

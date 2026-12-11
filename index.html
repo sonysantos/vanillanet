@@ -50,6 +50,7 @@
             <label class="range-setting" for="retention-replies-weight">Replies <output id="retention-replies-weight-value">20%</output><input id="retention-replies-weight" type="range" min="0" max="100" step="1" value="20" /></label>
             <label class="range-setting" for="retention-flags-weight">Flags <output id="retention-flags-weight-value">15%</output><input id="retention-flags-weight" type="range" min="0" max="100" step="1" value="15" /></label>
             <label class="range-setting" for="temporary-storage-limit">Temporary storage (MB) <output id="temporary-storage-limit-value">1</output><input id="temporary-storage-limit" type="range" min="0" max="100" step="1" value="1" /></label>
+            <p class="quiet-note">Posts from other nodes over this limit are deleted, lowest retention score first. Posts you wrote, liked, or replied to are always kept. <span id="temporary-usage"></span></p>
             <label class="range-setting" for="minimum-flags">Minimum flags <output id="minimum-flags-value">100</output><input id="minimum-flags" type="range" min="0" max="1000" step="10" value="100" /></label>
             <label class="range-setting" for="reduce-ratio">Reduce ratio <output id="reduce-ratio-value">1.1</output><input id="reduce-ratio" type="range" min="0" max="5" step="0.1" value="1.1" /></label>
             <label class="range-setting" for="suppress-ratio">Suppress ratio <output id="suppress-ratio-value">2</output><input id="suppress-ratio" type="range" min="0" max="5" step="0.1" value="2" /></label>
