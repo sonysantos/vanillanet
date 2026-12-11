@@ -92,8 +92,8 @@ function recordStates(peers) {
   return states;
 }
 
-async function deliverSignal(signaling, fromNodeId, kind, data) {
-  signaling.dispatchEvent(new CustomEvent('signal', { detail: { from_node_id: fromNodeId, kind, data } }));
+async function deliverSignal(signaling, fromNodeId, kind, data, via) {
+  signaling.dispatchEvent(new CustomEvent('signal', { detail: { from_node_id: fromNodeId, kind, data, via } }));
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
@@ -131,7 +131,7 @@ test('the lower node ID initiates one offer and phase 2 limits the client to one
 
   try {
     await peerConnections.connect(firstPeerId);
-    assert.deepEqual(sent, [[firstPeerId, 'offer', { type: 'offer', sdp: 'v=0\r\n' }]]);
+    assert.deepEqual(sent, [[firstPeerId, 'offer', { type: 'offer', sdp: 'v=0\r\n' }, undefined]]);
     assert.equal(FakePeerConnection.instances[0].channel.label, 'vanilla-v1');
     await assert.rejects(peerConnections.connect(secondPeerId), /one active peer/u);
 
@@ -401,6 +401,52 @@ test('frames that follow HELLO wait for the HELLO key check', async () => {
     await channel.onmessage({ data: catalogFrame });
     assert.deepEqual(received, ['HELLO', 'POST_CATALOG']);
     assert.equal(states.includes('failed'), false);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('signals from another server cannot replace or alter a negotiation', async () => {
+  const restore = installFakePeerConnection();
+  const signaling = fakeSignaling();
+  const peers = new PeerConnections({ nodeId: highNodeId, signaling, maxConnections: 2 });
+  const states = recordStates(peers);
+  try {
+    const offer = { type: 'offer', sdp: 'v=0\r\n' };
+    await deliverSignal(signaling, lowNodeId, 'offer', offer, 'wss://a.example/');
+    const { peer } = peers.peers.get(lowNodeId);
+    assert.equal(signaling.sent[0][3], 'wss://a.example/');
+
+    await deliverSignal(signaling, lowNodeId, 'offer', offer, 'wss://b.example/');
+    await deliverSignal(signaling, lowNodeId, 'ice', { candidate: 'forged' }, 'wss://b.example/');
+    assert.equal(peers.peers.get(lowNodeId).peer, peer);
+    assert.equal(peer.candidates, undefined);
+    assert.equal(signaling.sent.length, 1);
+    assert.deepEqual(states, []);
+  } finally {
+    peers.close();
+    restore();
+  }
+});
+
+test('an outgoing negotiation keeps the server chosen for its offer', async () => {
+  const restore = installFakePeerConnection();
+  const signaling = fakeSignaling();
+  signaling.routeFor = () => 'wss://a.example/';
+  const peers = new PeerConnections({ nodeId: lowNodeId, signaling });
+  const states = recordStates(peers);
+  try {
+    await peers.connect(highNodeId);
+    signaling.routeFor = () => 'wss://b.example/';
+    const { peer } = peers.peers.get(highNodeId);
+    peer.onicecandidate({ candidate: { toJSON: () => ({ candidate: 'x' }) } });
+    assert.deepEqual(signaling.sent.map(([, kind, , via]) => [kind, via]), [
+      ['offer', 'wss://a.example/'], ['ice', 'wss://a.example/'],
+    ]);
+    signaling.sendSignal = () => { throw new Error('Server lost.'); };
+    peer.onicecandidate({ candidate: { toJSON: () => ({ candidate: 'y' }) } });
+    assert.deepEqual(states, ['connecting']);
   } finally {
     peers.close();
     restore();

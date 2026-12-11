@@ -3,17 +3,21 @@ import canonicalize from 'canonicalize';
 import { decryptBackup, encryptBackup } from './backup.js';
 import { createIdentity, deriveNodeId, identityFromSeed } from './identity.js';
 import { contentIdForText, normalizePostText, validateOwnPost, validatePost } from './posts.js';
-import { isServerId } from './discovery.js';
+import { isServerId, normalizeSignalingEndpoint } from './discovery.js';
 import { validateInteractionEvent } from './events.js';
 
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
 export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
-  signalingUrl: 'ws://localhost:8787',
-  serverId: '',
+  servers: Object.freeze([Object.freeze({
+    url: 'ws://localhost:8787/', serverId: '', source: 'builtin', lastConnectedAt: null, failures: 0,
+  })]),
+  maxServers: 3,
   iceServers: [],
   autoConnect: true,
 });
+export const MAX_KNOWN_SERVERS = 32;
+const SERVER_SOURCES = ['builtin', 'manual'];
 export const DEFAULT_NODE_SETTINGS = Object.freeze({
   maxConnections: 10,
   affinityShare: 0.7,
@@ -155,26 +159,61 @@ export async function getOrCreateLocalIdentity(database) {
   return verified;
 }
 
+function validateServer(server) {
+  if (!server || typeof server !== 'object' || Array.isArray(server) ||
+    Object.keys(server).sort().join(',') !== 'failures,lastConnectedAt,serverId,source,url') {
+    throw new TypeError('Signaling server entry contains unsupported or missing fields.');
+  }
+  if (typeof server.serverId !== 'string' || (server.serverId !== '' && !isServerId(server.serverId))) {
+    throw new TypeError('Server ID must be empty or a sha256: identifier derived from the server key.');
+  }
+  if (!SERVER_SOURCES.includes(server.source) || !Number.isSafeInteger(server.failures) || server.failures < 0 ||
+    (server.lastConnectedAt !== null && (typeof server.lastConnectedAt !== 'string' || !Number.isFinite(Date.parse(server.lastConnectedAt))))) {
+    throw new TypeError('Signaling server entry is invalid.');
+  }
+  return { ...server, url: normalizeSignalingEndpoint(server.url) };
+}
+
+// Earlier versions stored a single signalingUrl and serverId.
+function migrateNetworkSettings({ key: _key, ...settings }) {
+  if (!Object.hasOwn(settings, 'signalingUrl')) return settings;
+  const { signalingUrl, serverId, ...rest } = settings;
+  const [builtin] = DEFAULT_NETWORK_SETTINGS.servers;
+  let url = builtin.url;
+  let pinnedId = '';
+  try {
+    url = normalizeSignalingEndpoint(signalingUrl);
+    // Signaling version 1 used free-form labels, which cannot pin a key.
+    if (isServerId(serverId)) pinnedId = serverId;
+  } catch {
+    // An endpoint that is no longer accepted falls back to the built-in one.
+  }
+  return {
+    ...rest,
+    maxServers: DEFAULT_NETWORK_SETTINGS.maxServers,
+    servers: [{ ...builtin, url, serverId: pinnedId, source: url === builtin.url ? 'builtin' : 'manual' }],
+  };
+}
+
 function validateNetworkSettings(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
     throw new TypeError('Network settings must be an object.');
   }
   const keys = Object.keys(settings).sort();
-  const expected = ['autoConnect', 'iceServers', 'serverId', 'signalingUrl'].sort();
+  const expected = ['autoConnect', 'iceServers', 'maxServers', 'servers'];
   if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
     throw new TypeError('Network settings contain unsupported or missing fields.');
   }
   if (typeof settings.autoConnect !== 'boolean') throw new TypeError('autoConnect must be a boolean.');
-  if (typeof settings.signalingUrl !== 'string' || settings.signalingUrl.length > 2048) {
-    throw new TypeError('Signaling URL is invalid.');
+  if (!Number.isSafeInteger(settings.maxServers) || settings.maxServers < 1 || settings.maxServers > 8) {
+    throw new RangeError('Simultaneous signaling servers must be between 1 and 8.');
   }
-  const url = new URL(settings.signalingUrl);
-  if (!['ws:', 'wss:'].includes(url.protocol) ||
-    (url.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
-    throw new TypeError('Signaling URL must use ws:// locally or wss:// remotely.');
+  if (!Array.isArray(settings.servers) || settings.servers.length > MAX_KNOWN_SERVERS) {
+    throw new RangeError(`At most ${MAX_KNOWN_SERVERS} signaling servers may be saved.`);
   }
-  if (typeof settings.serverId !== 'string' || (settings.serverId !== '' && !isServerId(settings.serverId))) {
-    throw new TypeError('Server ID must be empty or a sha256: identifier derived from the server key.');
+  const servers = settings.servers.map(validateServer);
+  if (new Set(servers.map(({ url }) => url)).size !== servers.length) {
+    throw new TypeError('This signaling server is already in the list.');
   }
   if (!Array.isArray(settings.iceServers) || settings.iceServers.length > 8) {
     throw new TypeError('At most 8 ICE server entries may be saved.');
@@ -203,32 +242,41 @@ function validateNetworkSettings(settings) {
     }
   }
   return {
-    signalingUrl: url.href,
-    serverId: settings.serverId,
+    servers,
+    maxServers: settings.maxServers,
     iceServers: structuredClone(settings.iceServers),
     autoConnect: settings.autoConnect,
   };
 }
 
+function readNetworkRecord(record) {
+  return validateNetworkSettings(record ? migrateNetworkSettings(record) : structuredClone(DEFAULT_NETWORK_SETTINGS));
+}
+
 export async function getNetworkSettings(database) {
-  const record = await requestResult(database.transaction('settings').objectStore('settings').get('network'));
-  if (!record) return { ...DEFAULT_NETWORK_SETTINGS, iceServers: [] };
-  const { key: _key, ...settings } = record;
-  // Signaling version 1 used free-form server labels such as "vanilla-local".
-  // Those cannot pin a server key, so they are cleared and the key-derived ID
-  // is learned again on the next connection.
-  if (typeof settings.serverId === 'string' && settings.serverId !== '' && !isServerId(settings.serverId)) {
-    settings.serverId = '';
-  }
-  return validateNetworkSettings(settings);
+  return readNetworkRecord(await requestResult(database.transaction('settings').objectStore('settings').get('network')));
+}
+
+// Applies `update(settings) => settings` atomically, so that a server result
+// recorded in the background cannot overwrite a change made by the owner.
+export function updateNetworkSettings(database, update) {
+  return transactionResult(database, ['settings'], 'readwrite', (transaction, { abort, setResult }) => {
+    const store = transaction.objectStore('settings');
+    const request = store.get('network');
+    request.onsuccess = () => {
+      try {
+        const validated = validateNetworkSettings(update(readNetworkRecord(request.result)));
+        store.put({ key: 'network', ...validated });
+        setResult(validated);
+      } catch (error) {
+        abort(error);
+      }
+    };
+  });
 }
 
 export async function saveNetworkSettings(database, settings) {
-  const validated = validateNetworkSettings(settings);
-  await transactionResult(database, ['settings'], 'readwrite', (transaction) => {
-    transaction.objectStore('settings').put({ key: 'network', ...validated });
-  });
-  return validated;
+  return updateNetworkSettings(database, () => settings);
 }
 
 function validateNodeSettings(settings) {

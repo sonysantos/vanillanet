@@ -65,19 +65,20 @@ export class PeerConnections extends EventTarget {
     if (this.nodeId > nodeId) throw new Error('Wait for the lower node ID to initiate the connection.');
     // Connections are never renegotiated: the remote side treats any new offer
     // as a fresh start, so a stale local attempt is replaced, not reused.
+    const via = this.signaling.routeFor?.(nodeId);
     this.#teardown(this.peers.get(nodeId));
     if (this.peers.size >= this.maxConnections) {
       if (this.maxConnections === 1) throw new Error('This phase supports one active peer connection at a time.');
       throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
     }
-    const connection = this.#createConnection(nodeId);
+    const connection = this.#createConnection(nodeId, via);
     connection.channel = connection.peer.createDataChannel('vanilla-v1', { ordered: true });
     this.#bindChannel(connection, connection.channel);
     connection.makingOffer = true;
     try {
       const offer = await connection.peer.createOffer();
       await connection.peer.setLocalDescription(offer);
-      this.signaling.sendSignal(nodeId, 'offer', connection.peer.localDescription.toJSON());
+      this.signaling.sendSignal(nodeId, 'offer', connection.peer.localDescription.toJSON(), via);
     } catch (error) {
       this.#teardown(connection, 'failed', error?.message);
       throw error;
@@ -111,13 +112,14 @@ export class PeerConnections extends EventTarget {
     this.pendingIce.clear();
   }
 
-  #createConnection(nodeId) {
+  #createConnection(nodeId, via) {
     if (this.peers.size >= this.maxConnections) {
       throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
     }
     const peer = new RTCPeerConnection({ iceServers: this.iceServers });
     const connection = {
       nodeId,
+      via,
       peer,
       closed: false,
       drainTimer: null,
@@ -147,15 +149,16 @@ export class PeerConnections extends EventTarget {
     const pendingIce = this.pendingIce.get(nodeId);
     if (pendingIce) {
       clearTimeout(pendingIce.timeout);
-      connection.pendingCandidates.push(...pendingIce.candidates);
+      if (pendingIce.via === via) connection.pendingCandidates.push(...pendingIce.candidates);
       this.pendingIce.delete(nodeId);
     }
     peer.onicecandidate = ({ candidate }) => {
       if (!candidate || connection.closed) return;
       try {
-        this.signaling.sendSignal(nodeId, 'ice', candidate.toJSON());
-      } catch (error) {
-        this.#emitState(nodeId, 'failed', error.message);
+        this.signaling.sendSignal(nodeId, 'ice', candidate.toJSON(), via);
+      } catch {
+        // Losing signaling does not break a connection that ICE already
+        // established; an unfinished one ends at its timeout.
       }
     };
     peer.onconnectionstatechange = () => {
@@ -344,8 +347,12 @@ export class PeerConnections extends EventTarget {
     }
   }
 
-  async #receiveSignal({ from_node_id: nodeId, kind, data }) {
+  async #receiveSignal({ from_node_id: nodeId, kind, data, via }) {
     let connection = this.peers.get(nodeId);
+    // The signaling server vouches for the sender, so a negotiation belongs to
+    // the server that started it. Otherwise any other connected server could
+    // forge an offer and replace a connection it did not negotiate.
+    if (connection && connection.via !== via) return;
     if (connection && kind === 'offer' && connection.remoteDescriptionSet &&
       !connection.makingOffer && connection.peer.signalingState === 'stable') {
       // This client never renegotiates an established connection, so a new
@@ -356,17 +363,17 @@ export class PeerConnections extends EventTarget {
     }
     if (!connection && kind === 'offer') {
       if (this.peers.size >= this.maxConnections) return;
-      connection = this.#createConnection(nodeId);
+      connection = this.#createConnection(nodeId, via);
     }
     if (!connection && kind === 'ice') {
       let pending = this.pendingIce.get(nodeId);
       if (!pending) {
         if (this.pendingIce.size >= 8) return;
-        pending = { candidates: [], timeout: setTimeout(() => this.pendingIce.delete(nodeId), 10_000) };
+        pending = { via, candidates: [], timeout: setTimeout(() => this.pendingIce.delete(nodeId), 10_000) };
         pending.timeout.unref?.();
         this.pendingIce.set(nodeId, pending);
       }
-      if (pending.candidates.length < 16) pending.candidates.push(data);
+      if (pending.via === via && pending.candidates.length < 16) pending.candidates.push(data);
       return;
     }
     if (!connection) return;
@@ -405,7 +412,7 @@ export class PeerConnections extends EventTarget {
     if (kind === 'offer') {
       await peer.setLocalDescription(await peer.createAnswer());
       if (connection.closed) return;
-      this.signaling.sendSignal(nodeId, 'answer', peer.localDescription.toJSON());
+      this.signaling.sendSignal(nodeId, 'answer', peer.localDescription.toJSON(), connection.via);
     }
   }
 

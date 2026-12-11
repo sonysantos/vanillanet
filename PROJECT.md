@@ -229,11 +229,11 @@ kept separately from the local node's own content.
 On first launch, a browser without an identity creates one locally
 without a setup click. The generated key stays in that browser's
 IndexedDB; opening the same profile reuses it. The app uses the saved
-signaling endpoint and server ID to authenticate and search for nodes
+signaling server list to authenticate and search for nodes
 automatically. The lower `node_id` initiates the single Phase 2 peer
 connection when an eligible node appears. Signaling reconnects use a
 bounded backoff, and failed peer attempts are retried after a cooldown.
-Owners can pause automatic connection or disconnect. Endpoint, ICE
+Owners can pause automatic connection or disconnect. Server list, ICE
 server, and auto-connect preferences are local operational settings;
 they are not included in encrypted backups. ICE credentials are stored
 in the browser's local database.
@@ -476,6 +476,15 @@ a non-loopback address must set them.
 A node must not trust a server merely because another node announced it.
 It should verify the signature and test availability directly. Avoid
 duplicates and mass announcements of fake servers.
+
+The client saves up to 32 servers locally with their URL, pinned server
+ID, source, last successful connection, and consecutive failures. It
+keeps up to `maxServers` connected at once, tries the remaining servers
+when one fails, and retries failures with backoff of up to 30 seconds. A
+second URL for a server already in use is kept only as a fallback. All
+signals of a WebRTC negotiation use the server that carried its offer,
+and signals about that peer from another server are ignored, because a
+signaling server vouches for the sender of each signal it forwards.
 
 The initial list may come from: (1) the application distribution; (2)
 already connected nodes; or (3) manual configuration or import. The
@@ -1012,6 +1021,7 @@ Each node owner can change local policy and resource preferences. The
 initial defaults are:
 
 -   `maxConnections`: 10 simultaneous WebRTC neighbors.
+-   `maxServers`: 3 simultaneous signaling servers (range 1--8).
 -   `affinityShare`: 0.70.
 -   `explorationShare`: 0.30.
 -   `temporaryStorageLimit`: 1 MB.

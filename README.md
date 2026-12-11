@@ -60,7 +60,8 @@ On first start the server creates its Ed25519 key in
 `server/.data/server-key.json` (or the path in `VANILLA_SERVER_KEY_FILE`)
 and prints its server ID. Keep that file private and back it up: the
 server ID is derived from the key, and a new key forces clients that
-pinned the old ID to clear the Server ID field before reconnecting.
+pinned the old ID to press **Forget key** for that server in the Network
+panel before reconnecting.
 `VANILLA_SERVER_ID` is no longer supported. Signaling version 2 is
 incompatible with version 1, so restart the server and reload every
 client together after upgrading. If the proxy forwards client IPs, it must overwrite

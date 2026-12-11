@@ -19,6 +19,7 @@ import {
   openLocalDatabase,
   saveLocalIdentity,
   saveNetworkSettings,
+  updateNetworkSettings,
   saveNodeSettings,
   saveOwnPost,
   saveReceivedPost,
@@ -60,55 +61,80 @@ test('creates one stable automatic identity when multiple tabs start together', 
   }
 });
 
+function serverEntry(url, overrides = {}) {
+  return { url, serverId: '', source: 'manual', lastConnectedAt: null, failures: 0, ...overrides };
+}
+
 test('persists validated automatic network settings', async () => {
   const { database } = await createTestDatabase();
   try {
-    assert.deepEqual(await getNetworkSettings(database), {
-      signalingUrl: 'ws://localhost:8787',
-      serverId: '',
+    const defaults = await getNetworkSettings(database);
+    assert.deepEqual(defaults, {
+      servers: [serverEntry('ws://localhost:8787/', { source: 'builtin' })],
+      maxServers: 3,
       iceServers: [],
       autoConnect: true,
     });
     const saved = await saveNetworkSettings(database, {
-      signalingUrl: 'wss://signal.example.net',
-      serverId: `sha256:${'a'.repeat(64)}`,
+      servers: [
+        serverEntry('wss://signal.example.net', { serverId: `sha256:${'a'.repeat(64)}` }),
+        serverEntry('wss://other.example.net'),
+      ],
+      maxServers: 2,
       iceServers: [{ urls: 'stun:stun.example.net:3478' }],
       autoConnect: false,
     });
+    assert.equal(saved.servers[0].url, 'wss://signal.example.net/');
     assert.deepEqual(await getNetworkSettings(database), saved);
-    await assert.rejects(saveNetworkSettings(database, {
-      signalingUrl: 'ws://signal.example.net',
-      serverId: `sha256:${'a'.repeat(64)}`,
-      iceServers: [],
-      autoConnect: true,
-    }), /ws:\/\/ locally/u);
+
+    const rejects = (changes, pattern) => assert.rejects(saveNetworkSettings(database, { ...defaults, ...changes }), pattern);
+    await rejects({ servers: [serverEntry('ws://signal.example.net')] }, /must use wss/u);
+    await rejects({ servers: [serverEntry('wss://a.example'), serverEntry('wss://a.example/')] }, /already in the list/u);
+    await rejects({ servers: [serverEntry('wss://a.example', { serverId: 'vanilla-local' })] }, /sha256: identifier/u);
+    await rejects({ maxServers: 9 }, /between 1 and 8/u);
+    await rejects({ servers: Array.from({ length: 33 }, (_, n) => serverEntry(`wss://s${n}.example`)) }, /At most 32/u);
+    assert.deepEqual(await getNetworkSettings(database), saved);
   } finally {
     database.close();
   }
 });
 
-test('clears a legacy free-form server label so the key-derived ID is learned again', async () => {
+test('concurrent network setting updates do not overwrite each other', async () => {
   const { database } = await createTestDatabase();
   try {
-    await new Promise((resolve, reject) => {
-      const transaction = database.transaction('settings', 'readwrite');
-      transaction.objectStore('settings').put({
-        key: 'network',
-        signalingUrl: 'ws://localhost:8787',
-        serverId: 'vanilla-local',
-        iceServers: [],
-        autoConnect: true,
-      });
-      transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error);
-    });
-    assert.equal((await getNetworkSettings(database)).serverId, '');
-    await assert.rejects(saveNetworkSettings(database, {
-      signalingUrl: 'ws://localhost:8787',
-      serverId: 'vanilla-local',
-      iceServers: [],
-      autoConnect: true,
-    }), /sha256: identifier/u);
+    await Promise.all([
+      updateNetworkSettings(database, (settings) => ({ ...settings, maxServers: 5 })),
+      updateNetworkSettings(database, (settings) => ({ ...settings, servers: [] })),
+    ]);
+    const settings = await getNetworkSettings(database);
+    assert.equal(settings.maxServers, 5);
+    assert.deepEqual(settings.servers, []);
+  } finally {
+    database.close();
+  }
+});
+
+test('migrates the single signaling server of earlier versions', async () => {
+  const { database } = await createTestDatabase();
+  const store = (signalingUrl, serverId) => new Promise((resolve, reject) => {
+    const transaction = database.transaction('settings', 'readwrite');
+    transaction.objectStore('settings').put({ key: 'network', signalingUrl, serverId, iceServers: [], autoConnect: false });
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+  });
+  try {
+    const pinned = `sha256:${'b'.repeat(64)}`;
+    await store('wss://signal.example.net', pinned);
+    const migrated = await getNetworkSettings(database);
+    assert.deepEqual(migrated.servers, [serverEntry('wss://signal.example.net/', { serverId: pinned })]);
+    assert.equal(migrated.autoConnect, false);
+
+    // Free-form labels from signaling version 1 cannot pin a key.
+    await store('ws://localhost:8787', 'vanilla-local');
+    assert.deepEqual((await getNetworkSettings(database)).servers, [serverEntry('ws://localhost:8787/', { source: 'builtin' })]);
+
+    await store('wss://user:pass@signal.example.net', pinned);
+    assert.deepEqual((await getNetworkSettings(database)).servers, [serverEntry('ws://localhost:8787/', { source: 'builtin' })]);
   } finally {
     database.close();
   }
