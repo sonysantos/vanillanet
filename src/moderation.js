@@ -5,6 +5,41 @@ export const MAX_BLOCKED_WORD_LENGTH = 64;
 export const MAX_BLOCKED_AUTHORS = 500;
 // Chance that a post with reduced propagation is offered to each neighbor.
 export const REDUCED_PROPAGATION_SHARE = 0.5;
+export const MAX_NEW_POSTS_PER_AUTHOR = 30;
+const AUTHOR_RATE_WINDOW_MS = 60 * 60 * 1000;
+const MAX_TRACKED_AUTHORS = 1_000;
+
+// Counts the new posts that each author's node published to this node in the
+// last hour, as seen by this node. The node that relayed a post does not
+// matter: the limit follows the signature.
+export class AuthorRateLimit {
+  #times = new Map();
+
+  constructor({ limit = MAX_NEW_POSTS_PER_AUTHOR, windowMs = AUTHOR_RATE_WINDOW_MS, maxAuthors = MAX_TRACKED_AUTHORS } = {}) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+    this.maxAuthors = maxAuthors;
+  }
+
+  #recent(author, now) {
+    const times = (this.#times.get(author) ?? []).filter((time) => now - time < this.windowMs);
+    if (times.length > 0) this.#times.set(author, times);
+    else this.#times.delete(author);
+    return times;
+  }
+
+  allows(author, now = Date.now()) {
+    return this.#recent(author, now).length < this.limit;
+  }
+
+  record(author, now = Date.now()) {
+    const times = this.#recent(author, now);
+    this.#times.delete(author);
+    this.#times.set(author, [...times, now]);
+    // Authors not heard from for longest are forgotten first.
+    if (this.#times.size > this.maxAuthors) this.#times.delete(this.#times.keys().next().value);
+  }
+}
 
 // Compatibility forms, letter case, invisible characters, and spacing do not
 // distinguish blocked words. Accents do.

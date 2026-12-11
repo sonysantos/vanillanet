@@ -349,7 +349,14 @@ later connection. Words match whole words, ignoring letter case and
 invisible characters but not accents. A node blocks up to 100 words or
 phrases of 64 characters and 500 authors. Post catalogs carry only IDs,
 so blocks are checked after the text arrives. Signed events from blocked
-authors still spread but do not count in the local totals. Blocks are
+authors still spread but do not count in the local totals.
+
+Each receiving node also stores and relays at most 30 new posts per
+author per hour, counted by the signed author, not by the neighbor that
+relayed them, and only after the signature is verified. Excess posts are
+skipped without being remembered, so another node may offer them later.
+The node's own posts and a post opened by its link are exempt. The
+interface shows how many posts were skipped. Blocks are
 local settings, excluded from backups.
 
 ## 8. Topology and neighbors

@@ -4,7 +4,15 @@ import { createIdenticon } from './identicon.js';
 import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
 import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
-import { countInteractions, isBlockedPost, normalizeBlockedWords, propagationLevel, shouldOffer } from './moderation.js';
+import {
+  AuthorRateLimit,
+  MAX_NEW_POSTS_PER_AUTHOR,
+  countInteractions,
+  isBlockedPost,
+  normalizeBlockedWords,
+  propagationLevel,
+  shouldOffer,
+} from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
@@ -92,6 +100,7 @@ const elements = {
   signalingStatus: document.querySelector('#signaling-status'),
   moderationForm: document.querySelector('#moderation-form'),
   blockedWords: document.querySelector('#blocked-words'),
+  rateLimited: document.querySelector('#rate-limited'),
   interestsForm: document.querySelector('#interests-form'),
   interests: document.querySelector('#interests'),
   interestsStatus: document.querySelector('#interests-status'),
@@ -154,6 +163,8 @@ const peerRetryAfter = new Map();
 const seenGossipHops = new Map();
 // Posts discarded since the page opened, so catalogs do not request them again.
 const discardedPostIds = new Set();
+const authorRate = new AuthorRateLimit();
+let rateLimitedPosts = 0;
 const MAX_DISCARDED_POSTS = 10_000;
 // Posts deleted by the storage cleanup, also kept in the local database.
 let evictedPostIds = new Set();
@@ -643,6 +654,20 @@ function rememberDiscarded(ids) {
   }
 }
 
+// Returns true when the author already sent the most new posts allowed this
+// hour. Only a valid signature counts, so nobody can spend another node's
+// allowance with forged posts. Skipped posts are not remembered: a node may
+// offer them again later.
+async function exceedsAuthorRate(publicKey, post, text) {
+  const author = post.payload?.author;
+  if (author === identity.nodeId || authorRate.allows(author)) return false;
+  if (!(await validatePost(publicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
+  rateLimitedPosts += 1;
+  elements.rateLimited.hidden = false;
+  elements.rateLimited.textContent = `${rateLimitedPosts} ${rateLimitedPosts === 1 ? 'post was' : 'posts were'} skipped since this page opened because their node sent more than ${MAX_NEW_POSTS_PER_AUTHOR} new posts in an hour.`;
+  return true;
+}
+
 // Returns true when the owner's policy discards a received post. Only posts
 // with a valid signature are remembered as discarded.
 async function discardIfBlocked(publicKey, post, text) {
@@ -848,7 +873,9 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     const alreadyStored = Boolean(await getPostRecord(database, postId));
     rememberOffer(nodeId, postId);
     if (!alreadyStored && evictedPostIds.has(postId)) return;
+    if (!alreadyStored && await exceedsAuthorRate(authorPublicKey, post, text)) return;
     await saveReceivedPost(database, authorPublicKey, post, text);
+    if (!alreadyStored) authorRate.record(post.payload.author);
     scheduleRetention();
     if (!alreadyStored) await renderPosts();
     if (shouldForwardGossip(postId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
@@ -936,8 +963,13 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     rememberOffer(nodeId, postId);
     if (evictedPostIds.has(postId) && !isWanted) return;
     const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
+    const alreadyStored = Boolean(await getPostRecord(database, postId));
+    // A post the owner asked for by its link is not limited.
+    if (!discarded && !alreadyStored && !isWanted &&
+      await exceedsAuthorRate(authorPublicKey, message.payload.post, message.payload.text)) return;
     if (!discarded) {
       await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
+      if (!alreadyStored) authorRate.record(author);
       scheduleRetention();
     }
     const lookupEntry = message.payload.request_id

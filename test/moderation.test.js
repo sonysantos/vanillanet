@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createIdentity } from '../src/identity.js';
 import { createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
+  AuthorRateLimit,
   countInteractions,
   isBlockedPost,
   normalizeBlockedWords,
@@ -76,4 +77,18 @@ test('offers posts according to their propagation level', () => {
   assert.equal(shouldOffer('reduced', () => 0.49), true);
   assert.equal(shouldOffer('reduced', () => 0.5), false);
   assert.equal(shouldOffer('none', () => 0), false);
+});
+
+test('limits new posts per author in a sliding hour', () => {
+  const rate = new AuthorRateLimit({ limit: 2, windowMs: 1000, maxAuthors: 2 });
+  rate.record('a', 0);
+  rate.record('a', 500);
+  assert.equal(rate.allows('a', 900), false);
+  assert.equal(rate.allows('b', 900), true, 'each author has their own allowance');
+  assert.equal(rate.allows('a', 1000), true, 'the oldest post leaves the window');
+  rate.record('b', 1000);
+  rate.record('c', 1000);
+  rate.record('c', 1001);
+  assert.equal(rate.allows('c', 1002), false);
+  assert.equal(rate.allows('a', 1002), true, 'the least recent author was forgotten');
 });
