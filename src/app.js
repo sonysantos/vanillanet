@@ -162,6 +162,10 @@ const routeNodeId = (() => {
   }
 })();
 const pendingPostLookups = new Map();
+// Progress of the search for the post of a /posts/{id} page: null when there
+// is nothing to report, 'searching', or 'missing'.
+let postSearch = null;
+const FIRST_PEER_WAIT_MS = 15_000;
 
 function shouldForwardGossip(id, hopCount) {
   const previousHopCount = seenGossipHops.get(id);
@@ -924,15 +928,21 @@ async function renderPosts() {
     if (parentId) repliesByPost.set(parentId, (repliesByPost.get(parentId) ?? 0) + 1);
   }
   let visiblePosts = posts;
-  if (routePostId) visiblePosts = posts.filter((post) => post.payload.post_id === routePostId);
+  if (routePostId !== null) visiblePosts = posts.filter((post) => post.payload.post_id === routePostId);
   else if (routeNodeId !== null) visiblePosts = posts.filter((post) => post.payload.author === routeNodeId);
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
-  elements.emptyPosts.hidden = visiblePosts.length > 0 || Boolean(routePostId);
-  elements.postNotFound.hidden = true;
+  elements.emptyPosts.hidden = visiblePosts.length > 0 || routePostId !== null;
+  if (postSearch && visiblePosts.length > 0) {
+    // The post can arrive after the search ended, when another node connects.
+    postSearch = null;
+    document.title = 'Post | Vanilla';
+    report('Post found.');
+  }
+  elements.postNotFound.hidden = postSearch !== 'missing';
   // Other pages show the composer only while replying.
   if (routePostId !== null || routeNodeId !== null) elements.composer.hidden = !replyTargetId;
-  if (routePostId) {
+  if (routePostId !== null) {
     elements.postsPanel.hidden = false;
     elements.postsPanel.querySelector('.section-heading').hidden = true;
     elements.postList.hidden = false;
@@ -1067,7 +1077,14 @@ async function loadPostRoute() {
     await renderPosts();
     return;
   }
+  postSearch = 'searching';
   report('Searching connected nodes for this post…');
+  const isConnected = () => [...peerStates.values()].includes('connected');
+  const deadline = Date.now() + (networkSettings.autoConnect ? FIRST_PEER_WAIT_MS : 0);
+  while (postSearch && !isConnected() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (!postSearch) return;
   const peerIds = [...peerStates]
     .filter(([, state]) => state === 'connected')
     .map(([nodeId]) => nodeId);
@@ -1098,11 +1115,12 @@ async function loadPostRoute() {
     resolveFound(false);
   }
   const wasFound = await found;
-  if (wasFound) return;
+  if (wasFound || !postSearch) return;
   showPostNotFound('The post was not found on this device or among connected nodes.');
 }
 
 function showPostNotFound(message) {
+  postSearch = 'missing';
   document.title = 'Post not found | Vanilla';
   elements.postList.hidden = true;
   elements.postNotFound.hidden = false;

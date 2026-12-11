@@ -694,7 +694,8 @@ UUIDv4 `request_id`; `POST_DATA` echoes it and includes a `hop_count`,
 while `POST_NOT_FOUND`
 includes it together with the missing `post_id`. A requester ignores
 responses for unknown request IDs. It searches only currently connected
-peers; if none are connected, it reports a miss immediately. Otherwise,
+peers; if none are connected, it waits up to 15 seconds for one, or
+reports a miss immediately when automatic connection is off. Otherwise,
 it reports a miss after every queried peer responds negatively or the
 lookup timeout expires.
 `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, and `SHARE_EVENT` carry an event signed by
