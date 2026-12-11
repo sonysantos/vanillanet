@@ -44,10 +44,13 @@ export function createIdenticon(nodeId, { size = 36 } = {}) {
   const clipId = `vanilla-identicon-${nextClipId++}`;
   const shapes = [];
 
-  for (let index = 0, count = 6 + Math.floor(random() * 5); index < count; index += 1) {
+  // random paths
+  for (let index = 0, count = 2 + Math.floor(random() * 3); index < count; index += 1) {
     shapes.push(randomPath(random, hue + index * 31, index));
   }
-  for (let index = 0, count = 2 + Math.floor(random() * 4); index < count; index += 1) {
+
+  // circles
+  for (let index = 0, count = 1 + Math.floor(random() * 2); index < count; index += 1) {
     const cx = Math.round(random() * 100);
     const cy = Math.round(random() * 100);
     const radius = Math.round(8 + random() * 32);
