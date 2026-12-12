@@ -656,6 +656,18 @@ at most 256 sites, one entry per server key and per address, kept in a
 file next to the server key. A site may approve sites on loopback only
 when its operator enables that for development.
 
+When a site approves a new site, it introduces itself by registering its
+own address there, so that both learn each other. Once an hour (first a
+minute after starting), each site runs a maintenance round: it checks
+again, by fetching their own announcements, up to 16 sites not checked
+for 12 hours or whose last check failed; it drops a site without a
+successful check for 7 days; and it reads the lists (`GET /api/sites`) of
+up to 4 random working sites. A listed site that is not known yet is
+only a hint: up to 16 of them per round must each prove their own
+address before they are stored, and each newly stored site is introduced
+to as well. A full list makes room only by dropping a site that failed at
+least 3 checks in a row, so invented sites cannot push out working ones.
+
 **Propagation.** Each server stores the sites it approved, exchanges its
 list with other sites, and checks each site's own announcement before
 accepting it, so it never relies on another server's word. It checks
@@ -1142,7 +1154,7 @@ Implement Section 9.7 in steps:
     signaling servers taken from the sites.
 5.  Deployment guide: TLS proxy, settings, and an optional TURN server.
 
-The first two steps are implemented.
+The first three steps are implemented.
 
 ## 18. Initial version success criteria
 

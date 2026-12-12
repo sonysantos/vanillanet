@@ -12,10 +12,24 @@ import { dirname } from 'node:path';
 import { isRelayableAnnouncement, normalizeSiteUrl, verifyServerAnnouncement } from '../src/discovery.js';
 
 export const ANNOUNCEMENT_PATH = '/.well-known/vanilla-server.json';
+export const SITES_PATH = '/api/sites';
 export const MAX_SITES = 256;
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_FETCH_BYTES = 8 * 1024;
+const MAX_ANNOUNCEMENT_FETCH_BYTES = 8 * 1024;
+const MAX_LIST_FETCH_BYTES = 1024 * 1024;
+const MAX_LISTED_SITES = 512;
 const MAX_CONCURRENT_CHECKS = 4;
+// Maintenance: each round checks again the sites not checked for a while,
+// drops those unreachable for too long, and reads the lists of a few sites.
+export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
+const FIRST_MAINTENANCE_DELAY_MS = 60 * 1000;
+export const RECHECK_AFTER_MS = 12 * 60 * 60 * 1000;
+export const DROP_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const RECHECKS_PER_ROUND = 16;
+const EXCHANGES_PER_ROUND = 4;
+const NEW_SITES_PER_ROUND = 16;
+// A full list makes room only by dropping a site that failed this many checks.
+const REPLACEABLE_AFTER_FAILURES = 3;
 
 // Addresses a server must never be made to fetch from: this machine, private
 // networks, and reserved ranges, including IPv6 forms that embed them. IPv4
@@ -55,13 +69,15 @@ function reachError(error) {
   return new SiteCheckError('The site could not be reached.');
 }
 
-// Fetches the announcement that a site serves. Only public addresses are
-// contacted, checked when connecting so that DNS cannot point elsewhere
+// Sends a request to a site and reads a JSON answer. Only public addresses
+// are contacted, checked when connecting so that DNS cannot point elsewhere
 // afterwards; redirects are not followed. With allowLoopback, a site on
 // this machine is also accepted, for development.
-export function fetchSiteAnnouncement(siteUrl, { allowLoopback = false, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+export function requestSiteJson(siteUrl, path, {
+  method = 'GET', body = undefined, maxBytes = MAX_ANNOUNCEMENT_FETCH_BYTES, allowLoopback = false, timeoutMs = FETCH_TIMEOUT_MS,
+} = {}) {
   const allowed = (address) => isPublicAddress(address) || (allowLoopback && isLoopbackAddress(address));
-  const url = new URL(ANNOUNCEMENT_PATH, siteUrl);
+  const url = new URL(path, siteUrl);
   if (url.protocol === 'http:' && !allowLoopback) return Promise.reject(new SiteCheckError('The site must use https://.'));
   const literal = url.hostname.replace(/^\[|\]$/gu, '');
   if (isIP(literal) && !allowed(literal)) return Promise.reject(new SiteCheckError('The site address is not a public address.'));
@@ -75,20 +91,21 @@ export function fetchSiteAnnouncement(siteUrl, { allowLoopback = false, timeoutM
       return callback(null, addresses[0].address, addresses[0].family);
     });
   };
+  const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
-    const request = client.get(url, {
-      lookup, agent: false, headers: { accept: 'application/json', 'user-agent': 'Vanilla site check' },
-    }, (response) => {
-      if (response.statusCode !== 200) {
+    const headers = { accept: 'application/json', 'user-agent': 'Vanilla site check' };
+    if (payload !== undefined) headers['content-type'] = 'application/json';
+    const request = client.request(url, { method, lookup, agent: false, headers }, (response) => {
+      if (response.statusCode < 200 || response.statusCode > 299) {
         response.resume();
-        return request.destroy(new SiteCheckError(`The site answered ${ANNOUNCEMENT_PATH} with HTTP status ${response.statusCode}.`));
+        return request.destroy(new SiteCheckError(`The site answered ${path} with HTTP status ${response.statusCode}.`));
       }
       const chunks = [];
       let size = 0;
       response.on('data', (chunk) => {
         size += chunk.length;
-        if (size > MAX_FETCH_BYTES) request.destroy(new SiteCheckError('The site announcement is too large.'));
+        if (size > maxBytes) request.destroy(new SiteCheckError(`The answer of the site to ${path} is too large.`));
         else chunks.push(chunk);
       });
       response.on('end', () => {
@@ -96,7 +113,7 @@ export function fetchSiteAnnouncement(siteUrl, { allowLoopback = false, timeoutM
         try {
           resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
         } catch {
-          reject(new SiteCheckError('The site announcement is not valid JSON.'));
+          reject(new SiteCheckError(`The answer of the site to ${path} is not valid JSON.`));
         }
       });
     });
@@ -105,26 +122,41 @@ export function fetchSiteAnnouncement(siteUrl, { allowLoopback = false, timeoutM
       clearTimeout(timer);
       reject(reachError(error));
     });
+    request.end(payload);
   });
+}
+
+export function fetchSiteAnnouncement(siteUrl, options = {}) {
+  return requestSiteJson(siteUrl, ANNOUNCEMENT_PATH, options);
 }
 
 function isSiteRecord(value) {
   return value && typeof value === 'object' && typeof value.approved_at === 'string' &&
-    typeof value.checked_at === 'string' && isRelayableAnnouncement(value.announcement) &&
+    typeof value.checked_at === 'string' && Number.isSafeInteger(value.failures ?? 0) &&
+    isRelayableAnnouncement(value.announcement) &&
     typeof value.announcement.payload?.site_url === 'string' && typeof value.announcement.payload?.server_id === 'string';
 }
+
+const siteUrlOf = (record) => record.announcement.payload.site_url;
+const serverIdOf = (record) => record.announcement.payload.server_id;
 
 export function createSiteRegistry({
   file,
   ownServerId = null,
+  // This site's own address. When set, the registry introduces this site
+  // to every site it newly approves, so that the other site learns it too.
+  ownSiteUrl = null,
   maxSites = MAX_SITES,
   allowLoopback = false,
-  fetchAnnouncement = (siteUrl) => fetchSiteAnnouncement(siteUrl, { allowLoopback }),
+  requestJson = (siteUrl, path, options) => requestSiteJson(siteUrl, path, { ...options, allowLoopback }),
   now = Date.now,
+  random = Math.random,
 } = {}) {
   let sites = [];
   const pending = new Map();
   let saving = Promise.resolve();
+  let maintaining = null;
+  let timers = [];
 
   async function save() {
     if (!file) return;
@@ -138,8 +170,10 @@ export function createSiteRegistry({
     return saving;
   }
 
-  async function check(siteUrl) {
-    const announcement = await fetchAnnouncement(siteUrl);
+  // Fetches a site's announcement from the site itself and checks that it
+  // names that address. Returns the announcement and its payload.
+  async function prove(siteUrl) {
+    const announcement = await requestJson(siteUrl, ANNOUNCEMENT_PATH, { maxBytes: MAX_ANNOUNCEMENT_FETCH_BYTES });
     if (!isRelayableAnnouncement(announcement)) throw new SiteCheckError('The site announcement is too large.');
     let payload;
     try {
@@ -153,16 +187,114 @@ export function createSiteRegistry({
         : `The server at that address announces another site address: ${payload.site_url}`);
     }
     if (payload.server_id === ownServerId) throw new SiteCheckError('That address is this site.');
+    return { announcement, payload };
+  }
+
+  // Stores a proven site. The newest proof wins: one entry per key and one
+  // per address. A full list makes room only by dropping a site that keeps
+  // failing, so new sites cannot push out working ones.
+  function store(siteUrl, announcement, payload) {
     const time = new Date(now()).toISOString();
-    // The newest proof wins: one entry per key and one per address.
-    const previous = sites.find((site) => site.announcement.payload.server_id === payload.server_id ||
-      site.announcement.payload.site_url === siteUrl);
-    const others = sites.filter((site) => site.announcement.payload.server_id !== payload.server_id &&
-      site.announcement.payload.site_url !== siteUrl);
-    if (!previous && others.length >= maxSites) throw new SiteCheckError('This server keeps no more sites.');
-    sites = [...others, { announcement, approved_at: previous?.approved_at ?? time, checked_at: time }];
+    const previous = sites.find((site) => serverIdOf(site) === payload.server_id || siteUrlOf(site) === siteUrl);
+    let others = sites.filter((site) => serverIdOf(site) !== payload.server_id && siteUrlOf(site) !== siteUrl);
+    if (!previous && others.length >= maxSites) {
+      const failing = others.filter(({ failures = 0 }) => failures >= REPLACEABLE_AFTER_FAILURES);
+      if (failing.length === 0) throw new SiteCheckError('This server keeps no more sites.');
+      const worst = failing.reduce((left, right) => (right.failures > left.failures ? right : left));
+      others = others.filter((site) => site !== worst);
+    }
+    sites = [...others, { announcement, approved_at: previous?.approved_at ?? time, checked_at: time, failures: 0 }];
+    return !previous;
+  }
+
+  function introduce(siteUrl) {
+    if (!ownSiteUrl) return;
+    requestJson(siteUrl, SITES_PATH, { method: 'POST', body: { url: ownSiteUrl } }).catch(() => {});
+  }
+
+  async function approve(siteUrl) {
+    const { announcement, payload } = await prove(siteUrl);
+    const added = store(siteUrl, announcement, payload);
     await save();
-    return { site_url: siteUrl, server_id: payload.server_id, added: !previous };
+    if (added) introduce(siteUrl);
+    return { site_url: siteUrl, server_id: payload.server_id, added };
+  }
+
+  // Checks a stored site again. A site that cannot prove its address any
+  // more counts a failure, and one without a successful check for
+  // DROP_AFTER_MS is dropped.
+  async function recheck(record) {
+    const siteUrl = siteUrlOf(record);
+    try {
+      const { announcement, payload } = await prove(siteUrl);
+      store(siteUrl, announcement, payload);
+    } catch {
+      if (!sites.includes(record)) return;
+      if (now() - Date.parse(record.checked_at) >= DROP_AFTER_MS) {
+        sites = sites.filter((site) => site !== record);
+      } else {
+        sites = sites.map((site) => (site === record ? { ...site, failures: (site.failures ?? 0) + 1 } : site));
+      }
+    }
+  }
+
+  // Reads the list of another site and returns the addresses of sites that
+  // are not known here. Their announcements are only a hint: each one must
+  // still prove its own address before it is stored.
+  async function unknownSitesListedBy(siteUrl) {
+    const answer = await requestJson(siteUrl, SITES_PATH, { maxBytes: MAX_LIST_FETCH_BYTES });
+    if (!Array.isArray(answer?.sites)) return [];
+    const found = [];
+    for (const announcement of answer.sites.slice(0, MAX_LISTED_SITES)) {
+      let payload;
+      try {
+        payload = await verifyServerAnnouncement(announcement, { now: now() });
+      } catch {
+        continue;
+      }
+      const url = payload.site_url;
+      if (url === null || payload.server_id === ownServerId || url === ownSiteUrl ||
+        sites.some((site) => siteUrlOf(site) === url || serverIdOf(site) === payload.server_id)) continue;
+      found.push(url);
+    }
+    return found;
+  }
+
+  function shuffled(values) {
+    const copy = [...values];
+    for (let index = copy.length - 1; index > 0; index -= 1) {
+      const other = Math.floor(random() * (index + 1));
+      [copy[index], copy[other]] = [copy[other], copy[index]];
+    }
+    return copy;
+  }
+
+  async function maintain() {
+    const time = now();
+    const stale = sites
+      .filter((site) => time - Date.parse(site.checked_at) >= RECHECK_AFTER_MS || (site.failures ?? 0) > 0)
+      .sort((left, right) => Date.parse(left.checked_at) - Date.parse(right.checked_at))
+      .slice(0, RECHECKS_PER_ROUND);
+    for (const record of stale) await recheck(record);
+
+    const sources = shuffled(sites.filter(({ failures = 0 }) => failures === 0)).slice(0, EXCHANGES_PER_ROUND);
+    const candidates = new Set();
+    for (const site of sources) {
+      try {
+        for (const url of await unknownSitesListedBy(siteUrlOf(site))) candidates.add(url);
+      } catch {
+        // An unreachable site shows up in its own next check.
+      }
+    }
+    for (const url of [...candidates].slice(0, NEW_SITES_PER_ROUND)) {
+      try {
+        const { announcement, payload } = await prove(url);
+        if (store(url, announcement, payload)) introduce(url);
+      } catch {
+        // Not proven, or no room: the site may be found again later.
+      }
+    }
+    await save();
   }
 
   return {
@@ -178,7 +310,7 @@ export function createSiteRegistry({
       if (stored?.format !== 'vanilla-sites' || stored.version !== 1 || !Array.isArray(stored.sites)) {
         throw new Error(`The site list in ${file} has an unknown format.`);
       }
-      sites = stored.sites.filter(isSiteRecord).slice(0, maxSites);
+      sites = stored.sites.filter(isSiteRecord).slice(0, maxSites).map((site) => ({ failures: 0, ...site }));
     },
 
     // Signed announcements of the approved sites.
@@ -199,9 +331,31 @@ export function createSiteRegistry({
       if (pending.size >= MAX_CONCURRENT_CHECKS) {
         return Promise.reject(new SiteCheckError('This server is checking other sites. Try again in a minute.'));
       }
-      const promise = check(siteUrl).finally(() => pending.delete(siteUrl));
+      const promise = approve(siteUrl).finally(() => pending.delete(siteUrl));
       pending.set(siteUrl, promise);
       return promise;
+    },
+
+    // Runs one maintenance round; rounds never overlap.
+    maintain() {
+      maintaining ??= maintain().finally(() => { maintaining = null; });
+      return maintaining;
+    },
+
+    start({ intervalMs = MAINTENANCE_INTERVAL_MS, firstDelayMs = FIRST_MAINTENANCE_DELAY_MS } = {}) {
+      const run = () => { this.maintain().catch(() => {}); };
+      const first = setTimeout(run, firstDelayMs);
+      const every = setInterval(run, intervalMs);
+      first.unref?.();
+      every.unref?.();
+      timers = [first, every];
+    },
+
+    async stop() {
+      for (const timer of timers) clearTimeout(timer);
+      timers = [];
+      await maintaining;
+      await saving;
     },
   };
 }

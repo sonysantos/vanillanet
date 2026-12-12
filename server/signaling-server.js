@@ -27,12 +27,11 @@ import {
   validateSignalingPayload,
 } from '../src/signaling-protocol.js';
 import { createSiteFiles } from './site-files.js';
-import { ANNOUNCEMENT_PATH, SiteCheckError } from './site-registry.js';
+import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.js';
 
 // Every server publishes its current signed announcement here, so anyone can
 // check which key controls the address it is served from.
-export { ANNOUNCEMENT_PATH };
-export const SITES_PATH = '/api/sites';
+export { ANNOUNCEMENT_PATH, SITES_PATH };
 const MAX_REGISTRATION_BODY_BYTES = 4 * 1024;
 const MAX_TRACKED_REGISTRATION_IPS = 10_000;
 

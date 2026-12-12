@@ -126,6 +126,11 @@ other sites:
   `Access-Control-Allow-Origin: *`. A reader must verify each
   announcement itself.
 
+Sites use these two requests among themselves: a site that approves a new
+site registers its own address there, and sites periodically read each
+other's lists. A site learned from a list is stored only after its own
+address serves a valid announcement naming that address.
+
 **Node announcement** (`node_announce`): `node_id`, `public_key`,
 `protocol_version` (the peer protocol, currently 3), `interests` (at most
 10 strings of 1 to 64 UTF-16 code units), `server_ids` (1 to 8 servers the

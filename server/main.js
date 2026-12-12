@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
 import { createSiteRegistry } from './site-registry.js';
+import { normalizeSiteUrl } from '../src/discovery.js';
 
 const environmentLimits = {
   challengeLifetimeMs: 'VANILLA_SIGNAL_CHALLENGE_LIFETIME_MS',
@@ -46,9 +47,11 @@ if (siteUrl !== undefined) {
   siteRegistry = createSiteRegistry({
     file: process.env.VANILLA_SITES_FILE ?? fileURLToPath(new URL('./.data/sites.json', import.meta.url)),
     ownServerId: identity.nodeId,
+    ownSiteUrl: normalizeSiteUrl(siteUrl),
     allowLoopback: process.env.VANILLA_SITES_ALLOW_LOOPBACK === 'true',
   });
   await siteRegistry.load();
+  siteRegistry.start();
 }
 
 const server = await createSignalingServer({
@@ -61,6 +64,7 @@ process.stdout.write(`Announced endpoints: ${server.endpoints.join(', ')}\n`);
 if (server.siteUrl) process.stdout.write(`Site: ${server.siteUrl} (app files from ${siteDirectory})\n`);
 
 async function shutdown() {
+  await siteRegistry?.stop();
   await server.close();
   process.exit(0);
 }

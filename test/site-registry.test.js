@@ -7,7 +7,9 @@ import { after, afterEach, before, test } from 'node:test';
 import { createServerAnnouncement } from '../src/discovery.js';
 import { createIdentity } from '../src/identity.js';
 import { SITES_PATH, createSignalingServer } from '../server/signaling-server.js';
-import { SiteCheckError, createSiteRegistry, fetchSiteAnnouncement, isPublicAddress } from '../server/site-registry.js';
+import {
+  ANNOUNCEMENT_PATH, DROP_AFTER_MS, RECHECK_AFTER_MS, SiteCheckError, createSiteRegistry, fetchSiteAnnouncement, isPublicAddress,
+} from '../server/site-registry.js';
 
 let folder;
 const servers = [];
@@ -24,14 +26,43 @@ after(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-// A local Vanilla site on a free port, announcing its own loopback address.
-async function startSite(options = {}) {
+async function freePort() {
   const probe = await createSignalingServer({ host: '127.0.0.1', port: 0 });
   const { port } = probe;
   await probe.close();
+  return port;
+}
+
+// A local Vanilla site on a free port, announcing its own loopback address.
+async function startSite(options = {}) {
+  const port = await freePort();
   const server = await createSignalingServer({ host: '127.0.0.1', port, siteUrl: `http://127.0.0.1:${port}/`, ...options });
   servers.push(server);
   return server;
+}
+
+// A local site that keeps a site list and introduces itself, as main.js does.
+async function startListingSite() {
+  const port = await freePort();
+  const identity = await createIdentity();
+  const siteUrl = `http://127.0.0.1:${port}/`;
+  const registry = createSiteRegistry({ ownServerId: identity.nodeId, ownSiteUrl: siteUrl, allowLoopback: true });
+  const server = await createSignalingServer({ host: '127.0.0.1', port, identity, siteUrl, siteRegistry: registry });
+  servers.push(server);
+  return { server, registry, siteUrl };
+}
+
+// A fake network: each address answers its announcement and its list.
+function serve(network, posts = []) {
+  return async (url, path, { method = 'GET', body } = {}) => {
+    if (method === 'POST') {
+      posts.push({ url, body });
+      return {};
+    }
+    const answer = path === ANNOUNCEMENT_PATH ? network[url] : network[`${url}list`];
+    if (answer === undefined) throw new SiteCheckError('The site could not be reached.');
+    return structuredClone(answer);
+  };
 }
 
 function post(server, body, headers = { 'content-type': 'application/json' }) {
@@ -88,7 +119,7 @@ test('refuses sites that do not prove the submitted address', async () => {
     'https://c.example.org/': await announce({}),
     'https://d.example.org/': { ...(await announce({ siteUrl: 'https://a.example.org/' })), signature: 'x' },
   };
-  const registry = createSiteRegistry({ fetchAnnouncement: async (url) => structuredClone(answers[url]), ownServerId: 'sha256:self' });
+  const registry = createSiteRegistry({ requestJson: serve(answers), ownServerId: 'sha256:self' });
   await registry.register('https://a.example.org');
   await assert.rejects(registry.register('https://b.example.org/'), /announces another site address/u);
   await assert.rejects(registry.register('https://c.example.org/'), /does not announce a Vanilla site/u);
@@ -97,14 +128,14 @@ test('refuses sites that do not prove the submitted address', async () => {
   await assert.rejects(registry.register('https://e.example.org/path'), /site address alone/u);
   assert.equal(registry.list().length, 1);
 
-  const own = createSiteRegistry({ fetchAnnouncement: async () => answers['https://a.example.org/'], ownServerId: identity.nodeId });
+  const own = createSiteRegistry({ requestJson: serve(answers), ownServerId: identity.nodeId });
   await assert.rejects(own.register('https://a.example.org/'), /this site/u);
 });
 
 test('keeps one entry per key and per address, and a bounded list', async () => {
   const keys = await Promise.all([1, 2, 3].map(() => createIdentity()));
   let current = {};
-  const registry = createSiteRegistry({ maxSites: 2, fetchAnnouncement: async (url) => current[url] });
+  const registry = createSiteRegistry({ maxSites: 2, requestJson: async (url) => structuredClone(current[url]) });
   const announce = (identity, host) => createServerAnnouncement(identity, {
     endpoints: [`wss://${host}/`], signalingVersion: 2, siteUrl: `https://${host}/`,
   });
@@ -117,6 +148,104 @@ test('keeps one entry per key and per address, and a bounded list', async () => 
   assert.deepEqual(registry.list().map(({ payload }) => payload.site_url).sort(), ['https://b.example.org/', 'https://n.example.org/']);
   current['https://c.example.org/'] = await announce(keys[2], 'c.example.org');
   await assert.rejects(registry.register('https://c.example.org/'), /no more sites/u);
+});
+
+async function siteAnnouncement(identity, host, fields = {}) {
+  return createServerAnnouncement(identity, {
+    endpoints: [`wss://${host}/`], signalingVersion: 2, siteUrl: `https://${host}/`, ...fields,
+  });
+}
+
+test('checks sites again, counts failures, and drops long-unreachable sites', async () => {
+  const [a, b] = await Promise.all([createIdentity(), createIdentity()]);
+  let time = Date.parse('2026-12-10T00:00:00.000Z');
+  const network = {};
+  const registry = createSiteRegistry({ requestJson: serve(network), now: () => time });
+  network['https://a.example.org/'] = await siteAnnouncement(a, 'a.example.org', { now: time });
+  network['https://b.example.org/'] = await siteAnnouncement(b, 'b.example.org', { now: time });
+  await registry.register('https://a.example.org/');
+  await registry.register('https://b.example.org/');
+
+  // Half a day later, A renewed its announcement and B is down.
+  time += RECHECK_AFTER_MS;
+  network['https://a.example.org/'] = await siteAnnouncement(a, 'a.example.org', { now: time });
+  delete network['https://b.example.org/'];
+  await registry.maintain();
+  const renewed = registry.list().find(({ payload }) => payload.server_id === a.nodeId);
+  assert.equal(renewed.payload.issued_at, new Date(time).toISOString());
+  assert.equal(registry.list().length, 2);
+
+  // B is kept while it has been unreachable for less than DROP_AFTER_MS.
+  time += DROP_AFTER_MS - RECHECK_AFTER_MS - 1;
+  network['https://a.example.org/'] = await siteAnnouncement(a, 'a.example.org', { now: time });
+  await registry.maintain();
+  assert.equal(registry.list().length, 2);
+  time += 1;
+  await registry.maintain();
+  assert.deepEqual(registry.list().map(({ payload }) => payload.server_id), [a.nodeId]);
+});
+
+test('learns sites from the lists of other sites, but only those that prove their address', async () => {
+  const [self, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => createIdentity()));
+  const network = {};
+  const posts = [];
+  const registry = createSiteRegistry({
+    requestJson: serve(network, posts), ownServerId: self.nodeId, ownSiteUrl: 'https://self.example.org/',
+  });
+  const own = await siteAnnouncement(self, 'self.example.org');
+  network['https://b.example.org/'] = await siteAnnouncement(b, 'b.example.org');
+  network['https://c.example.org/'] = await siteAnnouncement(c, 'c.example.org');
+  const dClaim = await siteAnnouncement(d, 'd.example.org');
+  // D's own address serves another key's announcement, so D is not proven.
+  network['https://d.example.org/'] = await siteAnnouncement(c, 'c.example.org');
+  const forged = { ...network['https://c.example.org/'], signature: network['https://b.example.org/'].signature };
+  network['https://b.example.org/list'] = { sites: [network['https://b.example.org/'], own, network['https://c.example.org/'], dClaim, forged, 'junk'] };
+
+  await registry.register('https://b.example.org/');
+  // Approving B introduced this site to B.
+  assert.deepEqual(posts.splice(0), [{ url: 'https://b.example.org/', body: { url: 'https://self.example.org/' } }]);
+
+  await registry.maintain();
+  assert.deepEqual(registry.list().map(({ payload }) => payload.site_url).sort(), ['https://b.example.org/', 'https://c.example.org/']);
+  assert.deepEqual(posts, [{ url: 'https://c.example.org/', body: { url: 'https://self.example.org/' } }]);
+});
+
+test('a full list makes room only by dropping a site that keeps failing', async () => {
+  const [a, b, c] = await Promise.all([1, 2, 3].map(() => createIdentity()));
+  let time = Date.parse('2026-12-10T00:00:00.000Z');
+  const network = {};
+  const registry = createSiteRegistry({ maxSites: 2, requestJson: serve(network), now: () => time });
+  network['https://a.example.org/'] = await siteAnnouncement(a, 'a.example.org', { now: time });
+  network['https://b.example.org/'] = await siteAnnouncement(b, 'b.example.org', { now: time });
+  network['https://c.example.org/'] = await siteAnnouncement(c, 'c.example.org', { now: time });
+  await registry.register('https://a.example.org/');
+  await registry.register('https://b.example.org/');
+  await assert.rejects(registry.register('https://c.example.org/'), /no more sites/u);
+
+  delete network['https://b.example.org/'];
+  for (let round = 0; round < 3; round += 1) {
+    time += RECHECK_AFTER_MS;
+    network['https://a.example.org/'] = await siteAnnouncement(a, 'a.example.org', { now: time });
+    network['https://c.example.org/'] = await siteAnnouncement(c, 'c.example.org', { now: time });
+    await registry.maintain();
+  }
+  await registry.register('https://c.example.org/');
+  assert.deepEqual(registry.list().map(({ payload }) => payload.site_url).sort(), ['https://a.example.org/', 'https://c.example.org/']);
+});
+
+test('local sites introduce themselves and exchange their lists', async () => {
+  const [a, b, c] = [await startListingSite(), await startListingSite(), await startListingSite()];
+  // Registering B at A also introduces A to B.
+  assert.equal((await post(a.server, { url: b.siteUrl })).status, 201);
+  const knows = (site, other) => site.registry.list().some(({ payload }) => payload.site_url === other.siteUrl);
+  for (let attempt = 0; attempt < 50 && !knows(b, a); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(knows(b, a), true);
+
+  // C registers at B only; A learns C from B's list.
+  assert.equal((await post(b.server, { url: c.siteUrl })).status, 201);
+  await a.registry.maintain();
+  assert.equal(knows(a, c), true);
+  await Promise.all([a, b, c].map(({ registry }) => registry.stop()));
 });
 
 test('an unreadable site list stops the server from starting', async () => {

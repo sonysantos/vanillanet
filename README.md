@@ -145,8 +145,13 @@ site in `server/.data/sites.json` (or `VANILLA_SITES_FILE`). It contacts
 only public addresses; set `VANILLA_SITES_ALLOW_LOOPBACK=true` to
 register sites on this machine while developing, never on a public
 server. `VANILLA_SITE_REGISTRATIONS_PER_HOUR` can lower the limit of 5
-registrations per client IP per hour. Sharing the list of sites between
-servers and nodes is not implemented yet.
+registrations per client IP per hour.
+
+Sites share what they know: a site that approves another registers
+itself there in return, and every hour each site checks its sites again,
+drops those unreachable for a week, and reads the lists of a few others,
+verifying each new site at its own address. Sharing the list of sites
+with nodes is not implemented yet.
 
 ## Why Vanilla?
 
