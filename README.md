@@ -115,9 +115,29 @@ The formats and messages are documented in
 [docs/PROTOCOL.md](docs/PROTOCOL.md), with fixed examples for other
 implementations in `docs/protocol-vectors.json`.
 
-A build can set its built-in signaling server with
+A production build connects to the signaling service of the site it is
+served from. A build can name another built-in signaling server with
 `VITE_VANILLA_SIGNALING_URL`, for example
 `VITE_VANILLA_SIGNALING_URL=wss://signal.example.org/ npm run build`.
+
+### Run a Vanilla site
+
+A Vanilla site serves the app and its signaling service from one HTTPS
+address. Build the app, then start the server with the site address:
+
+```sh
+npm run build
+VANILLA_SITE_URL=https://vanilla.example.org/ npm run signaling
+```
+
+The server then serves the files in `dist/` (or `VANILLA_SITE_DIR`),
+accepts signaling at `wss://vanilla.example.org/`, and publishes its
+signed announcement at `/.well-known/vanilla-server.json`. Put it behind
+a TLS-terminating proxy that forwards both HTTPS and WebSocket traffic.
+To try it locally, use `VANILLA_SITE_URL=http://127.0.0.1:8787/` and open
+that address. Each site keeps its own browser data, so a node on one site
+is a different node from one on another site. Registering sites and
+sharing the list of sites are not implemented yet.
 
 ## Why Vanilla?
 

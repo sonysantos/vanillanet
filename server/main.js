@@ -31,11 +31,20 @@ const { identity, created } = await loadOrCreateServerIdentity(keyFile);
 const publicUrls = process.env.VANILLA_SERVER_PUBLIC_URLS
   ?.split(',').map((value) => value.trim()).filter(Boolean);
 
-const server = await createSignalingServer({ identity, publicUrls: publicUrls?.length ? publicUrls : undefined, limits });
+// A site serves the built app (npm run build) and its signaling service from
+// one address. Without VANILLA_SITE_URL the server only does signaling.
+const siteUrl = process.env.VANILLA_SITE_URL?.trim() || undefined;
+const siteDirectory = siteUrl === undefined ? undefined
+  : process.env.VANILLA_SITE_DIR ?? fileURLToPath(new URL('../dist/', import.meta.url));
+
+const server = await createSignalingServer({
+  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, limits,
+});
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);
 process.stdout.write(`Server ID: ${server.serverId}\n`);
 process.stdout.write(`Announced endpoints: ${server.endpoints.join(', ')}\n`);
+if (server.siteUrl) process.stdout.write(`Site: ${server.siteUrl} (app files from ${siteDirectory})\n`);
 
 async function shutdown() {
   await server.close();

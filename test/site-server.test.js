@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+
+import { verifyServerAnnouncement } from '../src/discovery.js';
+import { ANNOUNCEMENT_PATH, createSignalingServer } from '../server/signaling-server.js';
+
+let folder;
+let site;
+
+before(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'vanilla-site-'));
+  await mkdir(join(folder, 'dist', 'assets'), { recursive: true });
+  await writeFile(join(folder, 'dist', 'index.html'), '<!doctype html><title>Vanilla</title>');
+  await writeFile(join(folder, 'dist', 'assets', 'app-1234.js'), 'export {};');
+  await writeFile(join(folder, 'secret.txt'), 'outside the site');
+  site = await createSignalingServer({ host: '127.0.0.1', port: 0, siteDirectory: join(folder, 'dist') });
+});
+
+after(async () => {
+  await site?.close();
+  await rm(folder, { recursive: true, force: true });
+});
+
+// Sends the path exactly as given, without the URL normalization of fetch.
+function get(server, path, method = 'GET') {
+  return new Promise((resolve, reject) => {
+    const outgoing = request({ host: '127.0.0.1', port: server.port, path, method }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    outgoing.on('error', reject);
+    outgoing.end();
+  });
+}
+
+test('publishes the current signed announcement at a well-known address', async () => {
+  const response = await get(site, ANNOUNCEMENT_PATH);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['access-control-allow-origin'], '*');
+  assert.match(response.headers['content-type'], /^application\/json/u);
+  const payload = await verifyServerAnnouncement(JSON.parse(response.body));
+  assert.equal(payload.server_id, site.serverId);
+  assert.equal(payload.site_url, null);
+});
+
+test('serves the app files, and the app page for app routes', async () => {
+  const index = await get(site, '/');
+  assert.equal(index.status, 200);
+  assert.match(index.body, /<title>Vanilla/u);
+  assert.equal(index.headers['cache-control'], 'no-cache');
+  assert.equal(index.headers['x-content-type-options'], 'nosniff');
+
+  const asset = await get(site, '/assets/app-1234.js');
+  assert.equal(asset.body, 'export {};');
+  assert.match(asset.headers['content-type'], /^text\/javascript/u);
+  assert.match(asset.headers['cache-control'], /immutable/u);
+
+  for (const route of ['/posts/0f8fad5b-d9cb-469f-a165-70867728950e', '/nodes/sha256:00', '/register']) {
+    assert.match((await get(site, route)).body, /<title>Vanilla/u, route);
+  }
+  assert.equal((await get(site, '/assets/missing.js')).status, 404);
+  assert.equal((await get(site, '/', 'HEAD')).body, '');
+  assert.equal((await get(site, '/', 'POST')).status, 405);
+});
+
+test('never serves files outside the site directory', async () => {
+  for (const path of ['/../secret.txt', '/..%2fsecret.txt', '/assets/..%2f..%2fsecret.txt', '/..%5csecret.txt', '/%00', '/%E0%A4%A']) {
+    const response = await get(site, path);
+    assert.notEqual(response.status, 200, path);
+    assert.doesNotMatch(response.body, /outside the site/u, path);
+  }
+});
+
+test('a site announces its address and signaling at that address', async () => {
+  const server = await createSignalingServer({ host: '127.0.0.1', port: 0, siteUrl: 'https://vanilla.example.org' });
+  try {
+    assert.equal(server.siteUrl, 'https://vanilla.example.org/');
+    assert.deepEqual(server.endpoints, ['wss://vanilla.example.org/']);
+    const payload = await verifyServerAnnouncement(JSON.parse((await get(server, ANNOUNCEMENT_PATH)).body));
+    assert.equal(payload.site_url, 'https://vanilla.example.org/');
+    // Without a site directory, the server serves no app files.
+    assert.equal((await get(server, '/')).status, 404);
+  } finally {
+    await server.close();
+  }
+  await assert.rejects(
+    createSignalingServer({ host: '127.0.0.1', port: 0, siteUrl: 'https://vanilla.example.org', publicUrls: ['wss://other.example.org'] }),
+    /must use the site address/u,
+  );
+  await assert.rejects(createSignalingServer({ host: '127.0.0.1', port: 0, siteUrl: 'http://vanilla.example.org' }), /must use https/u);
+});

@@ -25,7 +25,7 @@ export const SERVER_CAPABILITIES = Object.freeze(['signaling']);
 const SERVER_ID = /^sha256:[0-9a-f]{64}$/u;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const NODE_PAYLOAD_KEYS = ['expires_at', 'interests', 'issued_at', 'node_id', 'protocol_version', 'public_key', 'server_ids'];
-const PAYLOAD_KEYS = ['capabilities', 'endpoints', 'expires_at', 'issued_at', 'public_key', 'server_id', 'signaling_version'];
+const PAYLOAD_KEYS = ['capabilities', 'endpoints', 'expires_at', 'issued_at', 'public_key', 'server_id', 'signaling_version', 'site_url'];
 
 export function isServerId(value) {
   return typeof value === 'string' && SERVER_ID.test(value);
@@ -44,6 +44,31 @@ export function normalizeSignalingEndpoint(value) {
   }
   if (url.username || url.password || url.hash) throw new TypeError('Signaling endpoint must not contain credentials or a fragment.');
   return url.href;
+}
+
+// A Vanilla site is the address people open in a browser: an HTTPS origin,
+// or plain HTTP on loopback for development. Returns the normalized URL.
+export function normalizeSiteUrl(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 2048) {
+    throw new TypeError('Site URL must be a URL of at most 2048 characters.');
+  }
+  const url = new URL(value);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('Site URL must use https://.');
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname)) throw new TypeError('Remote site URLs must use https://.');
+  if (url.username || url.password || url.hash || url.search || url.pathname !== '/') {
+    throw new TypeError('Site URL must be the site address alone, without a path, query, or credentials.');
+  }
+  return url.href;
+}
+
+// A site runs its signaling service at its own address, so the proof that an
+// operator controls the site also covers the endpoints it announces.
+function checkSiteEndpoints(siteUrl, endpoints) {
+  if (siteUrl === null) return;
+  const { host } = new URL(siteUrl);
+  if (endpoints.some((endpoint) => new URL(endpoint).host !== host)) {
+    throw new TypeError('The signaling endpoints of a site must use the site address.');
+  }
 }
 
 // Whether an endpoint points at this machine or a private network. Such an
@@ -129,6 +154,7 @@ function verifyLifetime({ issued_at: issued, expires_at: expires }, maximum, now
 export async function createServerAnnouncement(identity, {
   endpoints,
   signalingVersion,
+  siteUrl = null,
   now = Date.now(),
   lifetimeMs = SERVER_ANNOUNCEMENT_LIFETIME_MS,
 }) {
@@ -140,6 +166,8 @@ export async function createServerAnnouncement(identity, {
   }
   const normalized = endpoints.map(normalizeSignalingEndpoint);
   if (new Set(normalized).size !== normalized.length) throw new TypeError('Server endpoints must be unique.');
+  const site = siteUrl === null ? null : normalizeSiteUrl(siteUrl);
+  checkSiteEndpoints(site, normalized);
   return signEnvelope(identity, {
     protocol: 'vanilla',
     version: 1,
@@ -150,6 +178,7 @@ export async function createServerAnnouncement(identity, {
       endpoints: normalized,
       signaling_version: signalingVersion,
       capabilities: [...SERVER_CAPABILITIES],
+      site_url: site,
       issued_at: new Date(now).toISOString(),
       expires_at: new Date(now + lifetimeMs).toISOString(),
     },
@@ -185,6 +214,10 @@ export async function verifyServerAnnouncement(envelope, { now = Date.now() } = 
     new Set(payload.endpoints).size !== payload.endpoints.length) {
     throw new TypeError('Server announcement endpoints are invalid.');
   }
+  if (payload.site_url !== null && (typeof payload.site_url !== 'string' || normalizeSiteUrl(payload.site_url) !== payload.site_url)) {
+    throw new TypeError('Server announcement site URL is invalid.');
+  }
+  checkSiteEndpoints(payload.site_url, payload.endpoints);
   verifyLifetime(payload, MAX_SERVER_ANNOUNCEMENT_LIFETIME_MS, now, 'Server announcement');
   if (!(await verifyEnvelope(payload.public_key, envelope))) {
     throw new TypeError('Server announcement signature is invalid.');

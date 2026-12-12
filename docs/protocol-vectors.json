@@ -148,16 +148,17 @@
       "server_id": "sha256:8b8d61ad407d5334db27ddcbd23fafadac9085803458a9ef83211edf19dd019c",
       "public_key": "p_z33O1VMdWsOFzHvaGk630A1iSKf4-9jbvd9zoh0qA",
       "endpoints": [
-        "wss://signal.example.org/"
+        "wss://vanilla.example.org/"
       ],
       "signaling_version": 2,
       "capabilities": [
         "signaling"
       ],
+      "site_url": "https://vanilla.example.org/",
       "issued_at": "2026-12-01T12:00:00.000Z",
       "expires_at": "2026-12-02T12:00:00.000Z"
     },
-    "signature": "L27S0EIZnD4uVLjufw7I5jwcY7fzWZ76drU2jp3uVKcHyHONA_j2t4LteqFJ4S8uzPimxQb6LKg0zPvmtoW4Cw"
+    "signature": "fDmzo1ygtQxlrbX8KOzZPY7_1T3lpJyDYBrJHNV__Myenxutf7F5PnuOXmY9uZqgi152AcQQppC58T65EKKqBw"
   },
   "signaling_auth": {
     "server_proof": {

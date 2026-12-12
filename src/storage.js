@@ -12,7 +12,23 @@ const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 4;
 // A build may set its built-in signaling server, for example a deployment or
 // the browser tests, which must not reach a server already running locally.
-const BUILTIN_SIGNALING_URL = normalizeSignalingEndpoint(import.meta.env?.VITE_VANILLA_SIGNALING_URL || 'ws://localhost:8787/');
+// A build may name its signaling server. Otherwise a production build uses
+// the signaling service of the site it is served from, and development uses
+// a local server.
+function builtinSignalingUrl() {
+  const configured = import.meta.env?.VITE_VANILLA_SIGNALING_URL;
+  if (configured) return normalizeSignalingEndpoint(configured);
+  if (import.meta.env?.PROD && globalThis.location?.host) {
+    try {
+      return normalizeSignalingEndpoint(`${globalThis.location.protocol === 'https:' ? 'wss' : 'ws'}://${globalThis.location.host}/`);
+    } catch {
+      // A remote page over plain HTTP cannot use plain ws://.
+    }
+  }
+  return normalizeSignalingEndpoint('ws://localhost:8787/');
+}
+
+const BUILTIN_SIGNALING_URL = builtinSignalingUrl();
 
 export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   servers: Object.freeze([Object.freeze({

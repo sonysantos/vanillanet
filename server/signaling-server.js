@@ -8,6 +8,7 @@ import {
   SERVER_ANNOUNCEMENT_LIFETIME_MS,
   createServerAnnouncement,
   normalizeSignalingEndpoint,
+  normalizeSiteUrl,
 } from '../src/discovery.js';
 import {
   createIdentity,
@@ -25,6 +26,11 @@ import {
   signalingEnvelope,
   validateSignalingPayload,
 } from '../src/signaling-protocol.js';
+import { createSiteFiles } from './site-files.js';
+
+// Every server publishes its current signed announcement here, so anyone can
+// check which key controls the address it is served from.
+export const ANNOUNCEMENT_PATH = '/.well-known/vanilla-server.json';
 
 export const SIGNALING_LIMITS = Object.freeze({
   challengeBytes: 32,
@@ -84,6 +90,8 @@ export async function createSignalingServer({
   port = Number(process.env.VANILLA_SERVER_PORT ?? 8787),
   identity = undefined,
   publicUrls = undefined,
+  siteUrl = undefined,
+  siteDirectory = undefined,
   trustProxyHeader = process.env.VANILLA_TRUST_PROXY === 'true',
   now = Date.now,
   getClientIp = (request) => {
@@ -95,11 +103,16 @@ export async function createSignalingServer({
   },
   limits: limitOverrides = {},
 } = {}) {
+  if (siteUrl !== undefined) {
+    siteUrl = normalizeSiteUrl(siteUrl);
+    // A site's signaling service listens at the site address itself.
+    publicUrls ??= [siteUrl.replace(/^http/u, 'ws')];
+  }
   if (publicUrls !== undefined) {
     if (!Array.isArray(publicUrls) || publicUrls.length === 0) throw new TypeError('Public URLs must be a non-empty array.');
     publicUrls = publicUrls.map(normalizeSignalingEndpoint);
   } else if (!LOOPBACK_LISTEN_HOSTS.has(host)) {
-    throw new TypeError('Set the public wss:// URLs of a server that listens on a non-loopback address.');
+    throw new TypeError('Set the site URL or the public wss:// URLs of a server that listens on a non-loopback address.');
   }
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new RangeError('Port is invalid.');
   if (!limitOverrides || typeof limitOverrides !== 'object' || Array.isArray(limitOverrides)) {
@@ -136,6 +149,7 @@ export async function createSignalingServer({
       const promise = createServerAnnouncement(serverIdentity, {
         endpoints,
         signalingVersion: SIGNALING_VERSION,
+        siteUrl: siteUrl ?? null,
         now: time,
       });
       announcement = { promise, refreshAt: time + SERVER_ANNOUNCEMENT_LIFETIME_MS / 2 };
@@ -143,9 +157,38 @@ export async function createSignalingServer({
     return announcement.promise;
   }
 
-  const httpServer = createServer((_request, response) => {
-    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end('Vanilla signaling service');
+  const siteFile = siteDirectory === undefined ? null : createSiteFiles(siteDirectory);
+
+  async function respond(request, response) {
+    const headers = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+    const reply = (status, extraHeaders = {}, body = '') => {
+      response.writeHead(status, { ...headers, ...extraHeaders });
+      response.end(request.method === 'HEAD' ? undefined : body);
+    };
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return reply(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' }, 'Method not allowed');
+    }
+    const { pathname } = new URL(request.url, 'http://localhost');
+    if (pathname === ANNOUNCEMENT_PATH) {
+      return reply(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-cache',
+        // Other sites and browsers may read the announcement to verify it.
+        'access-control-allow-origin': '*',
+      }, JSON.stringify(await currentAnnouncement()));
+    }
+    const file = siteFile ? await siteFile(pathname) : { status: 404 };
+    if (file.status !== 200) {
+      return reply(file.status, { 'content-type': 'text/plain; charset=utf-8' }, siteFile ? 'Not found' : 'Vanilla signaling service');
+    }
+    return reply(200, file.headers, file.body);
+  }
+
+  const httpServer = createServer((request, response) => {
+    respond(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('Internal error');
+    });
   });
   const webSocketServer = new WebSocketServer({
     server: httpServer,
@@ -358,6 +401,16 @@ export async function createSignalingServer({
     httpServer.listen(port, host, resolve);
   });
   endpoints ??= [loopbackEndpoint(host, httpServer.address().port)];
+  try {
+    // Fails now rather than on the first request if the site URL and the
+    // endpoints do not match.
+    await currentAnnouncement();
+  } catch (error) {
+    announcement = null;
+    clearInterval(heartbeatTimer);
+    await new Promise((resolve) => httpServer.close(() => resolve()));
+    throw error;
+  }
 
   return {
     serverId,
@@ -365,6 +418,7 @@ export async function createSignalingServer({
     get endpoints() {
       return [...endpoints];
     },
+    siteUrl: siteUrl ?? null,
     host,
     port: httpServer.address().port,
     webSocketServer,

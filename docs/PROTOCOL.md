@@ -98,8 +98,18 @@ prove who signed them, not that the server or node can be reached.
 **Server announcement** (`bootstrap_announce`): `server_id`, `public_key`,
 `endpoints` (1 to 8 unique `wss://` URLs; `ws://` only on loopback hosts),
 `signaling_version`, `capabilities` (currently `["signaling"]`),
-`issued_at`, and `expires_at`. It lasts 24 hours by default and at most 7
-days.
+`site_url`, `issued_at`, and `expires_at`. It lasts 24 hours by default
+and at most 7 days. `site_url` is `null` for a signaling-only server. For
+a Vanilla site it is the address people open: an `https://` origin
+followed by `/`, with no path, query, fragment, or credentials (`http://`
+only on loopback hosts), and every endpoint must have the same host,
+including the port, as the site.
+
+Every server serves its current announcement as JSON at
+`/.well-known/vanilla-server.json`, with
+`Access-Control-Allow-Origin: *`. Fetching it from a site's address and
+finding a valid announcement whose `site_url` is that address proves that
+the key holder controls the site.
 
 **Node announcement** (`node_announce`): `node_id`, `public_key`,
 `protocol_version` (the peer protocol, currently 3), `interests` (at most

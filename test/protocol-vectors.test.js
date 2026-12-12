@@ -57,7 +57,7 @@ async function buildVectors() {
       serverIds: [server.nodeId], protocolVersion: 3, interests: ['free software', 'música'], now: NOW,
     }),
     server_announcement: await createServerAnnouncement(server, {
-      endpoints: ['wss://signal.example.org/'], signalingVersion: 2, now: NOW,
+      endpoints: ['wss://vanilla.example.org/'], signalingVersion: 2, siteUrl: 'https://vanilla.example.org/', now: NOW,
     }),
     signaling_auth: {
       server_proof: await signEnvelope(server, {
@@ -97,7 +97,10 @@ async function buildBackup(vectors) {
 test('reproduces the documented protocol examples', async () => {
   const built = await buildVectors();
   if (process.env.UPDATE_PROTOCOL_VECTORS) {
-    const backup = await buildBackup(built);
+    // The backup is random, so an unchanged one is kept to keep the diff small.
+    const previous = await readFile(file, 'utf8').then(JSON.parse, () => null);
+    const fresh = await buildBackup(built);
+    const backup = previous && JSON.stringify(previous.backup?.data) === JSON.stringify(fresh.data) ? previous.backup : fresh;
     await writeFile(file, `${JSON.stringify({ ...built, backup }, null, 2)}\n`);
   }
   const { backup, ...documented } = JSON.parse(await readFile(file, 'utf8'));

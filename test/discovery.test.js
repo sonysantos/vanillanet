@@ -13,6 +13,7 @@ import {
   relayableAnnouncements,
   verifyNodeAnnouncement,
   normalizeSignalingEndpoint,
+  normalizeSiteUrl,
   verifyServerAnnouncement,
 } from '../src/discovery.js';
 import { createIdentity, signEnvelope } from '../src/identity.js';
@@ -39,6 +40,7 @@ test('creates and verifies a signed server announcement', async () => {
   assert.deepEqual(payload.endpoints, ['wss://signal.example.net/', 'ws://localhost:8787/']);
   assert.deepEqual(payload.capabilities, ['signaling']);
   assert.equal(payload.signaling_version, 2);
+  assert.equal(payload.site_url, null);
   assert.equal(payload.issued_at, '2026-12-10T12:00:00.000Z');
   assert.equal(payload.expires_at, '2026-12-11T12:00:00.000Z');
 });
@@ -82,6 +84,45 @@ test('accepts plain ws:// endpoints only on loopback hosts', async () => {
   assert.throws(() => normalizeSignalingEndpoint('wss://user:pass@signal.example.net'), /credentials/u);
   await assert.rejects(announcement({ endpoints: ['wss://a.example.net', 'wss://a.example.net/'] }), /unique/u);
   await assert.rejects(announcement({ endpoints: [] }), /1 to 8 endpoints/u);
+});
+
+test('a site announcement names its address, and its endpoints use that address', async () => {
+  const { envelope } = await announcement({ siteUrl: 'https://Vanilla.Example.org', endpoints: ['wss://vanilla.example.org/signal'] });
+  const payload = await verifyServerAnnouncement(envelope, { now });
+  assert.equal(payload.site_url, 'https://vanilla.example.org/');
+  await announcement({ siteUrl: 'http://127.0.0.1:8787/', endpoints: ['ws://127.0.0.1:8787/'] });
+  await assert.rejects(
+    announcement({ siteUrl: 'https://vanilla.example.org/', endpoints: ['wss://vanilla.example.org/', 'wss://other.example.org/'] }),
+    /must use the site address/u,
+  );
+  await assert.rejects(
+    announcement({ siteUrl: 'https://vanilla.example.org/', endpoints: ['wss://vanilla.example.org:8443/'] }),
+    /must use the site address/u,
+  );
+
+  // The check holds for announcements signed by other implementations too.
+  const { identity } = await announcement();
+  const forged = await signEnvelope(identity, {
+    protocol: 'vanilla', version: 1, type: 'bootstrap_announce',
+    payload: { ...payload, server_id: identity.nodeId, public_key: identity.publicKey, endpoints: ['wss://other.example.org/'] },
+  });
+  await assert.rejects(verifyServerAnnouncement(forged, { now }), /must use the site address/u);
+  const withPath = await signEnvelope(identity, {
+    protocol: 'vanilla', version: 1, type: 'bootstrap_announce',
+    payload: { ...payload, server_id: identity.nodeId, public_key: identity.publicKey, site_url: 'https://vanilla.example.org/app' },
+  });
+  await assert.rejects(verifyServerAnnouncement(withPath, { now }), /site address alone/u);
+});
+
+test('a site URL is an HTTPS address alone, or HTTP on loopback', () => {
+  assert.equal(normalizeSiteUrl('https://vanilla.example.org'), 'https://vanilla.example.org/');
+  assert.equal(normalizeSiteUrl('http://localhost:5173/'), 'http://localhost:5173/');
+  assert.throws(() => normalizeSiteUrl('http://vanilla.example.org/'), /must use https/u);
+  assert.throws(() => normalizeSiteUrl('wss://vanilla.example.org/'), /must use https/u);
+  for (const value of ['https://vanilla.example.org/app', 'https://vanilla.example.org/?a=1', 'https://vanilla.example.org/#x', 'https://u:p@vanilla.example.org/']) {
+    assert.throws(() => normalizeSiteUrl(value), /site address alone/u, value);
+  }
+  assert.throws(() => normalizeSiteUrl(''), /at most 2048/u);
 });
 
 test('recognizes endpoints on this machine or a private network', () => {

@@ -547,8 +547,9 @@ capabilities; issue and expiration dates; and a digital signature.
 The initial `bootstrap_announce` record is a signed envelope whose
 payload contains exactly `server_id`, `public_key`, `endpoints` (1 to 8
 unique `wss://` URLs, or `ws://` on loopback only), `signaling_version`,
-`capabilities` (initially `["signaling"]`), `issued_at`, and
-`expires_at`. The server issues a 24-hour announcement and renews it
+`capabilities` (initially `["signaling"]`), `site_url` (the address of
+the server's Vanilla site, or `null` for a signaling-only server; Section
+9.7), `issued_at`, and `expires_at`. The server issues a 24-hour announcement and renews it
 halfway through; receivers reject lifetimes over 7 days, records issued
 more than 5 minutes in the future, and expired records. Operators set
 public endpoints with `VANILLA_SERVER_PUBLIC_URLS`; a server listening on
@@ -612,6 +613,53 @@ when possible; renew announcements; and discover new participants.
 Already connected nodes may continue exchanging content even if the
 bootstrap/signaling server disappears. New connections will require
 finding another signaling path.
+
+### 9.7 Vanilla sites
+
+A **Vanilla site** is a server that people open in a browser: an HTTPS
+address, such as `https://vanilla.example.org/`, that serves the web app
+and runs the signaling service at that same address. Volunteers may run
+any number of sites, and the network keeps a list of them so that people
+can reach Vanilla through another site when one disappears. Sites are
+the servers this list is made of; the Network panel's signaling servers
+come from them, and adding a signaling server by hand remains possible
+for testing and advanced use.
+
+A site's announcement is its server announcement (Section 9.4) with
+`site_url` set to the site address: an `https://` origin with no path,
+query, or credentials, or `http://` on loopback for development. Every
+signaling endpoint of a site must use the site's host, so the proof that
+an operator controls the site also covers its endpoints. Every server
+publishes its current announcement at
+`/.well-known/vanilla-server.json`, readable from any origin.
+
+**Registration.** The main page links to a registration page ("Register
+your server here") where anyone may submit the address of a new site.
+The server that receives it fetches the announcement from that address
+and approves the site automatically when the signature is valid, the
+announcement has not expired, and its `site_url` is the submitted
+address. This proves control of both the key and the domain. No person
+or project key approves sites, and no server is an authority over the
+list. Because a server fetches addresses supplied by strangers, it
+accepts only `https` addresses whose host is a public domain or address,
+limits the time and size of each fetch and the frequency of
+registrations, and bounds the number of sites it keeps.
+
+**Propagation.** Each server stores the sites it approved, exchanges its
+list with other sites, and checks each site's own announcement before
+accepting it, so it never relies on another server's word. It checks
+known sites again periodically and drops those that stay unreachable.
+Servers send their sites to the nodes that connect to them, and nodes
+relay site announcements to one another as they relay other server
+announcements. A node verifies the signature but, as in Section 9.4,
+must test a site before relying on it.
+
+**Limits of the proof.** Browsers keep each site's data apart, so the
+same person on two sites runs two different nodes, each with its own
+identity; moving an identity between sites uses an encrypted backup.
+The signature proves who controls a site, not that the site serves an
+honest copy of the app: a site could serve code that reads its users'
+keys. The list of sites must say so.
 
 ## 10. WebRTC and transport
 
@@ -1068,6 +1116,22 @@ and of an encrypted backup, which `test/protocol-vectors.test.js` checks.
 -   Export/import tests.
 -   Protocol documentation.
 -   Compatibility tests between implementations.
+
+### Phase 8 --- Vanilla sites
+
+Implement Section 9.7 in steps:
+
+1.  Site address in server announcements; the server publishes its
+    announcement at `/.well-known/vanilla-server.json` and can serve the
+    built app (`VANILLA_SITE_URL`, `VANILLA_SITE_DIR`); a production
+    build uses the signaling service of the site it is served from.
+2.  Registration page and server-side verification and storage.
+3.  Exchange of site lists between servers and periodic re-checks.
+4.  List of sites in the app, relay of sites between nodes, and
+    signaling servers taken from the sites.
+5.  Deployment guide: TLS proxy, settings, and an optional TURN server.
+
+The first step is implemented.
 
 ## 18. Initial version success criteria
 
