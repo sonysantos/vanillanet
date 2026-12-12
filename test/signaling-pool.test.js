@@ -300,6 +300,26 @@ test('uses discovered servers only while every owner server is down', () => with
   pool.stop();
 }));
 
+test('uses Vanilla sites after the owner servers and before the reserve', () => withTimers(async () => {
+  const D = 'wss://d.example/';
+  const { pool, urls, clients } = createPool([
+    { url: D, serverId: '', source: 'discovered' },
+    { url: B, serverId: '', source: 'site' },
+    { url: C, serverId: '', source: 'site' },
+    { url: A, serverId: '', source: 'builtin' },
+  ], { maxActive: 2 });
+  pool.start();
+  // The owner's server first, then one site; no reserve is needed.
+  assert.equal(urls()[0], A);
+  assert.equal(urls().length, 2);
+  assert.ok([B, C].includes(urls()[1]));
+  // When the site fails, the other site takes its place, not the reserve.
+  clients[1].reject(new Error('down'));
+  await flush();
+  assert.deepEqual(urls().slice(2), [[B, C].find((url) => url !== urls()[1])]);
+  pool.stop();
+}));
+
 test('promoting a discovered server makes it a regular one', async () => {
   const { pool, clients, urls } = createPool([owned(A), discovered(B)]);
   pool.start();

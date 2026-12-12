@@ -45,7 +45,7 @@ export const MAX_STORED_EVENTS = 10_000;
 // nodes are deleted at once, so that a full store is not scanned per event.
 const EVENT_EVICTION_BATCH = 1_000;
 export const MAX_IGNORED_SERVERS = 64;
-const SERVER_SOURCES = ['builtin', 'manual', 'discovered'];
+const SERVER_SOURCES = ['builtin', 'manual', 'site', 'discovered'];
 export const DEFAULT_NODE_SETTINGS = Object.freeze({
   maxConnections: 10,
   affinityShare: 0.7,

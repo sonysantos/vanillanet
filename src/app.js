@@ -24,6 +24,7 @@ import {
   NodeDirectory,
   createNodeAnnouncement,
   isLocalEndpoint,
+  isLearnedSource,
   isNewerAnnouncement,
   isRelayableAnnouncement,
   makeServerRoom,
@@ -86,6 +87,7 @@ const elements = {
   serverUrl: document.querySelector('#server-url'),
   serverId: document.querySelector('#server-id'),
   serverList: document.querySelector('#server-list'),
+  siteList: document.querySelector('#known-sites'),
   maxServers: document.querySelector('#max-servers'),
   signalingConnect: document.querySelector('#signaling-connect'),
   signalingDisconnect: document.querySelector('#signaling-disconnect'),
@@ -437,6 +439,7 @@ function attachSignalingHandlers(activeSignaling) {
     if (signaling !== activeSignaling) return;
     const { url, serverId, announcement: received } = event.detail;
     const announcement = isRelayableAnnouncement(received) ? received : null;
+    void readSiteList();
     let spread = false;
     // Trust on first use: the first key a server proves is pinned, so a
     // different key at the same URL is rejected later.
@@ -591,7 +594,7 @@ async function receiveServerList(nodeId, announcements) {
   // Local endpoints matter only to nodes that already use a local server.
   const statuses = signaling?.statuses ?? new Map();
   const allowLocal = networkSettings.servers.some(({ url, source }) =>
-    source !== 'discovered' && isLocalEndpoint(url) && statuses.get(url)?.status === 'connected');
+    !isLearnedSource(source) && isLocalEndpoint(url) && statuses.get(url)?.status === 'connected');
   let accepted = [];
   await changeNetworkSettings((settings) => {
     let { servers } = settings;
@@ -607,6 +610,31 @@ async function receiveServerList(nodeId, announcements) {
   });
   if (accepted.length) broadcastServers(accepted, { excludeNodeId: nodeId });
 }
+
+// The site this page is served from lists the Vanilla sites it knows at
+// SITES_PATH. The list is read when a server first connects and then every
+// hour; each announcement is verified like one received from a node. A page
+// not served by a Vanilla site (such as the development server) has no list.
+const SITES_PATH = '/api/sites';
+const SITE_LIST_INTERVAL_MS = 60 * 60 * 1000;
+let siteListReadAt = 0;
+let siteListTimer = null;
+// More than the client keeps, so that a few invalid entries do not crowd out valid ones.
+const MAX_KNOWN_SITES_READ = 64;
+
+async function readSiteList() {
+  if (Date.now() - siteListReadAt < SITE_LIST_INTERVAL_MS) return;
+  siteListReadAt = Date.now();
+  try {
+    const response = await fetch(SITES_PATH, { headers: { accept: 'application/json' } });
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return;
+    const body = await response.json();
+    if (Array.isArray(body?.sites)) await receiveServerList(null, body.sites.slice(0, MAX_KNOWN_SITES_READ));
+  } catch {
+    // The list is a convenience; nodes also learn sites from each other.
+  }
+}
+
 
 function renderSignalingSummary() {
   const states = [...signaling.statuses.values()];
@@ -642,15 +670,47 @@ function renderServers() {
     const status = document.createElement('span');
     status.className = 'peer-status';
     const { status: state = 'idle', error } = statuses.get(url) ?? {};
-    const origin = source === 'discovered' ? 'discovered · ' : '';
-    const stateLabel = source === 'discovered' && state === 'idle' ? 'reserve' : state;
+    const origin = { discovered: 'discovered · ', site: 'site · ' }[source] ?? '';
+    const idleLabel = { discovered: 'reserve', site: 'not in use' }[source] ?? state;
+    const stateLabel = state === 'idle' ? idleLabel : state;
     status.textContent = `${origin}${error ? `${stateLabel}: ${error}` : stateLabel}`;
     item.append(label, status);
-    if (serverId && source !== 'discovered') {
+    if (serverId && !isLearnedSource(source)) {
       item.append(serverButton('Forget key', url, () => changeServer(url, (server) => ({ ...server, serverId: '' }))));
     }
     item.append(serverButton('Remove', url, () => removeServer(url)));
     elements.serverList.append(item);
+  }
+  renderSites();
+}
+
+// Vanilla sites known to this node, from its own site and from other nodes.
+function renderSites() {
+  const statuses = signaling?.statuses ?? new Map();
+  const sites = new Map();
+  for (const { url, announcement } of networkSettings?.servers ?? []) {
+    const siteUrl = announcement?.payload?.site_url;
+    if (typeof siteUrl !== 'string' || !/^https?:\/\//u.test(siteUrl)) continue;
+    const connected = statuses.get(url)?.status === 'connected';
+    sites.set(siteUrl, (sites.get(siteUrl) ?? false) || connected);
+  }
+  const items = [...sites].map(([siteUrl, connected]) => {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = siteUrl;
+    link.rel = 'noopener noreferrer';
+    link.textContent = siteUrl;
+    const status = document.createElement('span');
+    status.className = 'peer-status';
+    status.textContent = siteUrl === `${window.location.origin}/` ? 'this site' : connected ? 'signaling in use' : '';
+    item.append(link, status);
+    return item;
+  });
+  elements.siteList.replaceChildren(...items);
+  if (items.length === 0) {
+    const item = document.createElement('li');
+    item.textContent = 'No Vanilla sites known yet.';
+    elements.siteList.append(item);
   }
 }
 
@@ -1129,6 +1189,7 @@ function startNetworkNow() {
   signaling.start();
   updateIsolation();
   renderSignalingSummary();
+  siteListTimer ??= setInterval(() => { if (signaling) void readSiteList(); }, SITE_LIST_INTERVAL_MS);
 }
 
 // Shows an icon and a count, with the action spelled out for tooltips and
@@ -1840,8 +1901,8 @@ elements.serverForm.addEventListener('submit', async (event) => {
       announcement: null,
     };
     await changeNetworkSettings((settings) => {
-      // Adding a discovered server by hand promotes it.
-      const discovered = settings.servers.find(({ url, source }) => url === server.url && source === 'discovered');
+      // Adding a learned server by hand promotes it.
+      const discovered = settings.servers.find(({ url, source }) => url === server.url && isLearnedSource(source));
       const others = makeServerRoom(settings.servers.filter((known) => known !== discovered));
       return {
         ...settings,

@@ -134,6 +134,26 @@ test('recognizes endpoints on this machine or a private network', () => {
   }
 });
 
+test('a Vanilla site becomes a site server, and a learned server can become a site', async () => {
+  const { identity, envelope } = await announcement({ siteUrl: 'https://vanilla.example.org/', endpoints: ['wss://vanilla.example.org/'] });
+  const [site] = mergeDiscoveredServer([], envelope);
+  assert.equal(site.source, 'site');
+  assert.equal(site.url, 'wss://vanilla.example.org/');
+
+  const plain = await createServerAnnouncement(identity, { endpoints: ['wss://vanilla.example.org/'], signalingVersion: 2, now: now - 2 * hour });
+  const [discovered] = mergeDiscoveredServer([], plain);
+  assert.equal(discovered.source, 'discovered');
+  assert.equal(mergeDiscoveredServer([discovered], envelope)[0].source, 'site');
+  // A server the owner chose keeps its source.
+  assert.equal(mergeDiscoveredServer([{ ...discovered, source: 'manual' }], envelope)[0].source, 'manual');
+  // A full list may drop a learned site, never an owner's server.
+  const full = Array.from({ length: MAX_KNOWN_SERVERS }, (_, index) => ({
+    url: `wss://s${index}.example.net/`, serverId: `sha256:${String(index).padStart(64, '0')}`,
+    source: index === 0 ? 'site' : 'manual', lastConnectedAt: null, failures: 0, announcement: null,
+  }));
+  assert.equal(makeServerRoom(full).some(({ source }) => source === 'site'), false);
+});
+
 test('keeps a newly discovered server as a pinned candidate', async () => {
   const { identity, envelope } = await announcement({ endpoints: ['ws://localhost:8787', 'wss://signal.example.net'] });
   const servers = mergeDiscoveredServer([], envelope);

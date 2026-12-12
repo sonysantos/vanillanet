@@ -79,6 +79,11 @@
               <form id="import-form" class="backup-form"><label for="import-file">Restore from a backup file</label><input id="import-file" type="file" accept=".json,application/json" required /><div class="backup-controls"><input id="import-passphrase" type="password" autocomplete="off" placeholder="Backup passphrase" required /><button id="import-backup" class="button button-quiet" type="submit">Restore backup</button></div><p class="quiet-note">Restoring replaces the identity and all posts on this device with those in the backup.</p></form>
             </section>
           </div></details>
+          <details class="sidebar-group"><summary>Vanilla sites</summary><div class="sidebar-content">
+            <p class="quiet-note">Volunteer sites that serve Vanilla and its signaling service. This node uses some of them to meet nodes of other sites. Each site keeps its own browser data, so you are a different node on each one; use an encrypted backup to move your identity. A signature proves who controls a site, not that it serves an honest copy of the app.</p>
+            <ul id="known-sites" class="network-list site-links"></ul>
+            <p class="quiet-note"><a href="/register">Register your server here.</a></p>
+          </div></details>
           <details class="sidebar-group"><summary>Network</summary><div class="sidebar-content">
             <section id="network-panel" aria-labelledby="network-title" hidden><h2 id="network-title">Find another node</h2><p class="quiet-note">The signaling service sees connection setup metadata; posts travel directly over the DataChannel.</p>
               <h3>Signaling servers</h3><ul id="server-list" class="network-list"></ul>

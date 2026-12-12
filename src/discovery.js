@@ -100,39 +100,50 @@ export function relayableAnnouncements(servers, now = Date.now()) {
   return [...byServer.values()];
 }
 
-// Frees one place in a full list by dropping the least useful discovered
+// Servers learned from the network rather than chosen by the owner: Vanilla
+// sites, and signaling-only servers kept as a reserve.
+export function isLearnedSource(source) {
+  return source === 'site' || source === 'discovered';
+}
+
+// Frees one place in a full list by dropping the least useful learned
 // server. Servers chosen by the owner are never dropped.
 export function makeServerRoom(servers) {
   if (servers.length < MAX_KNOWN_SERVERS) return servers;
-  const discovered = servers.filter(({ source }) => source === 'discovered');
+  const discovered = servers.filter(({ source }) => isLearnedSource(source));
   if (discovered.length === 0) return servers;
   const worst = discovered.reduce((left, right) => (right.failures > left.failures ? right : left));
   return servers.filter((server) => server !== worst);
 }
 
-// Merges an already verified announcement received from a node. Returns the
-// same array when the announcement adds nothing.
+// Merges an already verified announcement received from a node or a site.
+// A Vanilla site becomes a 'site' server, used like the owner's servers;
+// a signaling-only server becomes a 'discovered' reserve. Returns the same
+// array when the announcement adds nothing.
 export function mergeDiscoveredServer(servers, envelope, { allowLocal = false, ignoredServerIds = [] } = {}) {
-  const { server_id: serverId, endpoints } = envelope.payload;
+  const { server_id: serverId, endpoints, site_url: siteUrl } = envelope.payload;
   if (!isRelayableAnnouncement(envelope)) return servers;
+  const source = siteUrl ? 'site' : 'discovered';
   const known = servers.find((server) => server.serverId === serverId);
   if (known && !isNewerAnnouncement(envelope, known.announcement)) return servers;
   const url = endpoints.find((endpoint) => allowLocal || !isLocalEndpoint(endpoint));
   if (known) {
-    const moved = known.source === 'discovered' && url && !servers.some((server) => server.url === url);
-    return servers.map((server) => (server === known
-      ? { ...server, url: moved ? url : server.url, announcement: envelope } : server));
+    const learned = isLearnedSource(known.source);
+    const moved = learned && url && !servers.some((server) => server.url === url);
+    return servers.map((server) => (server === known ? {
+      ...server, url: moved ? url : server.url, source: learned ? source : server.source, announcement: envelope,
+    } : server));
   }
   if (!url || ignoredServerIds.includes(serverId) || servers.some((server) => server.url === url)) return servers;
   let room = servers;
   if (servers.length >= MAX_KNOWN_SERVERS) {
     // Only a server that already proved unreachable makes way for a new one;
     // otherwise invented announcements could push out every known server.
-    const unreachable = servers.find(({ source, failures }) => source === 'discovered' && failures >= 5);
+    const unreachable = servers.find(({ source: known, failures }) => isLearnedSource(known) && failures >= 5);
     if (!unreachable) return servers;
     room = servers.filter((server) => server !== unreachable);
   }
-  return [...room, { url, serverId, source: 'discovered', lastConnectedAt: null, failures: 0, announcement: envelope }];
+  return [...room, { url, serverId, source, lastConnectedAt: null, failures: 0, announcement: envelope }];
 }
 
 function canonicalTimestamp(value, label) {

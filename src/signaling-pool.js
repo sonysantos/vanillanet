@@ -15,8 +15,10 @@ function retryDelay(failures) {
 const DOWN_AFTER_MISSES = 2;
 
 // Keeps up to `maxActive` signaling servers connected and presents them as one
-// signaling channel. Servers are keyed by URL. Discovered servers are a reserve,
-// used only while every server chosen by the owner is down or this node is
+// signaling channel. Servers are keyed by URL. The owner's servers come first,
+// then Vanilla sites in an order drawn once per page, so that nodes of
+// different sites meet on shared servers. Discovered signaling-only servers
+// are a reserve, used only while every other server is down or this node is
 // isolated from all others. Events:
 // - 'nodes': union of the nodes present on connected servers
 // - 'signal': a client signal plus `via`, the URL of the server that carried it
@@ -68,15 +70,21 @@ export class SignalingPool extends EventTarget {
       this.#drop(entry);
       this.#entries.delete(url);
     }
-    for (const { url, serverId, source, failures = 0 } of servers) {
+    for (const [index, { url, serverId, source, failures = 0 }] of servers.entries()) {
       const entry = this.#entries.get(url);
       const reserve = source === 'discovered';
+      const site = source === 'site';
       if (!entry) {
         this.#entries.set(url, {
-          url, serverId, failures, reserve, misses: 0, retryAt: 0, status: 'idle', error: null, client: null, timeout: null,
+          // Sites are tried in a random order; other servers in list order.
+          url, serverId, failures, reserve, site, order: site ? Math.random() : index,
+          misses: 0, retryAt: 0, status: 'idle', error: null, client: null, timeout: null,
         });
       } else {
+        if (!site) entry.order = index;
+        else if (!entry.site) entry.order = Math.random();
         entry.reserve = reserve;
+        entry.site = site;
         if (entry.serverId !== serverId) {
           entry.serverId = serverId;
           entry.retryAt = 0;
@@ -172,7 +180,8 @@ export class SignalingPool extends EventTarget {
     const inUse = new Set(active.map(({ serverId }) => serverId).filter(Boolean));
     const candidates = [...this.#entries.values()]
       .filter((entry) => !entry.client && (reserveNeeded || !entry.reserve))
-      .sort((left, right) => this.#preference(right) - this.#preference(left) || left.failures - right.failures);
+      .sort((left, right) => this.#preference(right) - this.#preference(left) ||
+        left.failures - right.failures || left.order - right.order);
     let nextRetry = Infinity;
     // The reserve has its own slots, so it never delays retrying a primary.
     const slots = new Map([false, true].map((reserve) => [
@@ -199,8 +208,9 @@ export class SignalingPool extends EventTarget {
     }
   }
 
-  #preference({ reserve, serverId }) {
-    return Number(reserve && this.#preferredServerIds.has(serverId));
+  #preference({ reserve, site, serverId }) {
+    if (reserve) return Number(this.#preferredServerIds.has(serverId));
+    return site ? 2 : 3;
   }
 
   #reserveNeeded() {

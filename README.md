@@ -53,9 +53,11 @@ discovers the other node, and starts the
 DataChannel connection automatically when its node ID sorts first,
 up to its configured connection limit. Both profiles must run a client
 that supports peer protocol version 3; older clients cannot connect
-to them. Connected nodes share the signaling servers they know, which the
-Network panel lists as discovered and uses only when every server you
-added is unreachable or the node has had no neighbors for 30 seconds.
+to them. Connected nodes share the signaling servers they know. The
+Network panel lists Vanilla sites as "site" and uses them after your own
+servers; it lists signaling-only servers as discovered and uses them
+only when every other server is unreachable or the node has had no
+neighbors for 30 seconds.
 Nodes also announce to the network which signaling servers they use. Nodes exchange catalogs and relay new posts and events up to
 five hops. Both should show each other's posts and interaction counts
 after connection and history sync complete. Replies, likes, shares, and flags
@@ -150,8 +152,15 @@ registrations per client IP per hour.
 Sites share what they know: a site that approves another registers
 itself there in return, and every hour each site checks its sites again,
 drops those unreachable for a week, and reads the lists of a few others,
-verifying each new site at its own address. Sharing the list of sites
-with nodes is not implemented yet.
+verifying each new site at its own address.
+
+A node reads the list of its own site and learns other sites from its
+neighbors; the **Vanilla sites** panel lists them. It connects to the
+signaling service of its own site and of other sites, up to the
+"Simultaneous servers" setting, so that nodes of different sites meet
+and their posts reach one another. Each of these servers sees the node's
+IP address. Signaling-only servers learned from other nodes stay a
+reserve, as before.
 
 ## Why Vanilla?
 

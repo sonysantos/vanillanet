@@ -199,3 +199,4 @@ a.post-author:hover .signed-label { text-decoration: underline; }
 .register-panel .network-list a { overflow-wrap: anywhere; color: var(--green-dark); font-size: 13px; }
 .register-panel .network-list code { max-width: 50%; color: var(--muted); font: 10px/1.4 var(--mono); }
 .site-footer a { color: inherit; }
+.site-links a { overflow-wrap: anywhere; color: var(--green-dark); font-size: 12px; }

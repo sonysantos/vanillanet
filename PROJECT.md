@@ -568,10 +568,12 @@ signals of a WebRTC negotiation use the server that carried its offer,
 and signals about that peer from another server are ignored, because a
 signaling server vouches for the sender of each signal it forwards.
 
-Servers learned from other nodes are kept as a reserve, pinned to the
-announced server ID, and contacted only while every server chosen by the
-owner is down or the node has had no neighbors for 30 seconds; this
-limits which servers learn the node's IP address. An isolated node tries
+Signaling-only servers learned from other nodes are kept as a reserve,
+pinned to the announced server ID, and contacted only while every other
+server is down or the node has had no neighbors for 30 seconds; this
+limits which servers learn the node's IP address. Vanilla sites (Section
+9.7) are different: they are used like the owner's servers, after them
+and in an order drawn once per page, up to `maxServers` in all. An isolated node tries
 first the servers named in node announcements (Section 9.3). An
 announcement proves who issued it, not that the server is reachable.
 Endpoints on loopback or private networks are ignored unless the node is
@@ -672,10 +674,15 @@ least 3 checks in a row, so invented sites cannot push out working ones.
 list with other sites, and checks each site's own announcement before
 accepting it, so it never relies on another server's word. It checks
 known sites again periodically and drops those that stay unreachable.
-Servers send their sites to the nodes that connect to them, and nodes
-relay site announcements to one another as they relay other server
-announcements. A node verifies the signature but, as in Section 9.4,
-must test a site before relying on it.
+A node reads the list of the site its page is served from
+(`GET /api/sites`) when a server first connects and then every hour,
+and nodes relay site announcements to one another as they relay other
+server announcements. A node verifies each signature and, as in Section
+9.4, tests a site by connecting to it. It connects to its own site and
+to other sites, up to `maxServers` (3 by default) servers in all: nodes
+of different sites meet on the sites they share, so the sites form one
+network instead of islands. The cost is that each node reveals its IP
+address to two or three sites instead of one.
 
 **Limits of the proof.** Browsers keep each site's data apart, so the
 same person on two sites runs two different nodes, each with its own
@@ -1154,7 +1161,7 @@ Implement Section 9.7 in steps:
     signaling servers taken from the sites.
 5.  Deployment guide: TLS proxy, settings, and an optional TURN server.
 
-The first three steps are implemented.
+The first four steps are implemented.
 
 ## 18. Initial version success criteria
 
