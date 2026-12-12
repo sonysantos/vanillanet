@@ -645,6 +645,17 @@ accepts only `https` addresses whose host is a public domain or address,
 limits the time and size of each fetch and the frequency of
 registrations, and bounds the number of sites it keeps.
 
+The registration page is `/register`, a separate page that does not start
+a node. It submits `POST /api/sites` with `{"url": …}` to the site it is
+served from; `GET /api/sites` lists the site's own announcement followed
+by the sites it approved. The initial settings are: only public unicast
+addresses, checked when connecting so that DNS cannot redirect the fetch
+afterwards; no redirects; a 10-second timeout and an 8-KiB response limit;
+at most 4 checks at a time; 5 registrations per client IP per hour; and
+at most 256 sites, one entry per server key and per address, kept in a
+file next to the server key. A site may approve sites on loopback only
+when its operator enables that for development.
+
 **Propagation.** Each server stores the sites it approved, exchanges its
 list with other sites, and checks each site's own announcement before
 accepting it, so it never relies on another server's word. It checks
@@ -1131,7 +1142,7 @@ Implement Section 9.7 in steps:
     signaling servers taken from the sites.
 5.  Deployment guide: TLS proxy, settings, and an optional TURN server.
 
-The first step is implemented.
+The first two steps are implemented.
 
 ## 18. Initial version success criteria
 

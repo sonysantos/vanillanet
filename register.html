@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f1e9" />
+    <title>Register a Vanilla site | Vanilla</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div></header>
+      <section class="intro intro-plain" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">Volunteer sites</p><h1 id="page-title">Register your server.</h1><p class="intro-copy">Each Vanilla site serves the app and a signaling service from its own address. Registered sites are listed so that people can reach the network through another site when one is down.</p></div></section>
+
+      <section class="panel register-panel" aria-labelledby="register-title">
+        <h2 id="register-title">Site address</h2>
+        <form id="register-form" class="network-form">
+          <label for="site-url">The HTTPS address of your Vanilla site</label>
+          <div class="register-controls"><input id="site-url" type="url" placeholder="https://vanilla.example.org/" maxlength="2048" required autocomplete="url" /><button id="register-submit" class="button button-primary" type="submit">Register</button></div>
+        </form>
+        <p id="register-status" class="status-message" role="status" aria-live="polite"></p>
+        <p class="quiet-note">This server fetches <code>/.well-known/vanilla-server.json</code> from that address and approves the site when it holds a valid announcement, signed by the site's server key, that names that same address. Nobody approves sites by hand. To run a site, see “Run a Vanilla site” in the project README.</p>
+      </section>
+
+      <section class="panel register-panel" aria-labelledby="sites-title">
+        <h2 id="sites-title">Sites known to this server</h2>
+        <ul id="site-list" class="network-list"></ul>
+        <p id="sites-status" class="quiet-note" role="status"></p>
+        <p class="quiet-note">A signature proves who controls a site, not that the site serves an honest copy of the app. Each site keeps its own browser data, so you are a different node on each site; use an encrypted backup to move your identity.</p>
+      </section>
+      <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><a href="/">Back to the posts</a></footer>
+    </main>
+    <script type="module" src="/src/register.js"></script>
+  </body>
+</html>

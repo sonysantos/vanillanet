@@ -16,6 +16,7 @@ before(async () => {
   await mkdir(join(folder, 'dist', 'assets'), { recursive: true });
   await writeFile(join(folder, 'dist', 'index.html'), '<!doctype html><title>Vanilla</title>');
   await writeFile(join(folder, 'dist', 'assets', 'app-1234.js'), 'export {};');
+  await writeFile(join(folder, 'dist', 'register.html'), '<!doctype html><title>Register</title>');
   await writeFile(join(folder, 'secret.txt'), 'outside the site');
   site = await createSignalingServer({ host: '127.0.0.1', port: 0, siteDirectory: join(folder, 'dist') });
 });
@@ -60,7 +61,8 @@ test('serves the app files, and the app page for app routes', async () => {
   assert.match(asset.headers['content-type'], /^text\/javascript/u);
   assert.match(asset.headers['cache-control'], /immutable/u);
 
-  for (const route of ['/posts/0f8fad5b-d9cb-469f-a165-70867728950e', '/nodes/sha256:00', '/register']) {
+  assert.match((await get(site, '/register')).body, /<title>Register/u);
+  for (const route of ['/posts/0f8fad5b-d9cb-469f-a165-70867728950e', '/nodes/sha256:00', '/register/']) {
     assert.match((await get(site, route)).body, /<title>Vanilla/u, route);
   }
   assert.equal((await get(site, '/assets/missing.js')).status, 404);

@@ -136,8 +136,17 @@ signed announcement at `/.well-known/vanilla-server.json`. Put it behind
 a TLS-terminating proxy that forwards both HTTPS and WebSocket traffic.
 To try it locally, use `VANILLA_SITE_URL=http://127.0.0.1:8787/` and open
 that address. Each site keeps its own browser data, so a node on one site
-is a different node from one on another site. Registering sites and
-sharing the list of sites are not implemented yet.
+is a different node from one on another site.
+
+The footer links to `/register`, where anyone can register another site.
+The server fetches that site's announcement and approves it when its
+signature is valid and it names that same address; it then keeps the
+site in `server/.data/sites.json` (or `VANILLA_SITES_FILE`). It contacts
+only public addresses; set `VANILLA_SITES_ALLOW_LOOPBACK=true` to
+register sites on this machine while developing, never on a public
+server. `VANILLA_SITE_REGISTRATIONS_PER_HOUR` can lower the limit of 5
+registrations per client IP per hour. Sharing the list of sites between
+servers and nodes is not implemented yet.
 
 ## Why Vanilla?
 

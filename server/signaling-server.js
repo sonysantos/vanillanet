@@ -27,10 +27,14 @@ import {
   validateSignalingPayload,
 } from '../src/signaling-protocol.js';
 import { createSiteFiles } from './site-files.js';
+import { ANNOUNCEMENT_PATH, SiteCheckError } from './site-registry.js';
 
 // Every server publishes its current signed announcement here, so anyone can
 // check which key controls the address it is served from.
-export const ANNOUNCEMENT_PATH = '/.well-known/vanilla-server.json';
+export { ANNOUNCEMENT_PATH };
+export const SITES_PATH = '/api/sites';
+const MAX_REGISTRATION_BODY_BYTES = 4 * 1024;
+const MAX_TRACKED_REGISTRATION_IPS = 10_000;
 
 export const SIGNALING_LIMITS = Object.freeze({
   challengeBytes: 32,
@@ -46,6 +50,7 @@ export const SIGNALING_LIMITS = Object.freeze({
   heartbeatIntervalMs: 30_000,
   maxAuthenticatedNodes: 512,
   maxBufferedBytes: MAX_SOCKET_BUFFERED_BYTES,
+  siteRegistrationsPerHour: 5,
 });
 
 const NODE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/u;
@@ -92,6 +97,7 @@ export async function createSignalingServer({
   publicUrls = undefined,
   siteUrl = undefined,
   siteDirectory = undefined,
+  siteRegistry = undefined,
   trustProxyHeader = process.env.VANILLA_TRUST_PROXY === 'true',
   now = Date.now,
   getClientIp = (request) => {
@@ -159,16 +165,97 @@ export async function createSignalingServer({
 
   const siteFile = siteDirectory === undefined ? null : createSiteFiles(siteDirectory);
 
+  // Registrations per client IP, as a token bucket refilled over an hour.
+  const registrationBuckets = new Map();
+  function takeRegistrationToken(ip) {
+    const time = now();
+    const capacity = limits.siteRegistrationsPerHour;
+    const bucket = registrationBuckets.get(ip) ?? { tokens: capacity, updatedAt: time };
+    bucket.tokens = Math.min(capacity, bucket.tokens + ((time - bucket.updatedAt) / 3_600_000) * capacity);
+    bucket.updatedAt = time;
+    registrationBuckets.delete(ip);
+    if (registrationBuckets.size >= MAX_TRACKED_REGISTRATION_IPS) {
+      registrationBuckets.delete(registrationBuckets.keys().next().value);
+    }
+    registrationBuckets.set(ip, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  }
+
+  function readBody(request) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      const onData = (chunk) => {
+        size += chunk.length;
+        if (size > MAX_REGISTRATION_BODY_BYTES) {
+          // The rest is discarded, and the connection closes after the reply.
+          request.off('data', onData);
+          request.resume();
+          reject(new RangeError('Request is too large.'));
+        } else {
+          chunks.push(chunk);
+        }
+      };
+      request.on('data', onData);
+      request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      request.on('error', reject);
+    });
+  }
+
+  async function registerSite(request, reply) {
+    const json = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+    const fail = (status, error) => reply(status, json, JSON.stringify({ error }));
+    // Requiring JSON makes browsers on other origins ask first, and this
+    // server does not answer that question, so other pages cannot submit.
+    if (!/^application\/json(;|$)/u.test(request.headers['content-type'] ?? '')) {
+      return fail(415, 'Send the site address as JSON.');
+    }
+    let body;
+    try {
+      body = JSON.parse(await readBody(request));
+    } catch (error) {
+      if (error instanceof RangeError) return reply(413, { ...json, connection: 'close' }, JSON.stringify({ error: 'The request is too large.' }));
+      return fail(400, 'Send the site address as JSON.');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'url' || typeof body.url !== 'string') {
+      return fail(400, 'Send only the site address, as {"url": "https://…"}.');
+    }
+    if (!takeRegistrationToken(getClientIp(request))) {
+      return fail(429, 'Too many registrations from this address. Try again later.');
+    }
+    try {
+      const site = await siteRegistry.register(body.url);
+      return reply(site.added ? 201 : 200, json, JSON.stringify(site));
+    } catch (error) {
+      if (error instanceof SiteCheckError) return fail(422, error.message);
+      throw error;
+    }
+  }
+
   async function respond(request, response) {
     const headers = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
     const reply = (status, extraHeaders = {}, body = '') => {
       response.writeHead(status, { ...headers, ...extraHeaders });
       response.end(request.method === 'HEAD' ? undefined : body);
     };
+    const { pathname } = new URL(request.url, 'http://localhost');
+    if (pathname === SITES_PATH && request.method === 'POST' && siteRegistry) {
+      return registerSite(request, reply);
+    }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return reply(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' }, 'Method not allowed');
     }
-    const { pathname } = new URL(request.url, 'http://localhost');
+    if (pathname === SITES_PATH && siteRegistry) {
+      // This site first, then the sites it approved.
+      const own = siteUrl ? [await currentAnnouncement()] : [];
+      return reply(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-cache',
+        'access-control-allow-origin': '*',
+      }, JSON.stringify({ sites: [...own, ...siteRegistry.list()] }));
+    }
     if (pathname === ANNOUNCEMENT_PATH) {
       return reply(200, {
         'content-type': 'application/json; charset=utf-8',

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 
 import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
+import { createSiteRegistry } from './site-registry.js';
 
 const environmentLimits = {
   challengeLifetimeMs: 'VANILLA_SIGNAL_CHALLENGE_LIFETIME_MS',
@@ -16,6 +17,7 @@ const environmentLimits = {
   heartbeatIntervalMs: 'VANILLA_SIGNAL_HEARTBEAT_INTERVAL_MS',
   maxAuthenticatedNodes: 'VANILLA_SIGNAL_MAX_NODES',
   maxBufferedBytes: 'VANILLA_SIGNAL_MAX_BUFFERED_BYTES',
+  siteRegistrationsPerHour: 'VANILLA_SITE_REGISTRATIONS_PER_HOUR',
 };
 const limits = {};
 for (const [name, environmentName] of Object.entries(environmentLimits)) {
@@ -37,8 +39,20 @@ const siteUrl = process.env.VANILLA_SITE_URL?.trim() || undefined;
 const siteDirectory = siteUrl === undefined ? undefined
   : process.env.VANILLA_SITE_DIR ?? fileURLToPath(new URL('../dist/', import.meta.url));
 
+// A site keeps the list of sites it approved. VANILLA_SITES_ALLOW_LOOPBACK
+// lets it approve sites on this machine, for development only.
+let siteRegistry;
+if (siteUrl !== undefined) {
+  siteRegistry = createSiteRegistry({
+    file: process.env.VANILLA_SITES_FILE ?? fileURLToPath(new URL('./.data/sites.json', import.meta.url)),
+    ownServerId: identity.nodeId,
+    allowLoopback: process.env.VANILLA_SITES_ALLOW_LOOPBACK === 'true',
+  });
+  await siteRegistry.load();
+}
+
 const server = await createSignalingServer({
-  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, limits,
+  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, limits,
 });
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);

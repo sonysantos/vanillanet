@@ -111,6 +111,21 @@ Every server serves its current announcement as JSON at
 finding a valid announcement whose `site_url` is that address proves that
 the key holder controls the site.
 
+**Site registration (HTTP).** A Vanilla site accepts registrations of
+other sites:
+
+- `POST /api/sites` with `Content-Type: application/json` and the body
+  `{"url": "https://…/"}` (at most 4 KiB). The site fetches the
+  announcement at that address and approves it as described above.
+  Answers: `201` (added) or `200` (already known, checked again) with
+  `{site_url, server_id, added}`; `422` with `{error}` when the check
+  fails; `400`, `413`, or `415` for malformed requests; `429` when the
+  client IP sent too many registrations.
+- `GET /api/sites` answers `{sites: [...]}`: the site's own announcement
+  first, then the announcements of the sites it approved, with
+  `Access-Control-Allow-Origin: *`. A reader must verify each
+  announcement itself.
+
 **Node announcement** (`node_announce`): `node_id`, `public_key`,
 `protocol_version` (the peer protocol, currently 3), `interests` (at most
 10 strings of 1 to 64 UTF-16 code units), `server_ids` (1 to 8 servers the

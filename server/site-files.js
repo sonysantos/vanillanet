@@ -1,6 +1,7 @@
-// Serves the built web app of a Vanilla site. Paths without a file
-// extension are app routes (/posts/{id}, /nodes/{id}, ...) and get the app's
-// index.html; nothing outside the site directory is ever served.
+// Serves the built web app of a Vanilla site. A path without a file
+// extension gets the page of that name (/register is register.html) or else
+// the app's index.html, which handles routes such as /posts/{id};
+// nothing outside the site directory is ever served.
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 
@@ -43,7 +44,9 @@ export function createSiteFiles(directory) {
     if (path !== root && !path.startsWith(root + sep)) return { status: 404 };
     if (!(await isFile(path))) {
       if (extname(decoded) !== '') return { status: 404 };
-      path = resolve(root, 'index.html');
+      // A page of its own, such as /register for register.html, or the app.
+      const page = decoded.endsWith('/') ? null : `${path}.html`;
+      path = page && await isFile(page) ? page : resolve(root, 'index.html');
       if (!(await isFile(path))) return { status: 404 };
     }
     const type = CONTENT_TYPES.get(extname(path).toLowerCase()) ?? 'application/octet-stream';
