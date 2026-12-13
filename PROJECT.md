@@ -243,7 +243,7 @@ server, and auto-connect preferences are local operational settings;
 they are not included in encrypted backups. ICE credentials are stored
 in the browser's local database.
 
-### 5.1 Post classes
+### 6.1 Post classes
 
 1.  **Own:** created by the local node. Permanent and excluded from
     automatic garbage collection.
@@ -268,7 +268,7 @@ feed fills with the first 10 posts that arrive, newest first, and only
 then holds the rest. Other pages, such as search results and a
 node's posts, update as posts arrive.
 
-### 5.2 Temporary content garbage collection
+### 6.2 Temporary content garbage collection
 
 The owner configures a temporary storage limit (for example, 1 MB).
 
@@ -304,7 +304,7 @@ post, by this cleanup or by a block, also deletes other nodes' events
 about it and the public keys of authors with nothing left stored; the
 owner's own events are kept.
 
-### 5.3 Export and import
+### 6.3 Export and import
 
 Users can export a local copy and import it later. The format must
 include posts; like, flag, and reply events; identifiers and signatures;
@@ -400,12 +400,12 @@ announcements this node knows. When it opens a connection, it fills
 of highest `J > 0` and the rest with random candidates without shared
 interests; neither part leaves a connection unused while the other has
 candidates. Every connected peer with `J > 0` counts toward the affinity
-part. A node without known interests is an exploration candidate. Only
-the lower `node_id` starts a connection (Section 18, Phase 2), and
-incoming connections are accepted while there is room, so affinity
-steers only connections this node starts. Federation (Section 9.8, Phase
-9) lets either node start a connection and draws candidates from the
-whole network. Existing connections are not
+part. A node without known interests is an exploration candidate. Since
+federation (Section 9.8, Phase 9), either node may start a connection and
+candidates come from the whole network; in Phase 2 only the lower
+`node_id` started one (Section 17). Incoming connections are accepted
+while there is room, so affinity steers only the connections this node
+starts. Existing connections are not
 replaced by better candidates. Availability, stability, and connection
 quality are not yet considered.
 
@@ -1154,7 +1154,7 @@ most 10 posts, the newest that match, and forwards at most 50 posts per
 node on the path cannot alter or invent posts, though it can withhold
 them. The searching node applies its own moderation (blocked words and
 authors, Section 12) before showing a result, and keeps accepted posts as
-temporary received posts (Section 5.2). A post the node deleted before is
+temporary received posts (Section 6.2). A post the node deleted before is
 accepted again, because its owner searched for it.
 
 **Privacy.** A query reveals its terms to every node it reaches, and its
@@ -1189,9 +1189,9 @@ included in encrypted backups. Phase 4 enforces the configured
 connection limit, and Phase 6 uses the affinity share to choose
 neighbors (Section 8). Moderation
 settings are enforced (Section 12), as are retention settings
-(Section 5.2).
+(Section 6.2).
 
-## 12. Propagation and local moderation
+### 12.2 Local moderation
 
 Moderation is configurable by each node owner. There is no mandatory
 global policy.
@@ -1522,7 +1522,7 @@ through protocol versioning.
     maximum container file size is 32 MiB. The importer accepts only
     these fixed parameters, authenticates/decrypts before parsing, checks
     signatures and content IDs, and, once the owner confirms, replaces
-    all local identity and content data atomically (Section 5.3). Export
+    all local identity and content data atomically (Section 6.3). Export
     version 3 includes owned and
     received posts, their text, signed interaction history, peer
     public keys needed to verify received records, interests, and
