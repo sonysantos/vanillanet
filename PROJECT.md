@@ -388,7 +388,9 @@ candidates. Every connected peer with `J > 0` counts toward the affinity
 part. A node without known interests is an exploration candidate. Only
 the lower `node_id` starts a connection (Section 18, Phase 2), and
 incoming connections are accepted while there is room, so affinity
-steers only connections this node starts. Existing connections are not
+steers only connections this node starts. Federation (Section 9.8, Phase
+9) lets either node start a connection and draws candidates from the
+whole network. Existing connections are not
 replaced by better candidates. Availability, stability, and connection
 quality are not yet considered.
 
@@ -690,6 +692,96 @@ identity; moving an identity between sites uses an encrypted backup.
 The signature proves who controls a site, not that the site serves an
 honest copy of the app: a site could serve code that reads its users'
 keys. The list of sites must say so.
+
+### 9.8 Federation of sites
+
+The network belongs to the nodes. Sites exist for redundancy: they must
+not split the nodes into islands, and the site a person opened must not
+decide whom their node meets. Sites therefore **federate**: they link to
+one another, tell each other which nodes are present, and forward
+signaling between them, so that every node can reach every other node
+whichever site each one uses. Nodes choose neighbors mainly by affinity
+(Section 8) among nodes of the whole network. Federation carries only
+presence and connection setup data; sites still store no posts, events,
+or identities. This section is implemented in Phase 9.
+
+**Links.** Each site keeps authenticated WebSocket links with other
+sites from its registry (Section 9.7), at most 256 at a time, inbound
+and outbound together. It dials random sites while it has fewer, accepts
+links from approved sites while it has room, and replaces a lost link
+with another random site. Both sides prove their server keys with signed
+challenges, as nodes and servers do (Section 9.2.1). Because a site's
+signaling endpoint is on the site's own host, a successful link also
+proves control of the site and counts as a successful check. A site may
+keep thousands of approved sites in its registry, instead of the 256 of
+Section 9.7; those without a link
+are checked by HTTP as before, and a site without a successful check or
+link for 7 days is dropped.
+
+**Link lists.** Each site tells its linked sites which sites it is
+linked to (at most 256 IDs) and updates them when links change. A site
+can then reach any site it is linked to directly, and any site linked to
+one of its neighbors through that neighbor: at most two hops. With 256
+random links per site, two hops reach nearly every site of a network of
+tens of thousands of sites.
+
+**Presence.** A node gives each of its servers its signed node
+announcement (Section 9.3), and renews it when it changes or before it
+expires. A server accepts it only from the authenticated node it names
+and only if it lists that server in `server_ids`. Each site tells its
+linked sites which nodes are present on it, with their announcements, and
+when they leave. A site accepts a node as present on a linked site only
+while the node's own signed announcement lists that site, so no site can
+claim to host a real node that does not use it. Presence learned through
+a link ends when the link closes, when the node leaves, or when its
+announcement expires. Each site accepts at most 512 present nodes per
+linked site and keeps a bounded directory of other sites' nodes
+(initially 20,000), dropping random entries when full. Presence travels
+one hop only; nodes and sites never store it.
+
+**Forwarding.** A node sends an offer, answer, or ICE candidate to a node
+on another site through its own server, as it does for a node on the same
+server, and may add the target's servers from the target's signed
+announcement. The server delivers it to the target's site directly, or
+through one linked site that is linked to it; the answer returns the same
+way. Each forwarded message names the origin site and node and carries a
+hop count, and messages are never forwarded more than two hops. Nodes
+still authenticate each other end to end with `HELLO` (Section 11), bound
+to the encrypted channel, so a site that alters or invents signals can
+prevent a connection but cannot impersonate a node. All signals of one
+negotiation still pass through the node's server that carried the offer.
+
+**Candidates.** A node asks its server for neighbor candidates. The
+server answers with up to 32 signed node announcements from its own nodes
+and its directory, excluding nodes the request names as already
+connected: about half with the highest affinity to the requesting node's
+announced interests and the rest chosen at random, for exploration. The
+node verifies each announcement and chooses with its own policy
+(Section 8). The server only suggests; it cannot connect two nodes that
+do not choose each other.
+
+**Who starts a connection.** Either node may start a connection to a
+candidate it chose. When two nodes start connections to each other at the
+same time, the one started by the lower `node_id` is kept and the other
+is closed.
+
+**What sites learn.** Linked sites learn which nodes are present on each
+other and their announcements, which are already public. They do not
+exchange IP addresses, but a site that forwards an offer or ICE candidate
+sees it, as the node's own server does, and that can include the node's
+IP addresses. A node's IP address is therefore visible to its own servers
+and to the sites that forward its negotiations.
+
+**Limits.** Each link has a message rate and size limit like a node's
+socket. A site that floods its links, announces more than 512 nodes, or
+forwards invalid messages loses the link. Registration stays open, so a
+malicious site can still announce invented nodes up to these limits;
+nodes test every candidate by connecting to it.
+
+Federation adds signaling version 3 (presence, candidates, and
+forwarding) and a site-to-site protocol, both documented in
+`docs/PROTOCOL.md`. Version 3 is incompatible with version 2: sites and
+clients must be upgraded together.
 
 ## 10. WebRTC and transport
 
@@ -1163,6 +1255,23 @@ Implement Section 9.7 in steps:
 
 The first four steps are implemented.
 
+### Phase 9 --- Federation of sites
+
+Implement Section 9.8 in steps:
+
+1.  Record the design (this section and Section 9.8).
+2.  Links between sites: mutual key proof, at most 256 links, random
+    replacement of lost links, link lists, a registry of thousands of
+    sites, and links counting as site checks.
+3.  Presence: nodes give their announcements to their servers, and sites
+    share the nodes present on them with linked sites.
+4.  Forwarding of signals between sites, directly or through one site.
+5.  Candidates by affinity from the server, and connections started by
+    either node.
+6.  A test with three local sites where the first and third are not
+    linked and their nodes meet by affinity.
+7.  The deployment guide of Phase 8.
+
 ## 18. Initial version success criteria
 
 The initial version is functional when: (1) two browsers can create
@@ -1287,6 +1396,9 @@ and cannot be relaxed by an individual node.
     central provider.
 -   Sybil mitigation. Civil identity will not be required, so complete
     prevention is not realistic.
+-   How federation (Section 9.8) behaves with thousands of real sites:
+    link churn, directory size, and the share of sites reached in two
+    hops.
 -   Interoperability and compatibility policy for future protocol
     versions.
 
