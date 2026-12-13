@@ -286,8 +286,7 @@ bursts of 400.
 ## 8. Peer protocol (WebRTC DataChannel, version 3)
 
 Nodes connect with WebRTC using the signaling messages above, then open a
-reliable, ordered DataChannel labeled `vanilla-v1`. Only the node with the
-Either node may start a connection; when both start one at the same time,
+reliable, ordered DataChannel labeled `vanilla-v1`. Either node may start a connection; when both start one at the same time,
 the connection started by the lower `node_id` is kept: that node ignores
 the other offer, and the higher node drops its own attempt and answers.
 Each side may hold several connections. Every frame is a text message of at most 64 KiB:

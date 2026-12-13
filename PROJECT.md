@@ -907,6 +907,8 @@ Suggested initial types:
     leaves no DataChannel close, and ICE would take about 15 seconds to
     notice.
 -   `GOODBYE`: voluntary connection shutdown.
+-   `SEARCH_REQUEST` / `SEARCH_RESULT`: a search of post texts with a hop
+    limit, and its results (Section 11.5).
 
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
@@ -1045,6 +1047,72 @@ another or change the author's like/flag choice. Counts include each
 distinct share event. Retention treats the sum of likes and shares as
 its positive interaction count.
 
+### 11.5 Search
+
+A node searches the text of posts: first those it stores, then those of
+other nodes, by asking its neighbors, which ask theirs, up to a hop
+limit. There is no search index and no server in the search: servers and
+sites never receive queries or results. This section is implemented in
+Phase 10.
+
+**Interface.** Every page has a search field. A search opens
+`/search#q=<terms>`; the terms are after `#`, which browsers never send
+to the site, so the site that serves the app does not learn what is
+searched. The results page shows the field with the terms, then the
+matching posts, newest first, as they arrive. Local results appear at
+once.
+
+**Matching.** A query has at most 64 UTF-16 code units and 8 terms
+separated by spaces. Queries and post texts are compared after the
+normalization used for blocked words (Section 7): compatibility forms,
+letter case, invisible characters, and spacing are ignored. A post
+matches when its text contains every term.
+
+**Hop limit.** The owner sets the search distance in Node settings: 1 to
+6 hops, 3 by default. The protocol ceiling is 6: a node rejects a query
+with a higher limit, whatever the sender's setting. A search grows in
+rings: the node asks its neighbors with a limit of 1, then 2, and so on
+up to its setting. Each ring waits for answers for a few seconds; the
+next ring starts only if the search has fewer than 20 results by then.
+There is no message to stop a ring already under way: it ends by its hop
+limit, and the searching node shows every result up to 50 per search and
+ignores the rest. Results are counted once per post ID, after the node's
+own moderation. At the end of the
+results, **Search further** runs one more ring, up to the ceiling. Most
+searches end close and cheap; only rare terms travel far. With 10
+neighbors per node, 4 or 5 hops can already reach tens of thousands of
+nodes, which is why the default is low.
+
+**Queries.** `SEARCH_REQUEST` carries a random UUIDv4 `search_id`, the
+query, and `hop_limit`. Each ring uses a new `search_id`. A node handles
+each `search_id` once: it answers from the posts it stores and, when
+`hop_limit` is above 1, forwards the query with `hop_limit - 1` to its
+other neighbors. A query that arrives again by a shorter path, with a
+higher limit, is forwarded again but not answered again. A node accepts
+at most 10 queries per minute from each neighbor and ignores the rest,
+and its owner's own searches start at least 5 seconds apart.
+
+**Results.** Results return along the path of the query: each node
+remembers for 30 seconds the neighbor a `search_id` came from.
+`SEARCH_RESULT` carries the `search_id` and 1 to 10 posts, each with its
+signed record, text, and the author's public key. A node answers with at
+most 10 posts, the newest that match, and forwards at most 50 posts per
+`search_id`. Relays and the searching node verify every signature, so a
+node on the path cannot alter or invent posts, though it can withhold
+them. The searching node applies its own moderation (blocked words and
+authors, Section 12) before showing a result, and keeps accepted posts as
+temporary received posts (Section 5.2). A post the node deleted before is
+accepted again, because its owner searched for it.
+
+**Privacy.** A query reveals its terms to every node it reaches, and its
+results to the nodes on the path back. A neighbor that receives a query
+with the highest limit can guess that the sender started it. Search
+offers no anonymity, and the interface must say so. Hiding the origin
+(for example, by lowering the limit at random) is left for later.
+
+**Compatibility.** The new messages raise the peer protocol to version 4,
+incompatible with version 3, as before: nodes must update together.
+
 ## 12. Propagation and local moderation
 
 ### 12.1 Configuration principle
@@ -1142,6 +1210,8 @@ identities). Do not assume a signature represents one unique person.
 -   Avoid reusable signaling tokens or tokens exposed in public
     announcements.
 -   Clearly document what each type of announcement reveals.
+-   Search queries are visible to the nodes they reach (Section 11.5);
+    they never go to servers or sites.
 
 ## 15. Minimal interface
 
@@ -1149,6 +1219,7 @@ The first interface must allow users to create or import a node
 identity; view `node_id`; publish text; view received posts; reply,
 like, and flag; configure up to 10 interests; configure blocked words;
 configure moderation parameters; configure the temporary storage limit;
+search post texts on this node and on the network (Section 11.5);
 view neighbors and connection status; configure/manage bootstrap
 servers; and export/import data.
 
@@ -1296,6 +1367,21 @@ All seven steps are implemented. The test of step 6 is a scenario of
 `npm run test:browser`, and the guide of step 7 is `docs/DEPLOYMENT.md`. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
+
+### Phase 10 --- Search
+
+Implement Section 11.5 in steps:
+
+1.  Record the design (Section 11.5).
+2.  Local search: the search field on every page and the results page
+    `/search#q=…`.
+3.  Search on the network: `SEARCH_REQUEST` and `SEARCH_RESULT`, peer
+    protocol version 4, rings up to the search distance, **Search
+    further**, and the search distance in Node settings.
+4.  Tests, including a browser scenario with nodes in a chain, and the
+    documentation.
+
+The first step is implemented.
 
 ## 18. Initial version success criteria
 
