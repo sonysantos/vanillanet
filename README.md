@@ -50,8 +50,8 @@ then open the Vite URL in both profiles. Each profile creates and stores
 its identity on first launch, connects to `ws://localhost:8787`, checks
 that the server proves possession of its key, remembers that server ID,
 discovers the other node, and starts the
-DataChannel connection automatically when its node ID sorts first,
-up to its configured connection limit. Both profiles must run a client
+DataChannel connection automatically, up to its configured connection
+limit. Both profiles must run a client
 that supports peer protocol version 3; older clients cannot connect
 to them. Connected nodes share the signaling servers they know. The
 Network panel lists Vanilla sites as "site" and uses them after your own
@@ -139,7 +139,9 @@ accepts signaling at `wss://vanilla.example.org/`, and publishes its
 signed announcement at `/.well-known/vanilla-server.json`. Put it behind
 a TLS-terminating proxy that forwards both HTTPS and WebSocket traffic.
 To try it locally, use `VANILLA_SITE_URL=http://127.0.0.1:8787/` and open
-that address. Each site keeps its own browser data, so a node on one site
+that address. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) describes a full
+deployment: the service, a TLS proxy, joining the network, settings, and
+an optional TURN server. Each site keeps its own browser data, so a node on one site
 is a different node from one on another site.
 
 The footer links to `/register`, where anyone can register another site.

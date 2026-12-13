@@ -80,8 +80,9 @@ Each item gives the reason, and how it could be tested later.
 
 - **Real domains with TLS.** Sites were tested with plain HTTP and
   `ws://` on `127.0.0.1`; a site behind a TLS proxy with `https://` and
-  `wss://` was never run. *Later:* one or more test sites with real
-  domains and certificates, following the deployment guide.
+  `wss://` was never run, so the Caddy, nginx, systemd, and coturn
+  examples in `docs/DEPLOYMENT.md` are untested. *Later:* one or more test
+  sites with real domains and certificates, following that guide.
 - **Registration of public sites.** The address checks that refuse
   private and local addresses were tested with fixed IP addresses, and
   registration itself only with loopback allowed.

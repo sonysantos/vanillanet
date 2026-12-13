@@ -1273,7 +1273,7 @@ Implement Section 9.7 in steps:
     signaling servers taken from the sites.
 5.  Deployment guide: TLS proxy, settings, and an optional TURN server.
 
-The first four steps are implemented.
+All five steps are implemented; the guide is `docs/DEPLOYMENT.md`.
 
 ### Phase 9 --- Federation of sites
 
@@ -1292,8 +1292,8 @@ Implement Section 9.8 in steps:
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
 
-The first six steps are implemented. The test of step 6 is a scenario of
-`npm run test:browser`. A simulation of random meshes with
+All seven steps are implemented. The test of step 6 is a scenario of
+`npm run test:browser`, and the guide of step 7 is `docs/DEPLOYMENT.md`. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
 
