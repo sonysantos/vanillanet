@@ -1299,7 +1299,8 @@ with the browser tab's title, shows the number of posts with interactions
 that arrived since the page was last opened, as in "Notifications (3)";
 opening the page clears it. Interactions spread from node to node, so
 some may never reach the owner's node. Arrival times are kept in
-IndexedDB, not in backups, and start over after a restore.
+IndexedDB, not in backups, and start over after a restore. There is no
+option to follow an author (Section 19.1).
 
 Human profiles, real names, and central registration are not required.
 
@@ -1541,13 +1542,21 @@ through protocol versioning.
     over the client's fresh nonce. Clients pin the server ID on first
     use when none is configured. Initial service limits and message
     schemas are defined in Section 9.2.1.
--   **Peer protocol:** JSON envelope version 3, incompatible with
+-   **Peer protocol:** JSON envelope version 4, incompatible with
     earlier versions; `HELLO` proves the node key over the connection's
     DTLS fingerprints; 64 KiB frames; up to 200 incoming and outgoing
     messages per second per peer, with incoming bursts held in a bounded
     queue of 400 messages and 512 KiB; outbound buffer cap of 256 KiB;
     gossip hop limit of 5; in-memory deduplication window of 20,000
     record IDs.
+-   **No following of authors:** there is no option to follow an
+    author, at least for now. Following would also call for
+    notifications about the followed authors' posts and would complicate
+    the interface and the notifications without a clear need. The feed
+    shows the posts that reach the node, a node's page lists that
+    author's posts (and searches other nodes for them), and
+    notifications cover only interactions with the owner's own posts
+    (Section 15).
 
 ### 19.2 Node-configurable experimental defaults
 
