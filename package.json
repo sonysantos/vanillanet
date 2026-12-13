@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "A decentralized, text-only social network built around independent browser nodes.",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test": "node --test",
     "test:browser": "node browser-test/run.mjs",
