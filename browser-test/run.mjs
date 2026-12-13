@@ -234,6 +234,41 @@ try {
     if (await announcement()) throw new Error('The announcement of new posts stayed.');
   });
 
+  await scenario('likes and replies to own posts become notifications', async () => {
+    const [a, b] = [await start('chromium', 'A8'), await start('chromium', 'B8')];
+    await a.waitForPeers(1);
+    await a.publish('A asks a question');
+    await b.waitForPost('A asks a question');
+    // B likes the post and answers it.
+    await b.evaluate(`(() => {
+      const card = [...document.querySelectorAll('#post-list .post-card')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A asks a question');
+      card.querySelector('button[title="Like"]').click();
+      card.querySelector('button[title="Reply"]').click();
+      document.querySelector('#post-text').value = 'B answers';
+      document.querySelector('#post-form').requestSubmit();
+      return true;
+    })()`);
+    const feed = () => a.evaluate("({ link: document.querySelector('#notifications-link').textContent, title: document.title })");
+    await waitFor(async () => {
+      const { link, title } = await feed();
+      return link === 'Notifications (1)' && title.startsWith('(1) ');
+    }, 'one post with new interactions on the feed');
+    await a.evaluate("(() => { location.assign('/notifications'); return true; })()");
+    await waitFor(() => a.evaluate(`(() => {
+      const item = document.querySelector('#notification-list .post-card');
+      return item?.querySelector('.post-body')?.textContent === 'A asks a question' &&
+        item.querySelector('.notification-counts')?.textContent === '1 like · 1 reply' &&
+        item.querySelector('.notification-new') !== null;
+    })()`), 'the post on the notifications page');
+    // Opening the page marks the notifications as seen.
+    await a.evaluate("(() => { location.assign('/'); return true; })()");
+    await waitFor(async () => {
+      const { link, title } = await feed().catch(() => ({}));
+      return link === 'Notifications' && title === 'Vanilla — local node';
+    }, 'no new notifications after the page was opened');
+  });
+
   await scenario('a node that was away receives what it missed', async () => {
     const a = await start('chromium', 'A2');
     let b = await start('chromium', 'B2');

@@ -9,7 +9,7 @@ import { MAX_BLOCKED_AUTHORS, normalizeBlockedWords } from './moderation.js';
 import { normalizeInterests } from './affinity.js';
 
 const DATABASE_NAME = 'vanilla-local';
-const DATABASE_VERSION = 4;
+const DATABASE_VERSION = 5;
 // A build may set its built-in signaling server, for example a deployment or
 // the browser tests, which must not reach a server already running locally.
 // A build may name its signaling server. Otherwise a production build uses
@@ -129,6 +129,11 @@ export function openLocalDatabase({ indexedDB = globalThis.indexedDB, name = DAT
       }
       if (!database.objectStoreNames.contains('peer-identities')) {
         database.createObjectStore('peer-identities', { keyPath: 'node_id' });
+      }
+      // When this node received each interaction with its own posts
+      // (src/notifications.js): { id, received_at }.
+      if (!database.objectStoreNames.contains('interaction-arrivals')) {
+        database.createObjectStore('interaction-arrivals', { keyPath: 'id' });
       }
     };
     request.onsuccess = () => {
@@ -444,6 +449,38 @@ export function addEvictedPostIds(database, ids) {
       const all = [...new Set([...request.result?.ids ?? [], ...ids])];
       store.put({ key: 'evicted-posts', ids: all.slice(-MAX_EVICTED_POSTS) });
     };
+  });
+}
+
+// Arrival times of interactions with the node's own posts, by event or reply ID.
+export async function listInteractionArrivals(database) {
+  const records = await requestResult(database.transaction('interaction-arrivals').objectStore('interaction-arrivals').getAll());
+  return new Map(records.map((record) => [record.id, record.received_at]));
+}
+
+// Records arrivals that are not recorded yet; a recorded time never changes.
+export function addInteractionArrivals(database, arrivals) {
+  return transactionResult(database, ['interaction-arrivals'], 'readwrite', (transaction) => {
+    const store = transaction.objectStore('interaction-arrivals');
+    for (const { id, received_at: receivedAt } of arrivals) {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (!request.result) store.put({ id, received_at: receivedAt });
+      };
+    }
+  });
+}
+
+// When the owner last opened the notifications, or null before the first time
+// notifications were computed.
+export async function getNotificationsSeenAt(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('notifications-seen'));
+  return record?.seen_at ?? null;
+}
+
+export function saveNotificationsSeenAt(database, seenAt) {
+  return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    transaction.objectStore('settings').put({ key: 'notifications-seen', seen_at: seenAt });
   });
 }
 
@@ -856,13 +893,16 @@ export function replaceLocalData(database, { identity, posts, contents, events, 
     events,
     'peer-identities': peerIdentities,
   };
-  return transactionResult(database, [...Object.keys(records), 'settings'], 'readwrite', (transaction) => {
+  return transactionResult(database, [...Object.keys(records), 'settings', 'interaction-arrivals'], 'readwrite', (transaction) => {
     for (const [name, values] of Object.entries(records)) {
       const store = transaction.objectStore(name);
       store.clear();
       for (const value of values) store.put(value);
     }
+    // Notifications start over from the restored posts and events.
+    transaction.objectStore('interaction-arrivals').clear();
     const settings = transaction.objectStore('settings');
+    settings.delete('notifications-seen');
     if (interests) settings.put({ key: 'interests', interests });
     if (moderation) settings.put({ key: 'moderation', ...moderation });
   });

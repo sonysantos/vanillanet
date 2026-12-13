@@ -38,7 +38,9 @@ runs on `127.0.0.1` with plain HTTP.
 `browser-test/run.mjs` builds the app and runs nodes in installed
 headless browsers on one machine: three nodes spreading a post, an empty
 feed that fills with 10 posts and then holds the rest behind its new
-posts button while showing the reader's own posts at once, a node
+posts button while showing the reader's own posts at once, a like and a
+reply that become a notification on the feed's link, the tab title, and
+the notifications page, cleared once the page is opened, a node
 that was away catching up, a Firefox node and a Chromium node exchanging
 posts, connected nodes that keep working after the signaling server
 stops, a search from the field at the top that lists the matching

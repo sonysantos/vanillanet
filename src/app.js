@@ -69,7 +69,12 @@ import {
   listInteractionEvents,
   saveInteractionEvent,
   saveReceivedPost,
+  addInteractionArrivals,
+  getNotificationsSeenAt,
+  listInteractionArrivals,
+  saveNotificationsSeenAt,
 } from './storage.js';
+import { backfilledArrival, interactionsWithOwnPosts, summarizeNotifications } from './notifications.js';
 
 const elements = {
   status: document.querySelector('#app-status'),
@@ -126,6 +131,10 @@ const elements = {
   characterCount: document.querySelector('#character-count'),
   publish: document.querySelector('#publish-post'),
   postsPanel: document.querySelector('#posts-panel'),
+  notificationsLink: document.querySelector('#notifications-link'),
+  notificationsPanel: document.querySelector('#notifications-panel'),
+  notificationList: document.querySelector('#notification-list'),
+  emptyNotifications: document.querySelector('#empty-notifications'),
   postNotFound: document.querySelector('#post-not-found'),
   postNotFoundId: document.querySelector('#post-not-found-id'),
   postCount: document.querySelector('#post-count'),
@@ -223,8 +232,10 @@ const routeNodeId = (() => {
 })();
 // True on the /search page, whose query is after '#' (PROJECT.md, 11.5).
 const routeSearch = /^\/search\/?$/u.test(window.location.pathname);
+// True on /notifications, which lists the owner's posts that others answered.
+const routeNotifications = /^\/notifications\/?$/u.test(window.location.pathname);
 // Pages other than the feed show the composer only while replying.
-const isSubpage = routePostId !== null || routeNodeId !== null || routeSearch;
+const isSubpage = routePostId !== null || routeNodeId !== null || routeSearch || routeNotifications;
 // Progress of the search for the post of a /posts/{id} page: null when there
 // is nothing to report, 'searching', or 'missing'.
 let postSearch = null;
@@ -236,7 +247,7 @@ let feedShownIds = null;
 // Whether an empty feed is still filling up to FEED_FILL_POSTS posts.
 let feedFilling = false;
 const FEED_FILL_POSTS = 10;
-const isFeed = routePostId === null && routeNodeId === null && !routeSearch;
+const isFeed = routePostId === null && routeNodeId === null && !routeSearch && !routeNotifications;
 // Deeper replies keep the indent of this level.
 const MAX_REPLY_INDENT = 3;
 
@@ -267,8 +278,10 @@ function showNode() {
   elements.exportForm.hidden = false;
   elements.nodePanel.hidden = false;
   elements.networkPanel.hidden = false;
-  elements.composer.hidden = false;
-  elements.postsPanel.hidden = false;
+  elements.composer.hidden = routeNotifications;
+  elements.postsPanel.hidden = routeNotifications;
+  elements.notificationsPanel.hidden = !routeNotifications;
+  if (routeNotifications) document.title = 'Notifications | Vanilla';
   elements.nodeId.textContent = identity.nodeId;
   const identicon = createIdenticon(identity.nodeId, { size: 180 });
   identicon.setAttribute('aria-label', `Identicon of your node ${identity.nodeId}`);
@@ -1290,10 +1303,88 @@ function setActionContent(button, icon, label, count) {
   button.setAttribute('aria-label', `${label} (${count})`);
 }
 
+// When the notifications page opened, so that interactions newer than the
+// previous visit stay marked as new while it is open.
+let notificationsOpenedAfter;
+
+// Records when interactions with the owner's posts arrived, then shows the
+// number of posts with new ones on the feed, or the list on /notifications.
+async function renderNotifications(posts, events, contents) {
+  let [seenAt, arrivals] = await Promise.all([getNotificationsSeenAt(database), listInteractionArrivals(database)]);
+  const now = new Date();
+  const missing = interactionsWithOwnPosts({ posts, events, nodeId: identity.nodeId })
+    .filter((interaction) => !arrivals.has(interaction.id));
+  // Interactions stored before notifications existed are not news: they get
+  // their own time, never later than now, and count as seen.
+  const records = missing.map((interaction) => ({
+    id: interaction.id,
+    received_at: seenAt === null ? backfilledArrival(interaction.created_at, now.getTime()) : now.toISOString(),
+  }));
+  if (records.length) {
+    await addInteractionArrivals(database, records);
+    for (const record of records) if (!arrivals.has(record.id)) arrivals.set(record.id, record.received_at);
+  }
+  if (seenAt === null || routeNotifications) {
+    if (routeNotifications && notificationsOpenedAfter === undefined) notificationsOpenedAfter = seenAt;
+    seenAt = now.toISOString();
+    await saveNotificationsSeenAt(database, seenAt);
+  }
+  const items = summarizeNotifications({
+    posts, events, nodeId: identity.nodeId, arrivals, blockedAuthors: moderationSettings.blockedAuthors,
+    seenAt: routeNotifications ? notificationsOpenedAfter ?? seenAt : seenAt,
+  });
+  if (isFeed) {
+    const unread = items.filter((item) => item.isNew).length;
+    elements.notificationsLink.hidden = false;
+    elements.notificationsLink.textContent = unread ? `Notifications (${unread})` : 'Notifications';
+    document.title = unread ? `(${unread}) Vanilla — local node` : 'Vanilla — local node';
+  }
+  if (!routeNotifications) return;
+  elements.emptyNotifications.hidden = items.length > 0;
+  elements.notificationList.replaceChildren(...items.map((item) => notificationItem(item, contents.get(item.post.payload.content_id))));
+}
+
+function notificationItem({ post, likes, shares, flags, replies, lastAt, isNew }, text) {
+  const card = document.createElement('li');
+  card.className = 'post-card';
+  const item = document.createElement('article');
+  item.className = 'post';
+  const meta = document.createElement('div');
+  meta.className = 'post-meta';
+  const link = document.createElement('a');
+  link.href = `/posts/${encodeURIComponent(post.payload.post_id)}`;
+  link.title = 'Open this post and its replies';
+  const time = document.createElement('time');
+  time.dateTime = lastAt;
+  time.textContent = `Last interaction ${new Date(lastAt).toLocaleString()}`;
+  link.append(time);
+  meta.append(link);
+  if (isNew) {
+    const badge = document.createElement('span');
+    badge.className = 'count-pill notification-new';
+    badge.textContent = 'New';
+    meta.append(badge);
+  }
+  const body = document.createElement('p');
+  body.className = 'post-body';
+  body.textContent = text ?? '[Post text is unavailable]';
+  const counts = document.createElement('p');
+  counts.className = 'notification-counts';
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  counts.textContent = [
+    likes && plural(likes, 'like'), shares && plural(shares, 'share'),
+    replies && `${replies} ${replies === 1 ? 'reply' : 'replies'}`, flags && plural(flags, 'flag'),
+  ].filter(Boolean).join(' · ');
+  item.append(meta, body, counts);
+  card.append(item);
+  return card;
+}
+
 async function renderPosts() {
   const [posts, events, contents] = await Promise.all([
     listAllPosts(database), listInteractionEvents(database), getAllPostContents(database),
   ]);
+  await renderNotifications(posts, events, contents);
   const active = activeInteractions(events);
   const countsByPost = countInteractions(events, moderationSettings.blockedAuthors);
   const repliesByPost = new Map();

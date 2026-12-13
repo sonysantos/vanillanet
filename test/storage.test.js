@@ -34,6 +34,10 @@ import {
   saveOwnPost,
   saveReceivedPost,
   saveInteractionEvent,
+  addInteractionArrivals,
+  getNotificationsSeenAt,
+  listInteractionArrivals,
+  saveNotificationsSeenAt,
 } from '../src/storage.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
@@ -399,6 +403,24 @@ test('a full event store deletes the oldest events of other nodes', async () => 
     assert.equal(ids.length, MAX_STORED_EVENTS - 1000 + 1);
     assert.ok(['e00000', 'e00004', 'e01005', fresh.payload.event_id].every((id) => ids.includes(id)));
     assert.equal(ids.includes('e00005') || ids.includes('e01004'), false);
+  } finally {
+    database.close();
+  }
+});
+
+test('records each interaction arrival once and remembers when notifications were seen', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.equal(await getNotificationsSeenAt(database), null);
+    await addInteractionArrivals(database, [{ id: 'a', received_at: '2026-01-01T00:00:00.000Z' }]);
+    await addInteractionArrivals(database, [
+      { id: 'a', received_at: '2026-02-01T00:00:00.000Z' }, { id: 'b', received_at: '2026-02-01T00:00:00.000Z' },
+    ]);
+    assert.deepEqual([...await listInteractionArrivals(database)], [
+      ['a', '2026-01-01T00:00:00.000Z'], ['b', '2026-02-01T00:00:00.000Z'],
+    ]);
+    await saveNotificationsSeenAt(database, '2026-03-01T00:00:00.000Z');
+    assert.equal(await getNotificationsSeenAt(database), '2026-03-01T00:00:00.000Z');
   } finally {
     database.close();
   }

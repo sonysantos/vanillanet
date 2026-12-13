@@ -395,7 +395,9 @@ progresses.
 The main feed does not change while you read it: posts from other nodes
 wait behind a **Show new posts** button at the top of the screen, while
 your own posts appear at once. An empty feed first fills with up to 10
-posts.
+posts. `/notifications`, linked from the feed, lists your posts that other
+nodes liked, shared, flagged, or answered, latest interaction first; the
+link and the tab title show how many have news since you last looked.
 
 `/posts/{post_id}` shows one post; when it is not stored in this browser,
 the page searches other nodes for it, hop by hop, like a search.

@@ -1283,7 +1283,23 @@ like, and flag; configure up to 10 interests; configure blocked words;
 configure moderation parameters; configure the temporary storage limit;
 search post texts on this node and on the network (Section 11.5);
 view neighbors and connection status; configure/manage bootstrap
-servers; and export/import data.
+servers; view notifications; and export/import data.
+
+**Notifications.** `/notifications` lists the owner's posts that other
+nodes liked, shared, flagged, or answered, with the number of each kind
+and, latest first, the time of the most recent interaction. Only counts
+are shown, not who liked, shared, or flagged. The node records when each
+interaction reached it and orders by that time, because the times inside
+events and posts come from other nodes' clocks, which may be wrong or
+forged; interactions stored before notifications existed take their own
+time, never later than the moment they are first seen, and count as
+already seen. Interactions of the owner, of blocked nodes, and likes or
+flags later withdrawn do not count. The main feed links to the page and,
+with the browser tab's title, shows the number of posts with interactions
+that arrived since the page was last opened, as in "Notifications (3)";
+opening the page clears it. Interactions spread from node to node, so
+some may never reach the owner's node. Arrival times are kept in
+IndexedDB, not in backups, and start over after a restore.
 
 Human profiles, real names, and central registration are not required.
 
