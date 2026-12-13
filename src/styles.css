@@ -56,7 +56,7 @@ h1 { margin-bottom: 11px; font-size: clamp(32px, 7vw, 48px); line-height: 1.08; 
 
 .workspace { display: block; }
 .feed-column { width: 100%; min-width: 0; }
-.sidebar-toggle { position: fixed; z-index: 32; top: calc(50% - 32px); left: 0; display: flex; width: 22px; height: 64px; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 9px 9px 0; color: #52644c; background: var(--paper); box-shadow: 3px 3px 12px rgba(30, 35, 27, .12); cursor: pointer; transition: transform .22s ease; }
+.sidebar-toggle { position: fixed; z-index: 32; top: 16px; left: 0; display: flex; width: 22px; height: 64px; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 9px 9px 0; color: #52644c; background: var(--paper); box-shadow: 3px 3px 12px rgba(30, 35, 27, .12); cursor: pointer; transition: transform .22s ease; }
 .sidebar-toggle .icon { transition: transform .22s ease; }
 .sidebar-toggle[aria-expanded='true'] { transform: translateX(var(--sidebar-width)); }
 .sidebar-toggle[aria-expanded='true'] .icon { transform: rotate(180deg); }
@@ -179,6 +179,8 @@ a.post-author:hover .signed-label { text-decoration: underline; }
 @media (max-width: 560px) {
   .page-shell { width: min(100% - 28px, 820px); }
   .site-header { height: 68px; }
+  /* Room for the sidebar tab, fixed at the top left. */
+  .header-brand { padding-left: 14px; }
   .local-badge { display: none; }
   .search-form { flex: 1 1 auto; margin: 0 0 0 12px; }
   .intro { display: flex; min-height: 0; align-items: center; justify-content: space-between; gap: 14px; padding: 40px 0 27px; }
