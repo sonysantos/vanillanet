@@ -114,6 +114,14 @@ export class SignalingClient extends EventTarget {
     this.socket.send(JSON.stringify(message));
   }
 
+  // Gives the server this node's signed announcement, which the server shares
+  // with linked sites as presence. The announcement must list this server.
+  announce(announcement) {
+    if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) return false;
+    this.socket.send(JSON.stringify(signalingEnvelope('ANNOUNCE', { announcement })));
+    return true;
+  }
+
   disconnect() {
     if (!this.socket) return;
     if (this.authenticated && this.socket.readyState === this.WebSocketClass.OPEN) {

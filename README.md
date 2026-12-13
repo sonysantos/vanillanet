@@ -78,8 +78,8 @@ and prints its server ID. Keep that file private and back it up: the
 server ID is derived from the key, and a new key forces clients that
 pinned the old ID to press **Forget key** for that server in the Network
 panel before reconnecting.
-`VANILLA_SERVER_ID` is no longer supported. Signaling version 2 is
-incompatible with version 1, so restart the server and reload every
+`VANILLA_SERVER_ID` is no longer supported. Signaling version 3 is
+incompatible with version 2, so restart the server and reload every
 client together after upgrading. If the proxy forwards client IPs, it must overwrite
 `X-Forwarded-For` and the server must be started with
 `VANILLA_TRUST_PROXY=true`. Do not expose the plain `ws://` service to
@@ -157,8 +157,10 @@ verifying each new site at its own address.
 Sites also link to one another (federation): each keeps WebSocket links
 at `/federation` with up to 256 random sites of its list
 (`VANILLA_FEDERATION_MAX_LINKS` can lower this), proves its key to them,
-and tells them which sites it is linked to. Sharing nodes and forwarding
-signaling through these links are not implemented yet.
+and tells them which sites it is linked to. Each node gives its signed
+announcement to its servers, and each site tells its linked sites which
+nodes are present on it. Forwarding signaling through these links and
+suggesting neighbors by affinity are not implemented yet.
 
 A node reads the list of its own site and learns other sites from its
 neighbors; the **Vanilla sites** panel lists them. It connects to the
@@ -333,6 +335,32 @@ are not permanent node announcements and should be generated and
 exchanged when a connection is requested.
 
 No single bootstrap server is intended to be mandatory or authoritative.
+
+### How Vanilla differs from Mastodon and other federated networks
+
+Vanilla sites federate: they link to one another, share which nodes are
+present on them, and pass connection setup between them, so that nodes
+of every site form one network. Federated networks such as Mastodon,
+which uses ActivityPub, also connect independent servers, but those
+servers play a much larger role:
+
+| | Mastodon and similar networks | Vanilla |
+|---|---|---|
+| Where posts are stored | On the servers (instances) of their authors and of their readers | In the browsers of the nodes that keep them; sites store no posts |
+| What an account or identity is | An account on one instance, named after its domain (`@name@instance`) | A key pair created in the browser; no site holds it or names it |
+| What servers exchange | Posts, replies, likes, follows, and profiles | Only which nodes are present and the setup data of direct connections |
+| Who moderates | Instance administrators decide what their instance shows and which instances it federates with; people can also mute and block | Each node decides what it accepts, keeps, and passes on; a site cannot remove or hide a post |
+| When a server shuts down | Its accounts and the posts it held are lost, unless people moved elsewhere first; moving keeps followers but not posts | Posts remain on the nodes that hold them; a node keeps working with other sites; the identity is moved with an encrypted backup |
+| When your device is off | Your instance keeps your posts available and collects what others send you | Your posts are available only from other nodes that kept a copy, and you receive what you missed when you reconnect |
+
+Vanilla gives up some conveniences of servers that hold content: there
+is no server-side history, search, or delivery while a node is offline,
+and older posts survive only as long as some nodes keep them. In return,
+no site becomes the owner of people's identities or posts.
+
+One thing Vanilla sites share with Mastodon instances: the site serves
+the app that runs in the browser, so people must trust that site to serve
+an honest copy of it (see the list of Vanilla sites in the app).
 
 ## Technology direction
 

@@ -3,11 +3,13 @@
 // dialing random sites while it has room and accepting links from approved
 // sites. Both ends prove their server keys. Linked sites tell each other
 // which sites they are linked to, so that a site can reach any site within
-// two hops.
+// two hops, and which nodes are present on them: a node is accepted as
+// present on a linked site only while its own signed announcement lists that
+// site. Presence travels one hop and is never stored on disk.
 import sodium from 'libsodium-wrappers-sumo';
 import WebSocket from 'ws';
 
-import { isServerId, verifyServerAnnouncement } from '../src/discovery.js';
+import { isRelayableAnnouncement, isServerId, verifyNodeAnnouncement, verifyServerAnnouncement } from '../src/discovery.js';
 import { decodeBase64Url, encodeBase64Url, signEnvelope, verifyEnvelope } from '../src/identity.js';
 import { parseJsonMessage } from '../src/signaling-protocol.js';
 import { siteConnectionLookup } from './site-registry.js';
@@ -29,6 +31,11 @@ const MESSAGES_PER_SECOND = 100;
 const MESSAGE_BURST = 400;
 const PENDING_PER_IP = 4;
 const LINKS_UPDATE_DELAY_MS = 1_000;
+export const MAX_PRESENT_PER_LINK = 512;
+export const MAX_DIRECTORY_NODES = 20_000;
+const MAX_PRESENCE_ITEMS = 8;
+const MAX_ABSENCE_ITEMS = 64;
+const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
 
 // Closing codes of a link.
 export const LINK_CLOSE = Object.freeze({
@@ -89,6 +96,10 @@ export function createFederation({
   registry,
   // Returns this site's current signed announcement.
   announcement,
+  // Returns the signed announcements of the nodes present on this site.
+  localAnnouncements = () => [],
+  maxPresentPerLink = MAX_PRESENT_PER_LINK,
+  maxDirectoryNodes = MAX_DIRECTORY_NODES,
   maxLinks = MAX_LINKS,
   allowLoopback = false,
   now = Date.now,
@@ -96,8 +107,10 @@ export function createFederation({
   connect = (url, options) => new WebSocket(url, options),
 }) {
   const ownId = identity.nodeId;
-  // Server ID -> { serverId, socket, dialerId, linkedIds, tokens, updatedAt, isAlive }
+  // Server ID -> { serverId, socket, dialerId, linkedIds, present, queue, tokens, updatedAt, isAlive }
+  // `present` maps node IDs to the announcements of nodes present on that site.
   const links = new Map();
+  let directorySize = 0;
   const dialing = new Set();
   const retries = new Map();
   const pendingByIp = new Map();
@@ -162,25 +175,35 @@ export function createFederation({
       close(existing.socket, LINK_CLOSE.duplicate, 'Already linked');
     }
     const link = {
-      serverId, socket, dialerId, linkedIds: new Set(), tokens: MESSAGE_BURST, updatedAt: now(), isAlive: true,
+      serverId, socket, dialerId, linkedIds: new Set(), present: new Map(), queue: Promise.resolve(),
+      tokens: MESSAGE_BURST, updatedAt: now(), isAlive: true,
     };
     links.set(serverId, link);
     retries.delete(serverId);
     void registry.markLinked(serverId, peerAnnouncement);
+    const reject = (error) => {
+      // A site that breaks the protocol waits before it is linked again.
+      failed(serverId);
+      close(socket, LINK_CLOSE.invalid, error.message || 'Invalid federation message');
+    };
     socket.on('message', (data, isBinary) => {
+      let received;
       try {
         if (!takeToken(link)) throw new RangeError('Message rate limit exceeded.');
-        handle(link, parseFederationMessage(data, isBinary));
+        received = parseFederationMessage(data, isBinary);
       } catch (error) {
-        // A site that breaks the protocol waits before it is linked again.
-        failed(serverId);
-        close(socket, LINK_CLOSE.invalid, error.message || 'Invalid federation message');
+        reject(error);
+        return;
       }
+      // Messages of a link are handled in order, so that a node's absence
+      // is never overtaken by its earlier presence.
+      link.queue = link.queue.then(() => handle(link, received)).catch(reject);
     });
     socket.on('pong', () => { link.isAlive = true; });
     socket.on('close', () => {
       if (links.get(serverId) !== link) return;
       links.delete(serverId);
+      directorySize -= link.present.size;
       // Another site takes the free place first.
       if (!retries.has(serverId)) retries.set(serverId, { failures: 0, retryAt: now() + FILL_INTERVAL_MS });
       scheduleLinksUpdate();
@@ -188,17 +211,96 @@ export function createFederation({
       fill();
     });
     send(socket, 'LINKS', { server_ids: linkList(serverId) });
+    if (existing) directorySize -= existing.present.size;
+    sendPresence(link, localAnnouncements());
     scheduleLinksUpdate();
     // A link that replaces a duplicate leaves the site linked as before.
     if (!existing) emit({ type: 'linked', serverId });
     return link;
   }
 
-  function handle(link, received) {
+  function sendPresence(link, announcements) {
+    const time = now();
+    const current = announcements.filter((item) => Date.parse(item.payload.expires_at) > time);
+    for (let index = 0; index < current.length; index += MAX_PRESENCE_ITEMS) {
+      send(link.socket, 'PRESENT', { announcements: current.slice(index, index + MAX_PRESENCE_ITEMS) });
+    }
+  }
+
+  // Makes room in a full directory by forgetting a random node of a random
+  // link; it may be learned again when it renews its announcement.
+  function forgetRandomNode() {
+    const holders = [...links.values()].filter(({ present }) => present.size > 0);
+    if (holders.length === 0) return;
+    const { present } = holders[Math.floor(random() * holders.length)];
+    const nodeIds = [...present.keys()];
+    present.delete(nodeIds[Math.floor(random() * nodeIds.length)]);
+    directorySize -= 1;
+  }
+
+  async function receivePresence(link, announcements) {
+    if (!Array.isArray(announcements) || announcements.length === 0 || announcements.length > MAX_PRESENCE_ITEMS) {
+      throw new TypeError('PRESENT announcements are invalid.');
+    }
+    for (const nodeAnnouncement of announcements) {
+      if (!isRelayableAnnouncement(nodeAnnouncement)) throw new RangeError('Node announcement is too large.');
+      let payload;
+      try {
+        payload = await verifyNodeAnnouncement(nodeAnnouncement, { now: now() });
+      } catch {
+        // An expired announcement, or one in transit while it was renewed.
+        continue;
+      }
+      // A site may only say that it hosts nodes that name it themselves.
+      if (!payload.server_ids.includes(link.serverId)) continue;
+      const previous = link.present.get(payload.node_id);
+      if (previous && Date.parse(previous.payload.issued_at) >= Date.parse(payload.issued_at)) continue;
+      if (!previous) {
+        if (link.present.size >= maxPresentPerLink) throw new RangeError('The site announced too many nodes.');
+        if (directorySize >= maxDirectoryNodes) forgetRandomNode();
+        directorySize += 1;
+      }
+      link.present.set(payload.node_id, nodeAnnouncement);
+    }
+  }
+
+  function receiveAbsence(link, nodeIds) {
+    if (!Array.isArray(nodeIds) || nodeIds.length === 0 || nodeIds.length > MAX_ABSENCE_ITEMS ||
+      !nodeIds.every((nodeId) => typeof nodeId === 'string' && NODE_ID.test(nodeId))) {
+      throw new TypeError('ABSENT node IDs are invalid.');
+    }
+    for (const nodeId of nodeIds) {
+      if (link.present.delete(nodeId)) directorySize -= 1;
+    }
+  }
+
+  function purgeExpired() {
+    const time = now();
+    for (const link of links.values()) {
+      for (const [nodeId, item] of link.present) {
+        if (Date.parse(item.payload.expires_at) > time) continue;
+        link.present.delete(nodeId);
+        directorySize -= 1;
+      }
+    }
+  }
+
+  async function handle(link, received) {
+    if (links.get(link.serverId) !== link) return;
     if (received.type === 'LINKS') {
       exactKeys(received.payload, ['server_ids'], 'LINKS payload');
       link.linkedIds = verifyLinkList(received.payload.server_ids);
       link.linkedIds.delete(ownId);
+      return;
+    }
+    if (received.type === 'PRESENT') {
+      exactKeys(received.payload, ['announcements'], 'PRESENT payload');
+      await receivePresence(link, received.payload.announcements);
+      return;
+    }
+    if (received.type === 'ABSENT') {
+      exactKeys(received.payload, ['node_ids'], 'ABSENT payload');
+      receiveAbsence(link, received.payload.node_ids);
       return;
     }
     throw new TypeError('Unknown federation message.');
@@ -383,6 +485,7 @@ export function createFederation({
   }
 
   function heartbeat() {
+    purgeExpired();
     for (const link of links.values()) {
       if (!link.isAlive) {
         link.socket.terminate();
@@ -430,6 +533,42 @@ export function createFederation({
       const relays = [...links.values()].filter(({ linkedIds }) => linkedIds.has(serverId));
       if (relays.length === 0) return null;
       return relays[Math.floor(random() * relays.length)].serverId;
+    },
+
+    // A node on this site gave its announcement, new or renewed.
+    nodePresent(nodeAnnouncement) {
+      for (const link of links.values()) sendPresence(link, [nodeAnnouncement]);
+    },
+
+    nodeAbsent(nodeId) {
+      for (const link of links.values()) send(link.socket, 'ABSENT', { node_ids: [nodeId] });
+    },
+
+    // The linked sites where a node is present.
+    presentOn(nodeId) {
+      const time = now();
+      return [...links.values()].filter(({ present }) => {
+        const item = present.get(nodeId);
+        return item && Date.parse(item.payload.expires_at) > time;
+      }).map(({ serverId }) => serverId);
+    },
+
+    // The newest unexpired announcement of each node present on linked sites.
+    directory() {
+      const time = now();
+      const newest = new Map();
+      for (const { present } of links.values()) {
+        for (const [nodeId, item] of present) {
+          if (Date.parse(item.payload.expires_at) <= time) continue;
+          const known = newest.get(nodeId);
+          if (!known || Date.parse(item.payload.issued_at) > Date.parse(known.payload.issued_at)) newest.set(nodeId, item);
+        }
+      }
+      return [...newest.values()];
+    },
+
+    get directorySize() {
+      return directorySize;
     },
 
     // Called with { type: 'linked' | 'unlinked', serverId }.

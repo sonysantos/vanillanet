@@ -3,15 +3,18 @@ import { afterEach, test } from 'node:test';
 import WebSocket from 'ws';
 
 import { createIdentity, encodeBase64Url, signEnvelope } from '../src/identity.js';
-import { createServerAnnouncement } from '../src/discovery.js';
+import { createNodeAnnouncement, createServerAnnouncement } from '../src/discovery.js';
+import { SignalingClient } from '../src/signaling-client.js';
 import { FEDERATION_PATH, FEDERATION_PROTOCOL, FEDERATION_VERSION, LINK_CLOSE } from '../server/federation.js';
 import { SITES_PATH, createSignalingServer } from '../server/signaling-server.js';
 import { createSiteRegistry } from '../server/site-registry.js';
 
 const servers = [];
 const sockets = [];
+const clients = [];
 
 afterEach(async () => {
+  for (const client of clients.splice(0)) client.disconnect();
   for (const socket of sockets.splice(0)) socket.terminate();
   await Promise.all(servers.splice(0).map((server) => server.close().catch(() => {})));
 });
@@ -24,13 +27,13 @@ async function freePort() {
 }
 
 // A local Vanilla site with a registry and federation, not yet started.
-async function startSite({ maxLinks = 256, port, identity } = {}) {
+async function startSite({ maxLinks = 256, port, identity, federation = {} } = {}) {
   port ??= await freePort();
   identity ??= await createIdentity();
   const siteUrl = `http://127.0.0.1:${port}/`;
   const registry = createSiteRegistry({ ownServerId: identity.nodeId, ownSiteUrl: siteUrl, allowLoopback: true });
   const server = await createSignalingServer({
-    host: '127.0.0.1', port, identity, siteUrl, siteRegistry: registry, federationOptions: { allowLoopback: true, maxLinks },
+    host: '127.0.0.1', port, identity, siteUrl, siteRegistry: registry, federationOptions: { allowLoopback: true, maxLinks, ...federation },
   });
   servers.push(server);
   return { server, registry, siteUrl, port, identity, federation: server.federation, id: identity.nodeId };
@@ -201,4 +204,144 @@ test('a server without federation refuses links, and links reject unknown messag
   // A does not link to B again soon.
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(linked(a, b), false);
+});
+
+// A node connected to a site, which announces itself as present there.
+async function connectNode(site, { serverIds = [site.id], interests = [] } = {}) {
+  const identity = await createIdentity();
+  const client = new SignalingClient({ url: `ws://127.0.0.1:${site.port}`, serverId: site.id, identity, WebSocketClass: WebSocket });
+  clients.push(client);
+  await client.connect();
+  const announcement = await createNodeAnnouncement(identity, { serverIds, protocolVersion: 3, interests });
+  return { identity, client, announcement, id: identity.nodeId };
+}
+
+async function linkedPair() {
+  const a = await startSite();
+  const b = await startSite();
+  await register(a, b);
+  a.federation.start();
+  await waitFor(() => linked(a, b) && linked(b, a), 'the link');
+  return { a, b };
+}
+
+test('a node present on one site becomes known to linked sites, and its absence too', async () => {
+  const { a, b } = await linkedPair();
+  const node = await connectNode(a, { interests: ['music'] });
+  node.client.announce(node.announcement);
+  await waitFor(() => b.federation.presentOn(node.id).length === 1, 'presence on B');
+  assert.deepEqual(b.federation.presentOn(node.id), [a.id]);
+  assert.deepEqual(b.federation.directory().map(({ payload }) => payload.interests), [['music']]);
+  // A site does not list its own nodes as present elsewhere.
+  assert.deepEqual(a.federation.presentOn(node.id), []);
+
+  node.client.disconnect();
+  await waitFor(() => b.federation.presentOn(node.id).length === 0, 'absence on B');
+  assert.equal(b.federation.directorySize, 0);
+});
+
+test('a site that links later learns the nodes already present', async () => {
+  const a = await startSite();
+  const b = await startSite();
+  const node = await connectNode(a);
+  node.client.announce(node.announcement);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await register(a, b);
+  a.federation.start();
+  await waitFor(() => b.federation.presentOn(node.id).length === 1, 'presence after linking');
+  // When the link closes, the presence learned through it ends.
+  await a.server.close();
+  servers.splice(servers.indexOf(a.server), 1);
+  await waitFor(() => b.federation.presentOn(node.id).length === 0, 'presence to end with the link');
+});
+
+test('a server accepts only announcements of the node itself that name the server', async () => {
+  const { a, b } = await linkedPair();
+  const node = await connectNode(a);
+  // An announcement that does not name A makes A close the connection.
+  const elsewhere = await createNodeAnnouncement(node.identity, { serverIds: [b.id], protocolVersion: 3 });
+  const closed = new Promise((resolve) => node.client.addEventListener('disconnected', (event) => resolve(event.detail), { once: true }));
+  node.client.announce(elsewhere);
+  assert.equal((await closed).code, 1008);
+  // Another node's announcement is refused too.
+  const other = await connectNode(a);
+  const otherClosed = new Promise((resolve) => other.client.addEventListener('disconnected', resolve, { once: true }));
+  other.client.announce(node.announcement);
+  await otherClosed;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(b.federation.directorySize, 0);
+});
+
+test('a linked site cannot claim nodes that do not name it, nor too many nodes', async () => {
+  const a = await startSite();
+  const b = await startSite({ federation: { maxPresentPerLink: 8 } });
+  await register(a, b);
+  const link = openLink(b);
+  await link.open;
+  // The test speaks to B with A's key, to send what a dishonest site would.
+  link.socket.send(federationMessage('LINK_INIT', {
+    announcement: (await (await fetch(`http://127.0.0.1:${a.port}/.well-known/vanilla-server.json`)).json()),
+    client_nonce: encodeBase64Url(new Uint8Array(32)),
+  }));
+  await waitFor(() => link.messages.length === 1, 'the challenge');
+  const response = await signEnvelope(a.identity, {
+    protocol: 'vanilla', version: 1, type: 'LINK_AUTH',
+    payload: { server_id: a.id, peer_server_id: b.id, nonce: link.messages[0].payload.envelope.payload.nonce },
+  });
+  link.socket.send(federationMessage('LINK_RESPONSE', { envelope: response }));
+  await waitFor(() => linked(b, a), 'the hand-made link');
+
+  const honest = await createIdentity();
+  const elsewhere = await createIdentity();
+  const named = await createNodeAnnouncement(honest, { serverIds: [a.id], protocolVersion: 3 });
+  const unnamed = await createNodeAnnouncement(elsewhere, { serverIds: [b.id], protocolVersion: 3 });
+  link.socket.send(federationMessage('PRESENT', { announcements: [named, unnamed] }));
+  await waitFor(() => b.federation.presentOn(honest.nodeId).length === 1, 'the honest presence');
+  assert.deepEqual(b.federation.presentOn(elsewhere.nodeId), []);
+  link.socket.send(federationMessage('ABSENT', { node_ids: [honest.nodeId] }));
+  await waitFor(() => b.federation.presentOn(honest.nodeId).length === 0, 'the absence');
+
+  // More nodes than B accepts from one site closes the link.
+  const many = [];
+  for (let index = 0; index < 9; index += 1) {
+    many.push(await createNodeAnnouncement(await createIdentity(), { serverIds: [a.id], protocolVersion: 3 }));
+  }
+  link.socket.send(federationMessage('PRESENT', { announcements: many.slice(0, 8) }));
+  await waitFor(() => b.federation.directorySize === 8, 'eight nodes');
+  link.socket.send(federationMessage('PRESENT', { announcements: many.slice(8) }));
+  assert.equal((await link.closed).code, LINK_CLOSE.invalid);
+  await waitFor(() => !linked(b, a), 'the link to close');
+  assert.equal(b.federation.directorySize, 0);
+});
+
+test('a full directory forgets random nodes to make room', async () => {
+  const a = await startSite();
+  const b = await startSite({ federation: { maxDirectoryNodes: 3 } });
+  await register(a, b);
+  a.federation.start();
+  await waitFor(() => linked(a, b) && linked(b, a), 'the link');
+  const nodes = [];
+  for (let index = 0; index < 5; index += 1) {
+    const node = await connectNode(a);
+    node.client.announce(node.announcement);
+    nodes.push(node);
+  }
+  await waitFor(() => nodes.filter(({ id }) => b.federation.presentOn(id).length).length === 3 &&
+    nodes.at(-1) && b.federation.presentOn(nodes.at(-1).id).length === 1, 'a full directory with the newest node');
+  assert.equal(b.federation.directorySize, 3);
+});
+
+test('presence ends when the node announcement expires', async () => {
+  let time = Date.now();
+  const a = await startSite();
+  const b = await startSite({ federation: { now: () => time } });
+  await register(a, b);
+  a.federation.start();
+  await waitFor(() => linked(a, b) && linked(b, a), 'the link');
+  const node = await connectNode(a);
+  node.client.announce(node.announcement);
+  await waitFor(() => b.federation.presentOn(node.id).length === 1, 'presence');
+  time = Date.parse(node.announcement.payload.expires_at);
+  assert.deepEqual(b.federation.presentOn(node.id), []);
+  assert.deepEqual(b.federation.directory(), []);
 });

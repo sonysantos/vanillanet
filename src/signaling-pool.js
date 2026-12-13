@@ -32,6 +32,7 @@ export class SignalingPool extends EventTarget {
   #lastRoutes = new Map();
   #isolated = false;
   #preferredServerIds = new Set();
+  #announcement = null;
 
   constructor({
     identity,
@@ -103,6 +104,18 @@ export class SignalingPool extends EventTarget {
     if (this.#isolated === isolated) return;
     this.#isolated = isolated;
     this.#fill();
+  }
+
+  // Gives this node's announcement to every connected server it lists, now
+  // and whenever such a server connects later.
+  announce(announcement) {
+    this.#announcement = announcement;
+    for (const entry of this.#connected()) this.#announceTo(entry);
+  }
+
+  #announceTo(entry) {
+    const serverIds = this.#announcement?.payload?.server_ids ?? [];
+    if (entry.client?.serverId && serverIds.includes(entry.client.serverId)) entry.client.announce?.(this.#announcement);
   }
 
   get connectedServerIds() {
@@ -253,6 +266,7 @@ export class SignalingPool extends EventTarget {
       this.#emit('server-connected', {
         url: entry.url, serverId: client.serverId, announcement: client.serverAnnouncement,
       });
+      this.#announceTo(entry);
       this.#emitNodes();
       this.#fill();
     }, (error) => this.#failConnect(entry, client, error));

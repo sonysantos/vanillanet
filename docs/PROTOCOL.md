@@ -140,14 +140,16 @@ at most two.
 A receiver rejects an announcement issued more than five minutes in the
 future or already expired. Relayed announcements are at most 4 KiB each.
 
-## 6. Signaling (WebSocket, version 2)
+## 6. Signaling (WebSocket, version 3)
 
 A node connects to a signaling server over WebSocket. Every message, in
 both directions, is a text frame of at most 64 KiB:
 
 ```json
-{ "protocol": "vanilla", "version": 2, "type": "…", "payload": { … } }
+{ "protocol": "vanilla", "version": 3, "type": "…", "payload": { … } }
 ```
+
+Version 3 adds `ANNOUNCE` and is incompatible with version 2.
 
 **Authentication.** Both sides prove that they hold their keys:
 
@@ -173,6 +175,7 @@ both directions, is a text frame of at most 64 KiB:
 | node → server | `SIGNAL` | `target_node_id`, `kind` (`offer`, `answer`, or `ice`), `data` |
 | server → node | `SIGNAL` | `from_node_id`, `kind`, `data` |
 | server → node | `SIGNAL_UNAVAILABLE` | `target_node_id` |
+| node → server | `ANNOUNCE` | `announcement`: the node's signed node announcement |
 | node → server | `PING` / `GOODBYE` | `{}` |
 | server → node | `PONG` | `{}` |
 
@@ -181,6 +184,12 @@ For `offer` and `answer`, `data` is `{type, sdp}` with an SDP of at most
 with `usernameFragment`, and the candidate is at most 4 KiB. The server
 fills in `from_node_id` from the authenticated connection, so a node cannot
 send signals in another node's name.
+
+`ANNOUNCE` gives the server the node's current announcement (Section 5),
+which the server shares with linked sites as presence (Section 7). The
+server accepts it only if it is valid, at most 4 KiB, names the
+authenticated node, and lists the server in `server_ids`, and closes the
+connection otherwise.
 
 **Limits and closing codes.** The default server allows 10 messages per
 second with bursts of 20, 5 unauthenticated connections per IP address,
@@ -227,6 +236,17 @@ links per IP address.
 | Type | Payload | Use |
 |---|---|---|
 | `LINKS` | `server_ids`: up to 256 server IDs | the sites the sender is linked to, sent when the link opens and after changes |
+| `PRESENT` | `announcements`: 1–8 node announcements | nodes present on the sender, sent when the link opens and when a node announces |
+| `ABSENT` | `node_ids`: 1–64 node IDs | nodes that left the sender |
+
+A site accepts a node as present on the sender only while the node's own
+announcement is valid and lists the sender in `server_ids`; other entries
+are ignored. A newer announcement of the same node replaces the older.
+Presence learned through a link ends when the link closes, when the node
+is reported absent, or when its announcement expires. A site accepts at
+most 512 present nodes per link and closes a link that sends more; it
+keeps at most 20,000 nodes of other sites and forgets random ones when
+full. Messages of a link are processed in order.
 
 **Closing codes.** 4003: the site is not approved; 4004: the two sites
 are already linked (when both dial each other, the link dialed by the

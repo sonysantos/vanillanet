@@ -1,5 +1,6 @@
 export const SIGNALING_PROTOCOL = 'vanilla';
-export const SIGNALING_VERSION = 2;
+// Version 3 adds node presence for federation (PROJECT.md, Section 9.8).
+export const SIGNALING_VERSION = 3;
 export const MAX_SIGNALING_MESSAGE_BYTES = 64 * 1024;
 export const MAX_SDP_BYTES = 48 * 1024;
 export const MAX_ICE_CANDIDATE_BYTES = 4 * 1024;
@@ -215,6 +216,13 @@ export function validateSignalingPayload(message, authenticated = false, limits 
       !(payload.data.sdpMLineIndex === null || (Number.isSafeInteger(payload.data.sdpMLineIndex) && payload.data.sdpMLineIndex >= 0 && payload.data.sdpMLineIndex <= 255)) ||
       (Object.hasOwn(payload.data, 'usernameFragment') && !(payload.data.usernameFragment === null || (typeof payload.data.usernameFragment === 'string' && utf8Length(payload.data.usernameFragment) <= 256)))) {
       throw new RangeError('ICE candidate is invalid or exceeds its 4 KiB limit.');
+    }
+    return;
+  }
+  if (type === 'ANNOUNCE') {
+    exactKeys(payload, ['announcement'], 'ANNOUNCE payload');
+    if (!payload.announcement || typeof payload.announcement !== 'object' || Array.isArray(payload.announcement)) {
+      throw new TypeError('ANNOUNCE announcement is invalid.');
     }
     return;
   }

@@ -50,6 +50,10 @@ class FakeClient extends EventTarget {
     this.sent.push(args);
   }
 
+  announce(announcement) {
+    (this.announced ??= []).push(announcement);
+  }
+
   disconnect() {
     this.disconnected = true;
   }
@@ -317,6 +321,23 @@ test('uses Vanilla sites after the owner servers and before the reserve', () => 
   clients[1].reject(new Error('down'));
   await flush();
   assert.deepEqual(urls().slice(2), [[B, C].find((url) => url !== urls()[1])]);
+  pool.stop();
+}));
+
+test('gives the node announcement to the connected servers it lists, also later', () => withTimers(async () => {
+  const { pool, clients } = createPool([A, B, C], { maxActive: 3 });
+  pool.start();
+  clients[0].accept('id-a');
+  clients[1].accept('id-b');
+  await flush();
+  const announcement = { payload: { server_ids: ['id-a', 'id-c'] } };
+  pool.announce(announcement);
+  assert.deepEqual(clients[0].announced, [announcement]);
+  assert.equal(clients[1].announced, undefined);
+  // C connects after the announcement and receives it.
+  clients[2].accept('id-c');
+  await flush();
+  assert.deepEqual(clients[2].announced, [announcement]);
   pool.stop();
 }));
 

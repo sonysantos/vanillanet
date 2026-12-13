@@ -443,8 +443,9 @@ must replace (not append to) `X-Forwarded-For`, and the service must be
 explicitly configured to trust that header.
 
 All WebSocket messages use a strict JSON envelope:
-`{protocol: "vanilla", version: 2, type, payload}`. Signaling version 2
-adds server key proof and is incompatible with version 1; servers and
+`{protocol: "vanilla", version: 3, type, payload}`. Signaling version 2
+added server key proof and version 3 adds node presence for federation
+(Section 9.8); each is incompatible with the one before, so servers and
 clients must be upgraded together. Reject duplicate
 property names, binary frames, unknown message types, unsupported
 versions, and fields outside each message schema. The maximum frame is
@@ -736,8 +737,9 @@ random links per site, two hops reach nearly every site of a network of
 tens of thousands of sites.
 
 **Presence.** A node gives each of its servers its signed node
-announcement (Section 9.3), and renews it when it changes or before it
-expires. A server accepts it only from the authenticated node it names
+announcement (Section 9.3) with the signaling message `ANNOUNCE`, and
+renews it when it changes or before it expires; a server that connects
+later receives the current one. A server accepts it only from the authenticated node it names
 and only if it lists that server in `server_ids`. Each site tells its
 linked sites which nodes are present on it, with their announcements, and
 when they leave. A site accepts a node as present on a linked site only
@@ -1282,7 +1284,7 @@ Implement Section 9.8 in steps:
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
 
-The first two steps are implemented. A simulation of random meshes with
+The first three steps are implemented. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
 

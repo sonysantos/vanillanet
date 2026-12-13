@@ -7,8 +7,10 @@ import { WebSocketServer, WebSocket } from 'ws';
 import {
   SERVER_ANNOUNCEMENT_LIFETIME_MS,
   createServerAnnouncement,
+  isRelayableAnnouncement,
   normalizeSignalingEndpoint,
   normalizeSiteUrl,
+  verifyNodeAnnouncement,
 } from '../src/discovery.js';
 import {
   createIdentity,
@@ -168,7 +170,13 @@ export async function createSignalingServer({
 
   const siteFile = siteDirectory === undefined ? null : createSiteFiles(siteDirectory);
   const federation = siteUrl && siteRegistry && federationOptions !== null
-    ? createFederation({ identity: serverIdentity, registry: siteRegistry, announcement: currentAnnouncement, ...federationOptions })
+    ? createFederation({
+      identity: serverIdentity,
+      registry: siteRegistry,
+      announcement: currentAnnouncement,
+      localAnnouncements: () => [...authenticatedByNodeId.values()].map(({ announcement: own }) => own).filter(Boolean),
+      ...federationOptions,
+    })
     : null;
 
   // Registrations per client IP, as a token bucket refilled over an hour.
@@ -417,6 +425,20 @@ export async function createSignalingServer({
       send(socket, signalingEnvelope('PONG', {}));
       return;
     }
+    if (message.type === 'ANNOUNCE') {
+      // The node's own signed announcement, naming this server, is what lets
+      // linked sites accept that the node is present here.
+      const { announcement: nodeAnnouncement } = message.payload;
+      if (!isRelayableAnnouncement(nodeAnnouncement)) throw new RangeError('Node announcement is too large.');
+      const payload = await verifyNodeAnnouncement(nodeAnnouncement, { now: now() });
+      if (payload.node_id !== socket.nodeId || !payload.server_ids.includes(serverId)) {
+        throw new TypeError('Node announcement does not name this node and server.');
+      }
+      if (socket.announcement && Date.parse(socket.announcement.payload.issued_at) >= Date.parse(payload.issued_at)) return;
+      socket.announcement = nodeAnnouncement;
+      federation?.nodePresent(nodeAnnouncement);
+      return;
+    }
     if (message.type === 'GOODBYE') {
       socket.close(1000, 'Node disconnected');
       return;
@@ -473,6 +495,7 @@ export async function createSignalingServer({
       if (socket.authenticated && authenticatedByNodeId.get(socket.nodeId) === socket) {
         authenticatedByNodeId.delete(socket.nodeId);
         broadcast('NODE_UNAVAILABLE', { node_id: socket.nodeId });
+        if (socket.announcement) federation?.nodeAbsent(socket.nodeId);
       }
     });
     socket.on('ping', () => { socket.isAlive = true; });

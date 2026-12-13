@@ -536,6 +536,7 @@ async function announceSelf() {
     if (signaling === activeSignaling) {
       ownAnnouncement = announcement;
       broadcastNodes([announcement]);
+      signaling.announce(announcement);
     }
   } catch (error) {
     elements.signalingStatus.textContent = error.message || 'Could not announce this node.';
