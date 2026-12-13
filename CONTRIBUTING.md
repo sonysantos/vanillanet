@@ -59,7 +59,7 @@ Keep unrelated refactoring out of a focused pull request.
 
 Please do not publish exploitable vulnerability details in a public issue.
 
-Use the private security-reporting mechanism provided by the repository host, if one is configured, or contact the project maintainer through a private contact method published in the repository.
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
 Do not include real credentials, private keys, or other secrets in issues, commits, or test data.
 
