@@ -269,6 +269,65 @@ try {
     }, 'no new notifications after the page was opened');
   });
 
+  await scenario('a reply is written below its post, Esc cancels it, and drafts are kept', async () => {
+    const a = await start('chromium', 'Replier');
+    await a.publish('Original question');
+    await a.waitForPost('Original question');
+    const state = () => a.evaluate(`(() => {
+      const composer = document.querySelector('#composer-panel');
+      const text = document.querySelector('#post-text');
+      return {
+        below: composer.previousElementSibling?.querySelector('.post-body')?.textContent ?? null,
+        value: text.value,
+        focus: document.activeElement === text ? 'text' : document.activeElement?.title ?? null,
+      };
+    })()`);
+    const reply = () => a.evaluate(`(() => {
+      const item = [...document.querySelectorAll('#post-list article')].find((entry) => entry.querySelector('.post-body')?.textContent === 'Original question');
+      item.querySelector('button[title="Reply"]').click();
+      return true;
+    })()`);
+    const type = (text) => a.evaluate(`(() => {
+      const box = document.querySelector('#post-text');
+      box.value = ${JSON.stringify(text)};
+      box.dispatchEvent(new Event('input'));
+      return true;
+    })()`);
+    const escape = () => a.evaluate(`(() => {
+      document.querySelector('#post-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return true;
+    })()`);
+    await type('A new post, not sent yet');
+    await reply();
+    let now = await state();
+    if (now.below !== 'Original question' || now.value !== '' || now.focus !== 'text') throw new Error(`Reply did not open below the post: ${JSON.stringify(now)}`);
+    await type('A reply draft');
+    // A like redraws the feed while the reply is being typed.
+    await a.evaluate(`(() => {
+      document.querySelector('#post-text').focus();
+      const item = [...document.querySelectorAll('#post-list article')].find((entry) => entry.querySelector('.post-body')?.textContent === 'Original question');
+      item.querySelector('button[title="Like"]').click();
+      return true;
+    })()`);
+    await waitFor(() => a.evaluate("document.querySelector('#post-list button[title=\"Like\"][aria-pressed=\"true\"]') !== null"), 'the like to redraw the feed');
+    now = await state();
+    if (now.below !== 'Original question' || now.value !== 'A reply draft' || now.focus !== 'text') {
+      throw new Error(`A redraw disturbed the reply: ${JSON.stringify(now)}`);
+    }
+    await escape();
+    now = await state();
+    if (now.below !== null || now.value !== 'A new post, not sent yet' || now.focus !== 'Reply') {
+      throw new Error(`Esc did not cancel the reply: ${JSON.stringify(now)}`);
+    }
+    await reply();
+    now = await state();
+    if (now.value !== 'A reply draft') throw new Error(`The reply draft was lost: ${JSON.stringify(now)}`);
+    await a.evaluate("(() => { document.querySelector('#post-form').requestSubmit(); return true; })()");
+    await waitFor(async () => (await a.posts()).includes('A reply draft'), 'the reply to be published');
+    now = await state();
+    if (now.below !== null || now.value !== 'A new post, not sent yet') throw new Error(`Publishing left the composer wrong: ${JSON.stringify(now)}`);
+  });
+
   await scenario('a node that was away receives what it missed', async () => {
     const a = await start('chromium', 'A2');
     let b = await start('chromium', 'B2');

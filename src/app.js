@@ -123,9 +123,9 @@ const elements = {
   peerConnections: document.querySelector('#peer-connections'),
   copyNodeId: document.querySelector('#copy-node-id'),
   replyContext: document.querySelector('#reply-context'),
-  replyTarget: document.querySelector('#reply-target'),
   cancelReply: document.querySelector('#cancel-reply'),
   composer: document.querySelector('#composer-panel'),
+  composerTitle: document.querySelector('#composer-title'),
   form: document.querySelector('#post-form'),
   text: document.querySelector('#post-text'),
   characterCount: document.querySelector('#character-count'),
@@ -152,7 +152,6 @@ const elements = {
   newPosts: document.querySelector('#new-posts'),
   newPostsAnnouncement: document.querySelector('#new-posts-announcement'),
   replyContext: document.querySelector('#reply-context'),
-  replyTarget: document.querySelector('#reply-target'),
   cancelReply: document.querySelector('#cancel-reply'),
 };
 
@@ -1424,6 +1423,10 @@ async function renderPosts() {
     elements.newPosts.hidden = waiting === 0;
     elements.newPosts.textContent = `Show ${waiting} new ${waiting === 1 ? 'post' : 'posts'}`;
   }
+  // Redrawing removes a composer that sits in a post, so its focus is noted
+  // first and given back once the composer is in place again.
+  const composerFocus = document.activeElement === elements.text
+    ? { start: elements.text.selectionStart, end: elements.text.selectionEnd } : null;
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
   elements.emptyPosts.hidden = visiblePosts.length > 0 || routePostId !== null;
@@ -1453,6 +1456,7 @@ async function renderPosts() {
     for (const { post, level } of conversation) {
       const item = document.createElement('article');
       item.className = `post post-level-${Math.min(level, MAX_REPLY_INDENT)}`;
+      item.dataset.postId = post.payload.post_id;
 
       const meta = document.createElement('div');
       meta.className = 'post-meta';
@@ -1557,6 +1561,7 @@ async function renderPosts() {
     }
     elements.postList.append(card);
   }
+  placeComposer(composerFocus);
 }
 
 // Prepares the page that lists the stored posts of one node.
@@ -1893,21 +1898,77 @@ function showPostNotFound(message) {
   report('Post not found.', true);
 }
 
-function beginReply(post) {
-  replyTargetId = post.payload.post_id;
-  elements.replyTarget.textContent = replyTargetId;
-  elements.replyContext.hidden = false;
-  elements.text.placeholder = 'Write your reply…';
-  elements.composer.hidden = false;
-  elements.composer.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  elements.text.focus();
+// A reply is written right below the post it answers: the composer moves into
+// that post's card and back to its place at the top afterwards. Each reply's
+// draft is kept, in memory, until it is published or the page closes, and
+// the draft of a new post waits meanwhile; one never becomes the other.
+const composerHome = { parent: elements.composer.parentNode, next: elements.composer.nextSibling };
+const replyDrafts = new Map();
+let newPostDraft = '';
+
+function setComposerText(text) {
+  elements.text.value = text;
+  elements.text.dispatchEvent(new Event('input'));
 }
 
-function cancelReply() {
+// Puts the composer below the post being answered, or at the top when there is
+// no reply or its post is not on the page. Typing focus survives the move:
+// `focus` is { start, end } when the composer had it before a redraw.
+function placeComposer(focus = undefined) {
+  const typing = focus !== undefined ? focus !== null : document.activeElement === elements.text;
+  const { start, end } = focus ?? { start: elements.text.selectionStart, end: elements.text.selectionEnd };
+  const target = replyTargetId &&
+    [...elements.postList.querySelectorAll('article[data-post-id]')].find((item) => item.dataset.postId === replyTargetId);
+  if (target) {
+    if (target.nextSibling !== elements.composer) target.after(elements.composer);
+  } else if (elements.composer.parentNode !== composerHome.parent) {
+    composerHome.parent.insertBefore(elements.composer, composerHome.next);
+  }
+  if (typing && document.activeElement !== elements.text) {
+    elements.text.focus({ preventScroll: true });
+    elements.text.setSelectionRange(start, end);
+  }
+}
+
+function beginReply(post) {
+  if (replyTargetId) saveReplyDraft();
+  else newPostDraft = elements.text.value;
+  replyTargetId = post.payload.post_id;
+  setComposerText(replyDrafts.get(replyTargetId) ?? '');
+  elements.replyContext.hidden = false;
+  elements.composerTitle.textContent = 'Your reply';
+  elements.publish.textContent = 'Publish reply';
+  elements.text.placeholder = 'Write your reply…';
+  elements.composer.hidden = false;
+  placeComposer();
+  elements.composer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  elements.text.focus({ preventScroll: true });
+}
+
+function saveReplyDraft() {
+  if (elements.text.value) replyDrafts.set(replyTargetId, elements.text.value);
+  else replyDrafts.delete(replyTargetId);
+}
+
+// Ends the reply, keeping its draft. With `restoreFocus`, focus returns to the
+// post's Reply button, so that keyboard users stay where they were.
+function cancelReply({ restoreFocus = false } = {}) {
+  if (!replyTargetId) return;
+  const postId = replyTargetId;
+  saveReplyDraft();
   replyTargetId = null;
   if (isSubpage) elements.composer.hidden = true;
   elements.replyContext.hidden = true;
+  elements.composerTitle.textContent = 'A new post';
+  elements.publish.textContent = 'Publish post';
   elements.text.placeholder = 'What would you like to share?';
+  setComposerText(newPostDraft);
+  newPostDraft = '';
+  placeComposer();
+  if (restoreFocus) {
+    const item = [...elements.postList.querySelectorAll('article[data-post-id]')].find((entry) => entry.dataset.postId === postId);
+    item?.querySelector('button[title="Reply"]')?.focus();
+  }
 }
 
 async function setInteraction(targetPostId, kind) {
@@ -2158,7 +2219,7 @@ elements.createIdentity.addEventListener('click', async () => {
   }
 });
 
-elements.cancelReply.addEventListener('click', cancelReply);
+elements.cancelReply.addEventListener('click', () => cancelReply({ restoreFocus: true }));
 
 elements.copyNodeId.addEventListener('click', async () => {
   try {
@@ -2204,6 +2265,11 @@ elements.text.addEventListener('input', () => {
 // Ctrl+Enter (Command+Enter on macOS) publishes and Shift+Enter starts a line.
 // Enter alone publishes a single-line text and starts a line in a longer one.
 elements.text.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && replyTargetId && !event.isComposing) {
+    event.preventDefault();
+    cancelReply({ restoreFocus: true });
+    return;
+  }
   // Enter also confirms text composed with an input method editor.
   if (event.key !== 'Enter' || event.isComposing) return;
   const forced = event.ctrlKey || event.metaKey;
@@ -2228,6 +2294,7 @@ elements.form.addEventListener('submit', async (event) => {
     shouldForwardGossip(post.payload.post_id, 0);
     elements.form.reset();
     elements.text.dispatchEvent(new Event('input'));
+    // The published reply leaves no draft behind.
     cancelReply();
     await renderPosts();
     report(delivered ? 'Post saved and sent to the connected peer.' : 'Post saved on this device.');
@@ -2303,6 +2370,7 @@ elements.importForm.addEventListener('submit', async (event) => {
     stopNetwork({ disableAuto: true });
     await replaceLocalData(database, backup);
     cancelReply();
+    replyDrafts.clear();
     seenGossipHops.clear();
     discardedPostIds.clear();
     identity = await getLocalIdentity(database);

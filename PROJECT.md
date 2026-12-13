@@ -1302,6 +1302,13 @@ some may never reach the owner's node. Arrival times are kept in
 IndexedDB, not in backups, and start over after a restore. There is no
 option to follow an author (Section 19.1).
 
+**Replies.** A reply is written right below the post it answers, so the
+original stays in view and the page does not jump; Esc or Cancel ends it
+and returns focus to that post's Reply button. Each reply's draft is
+kept in memory for its post until it is published or the page closes,
+and the draft of a new post waits meanwhile, so a reply never turns into
+a new post by mistake.
+
 Human profiles, real names, and central registration are not required.
 
 ## 16. Suggested software architecture
