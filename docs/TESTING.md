@@ -37,31 +37,36 @@ runs on `127.0.0.1` with plain HTTP.
 ### Browser scenarios (`npm run test:browser`)
 
 `browser-test/run.mjs` builds the app and runs nodes in installed
-headless browsers on one machine: three nodes spreading a post, an empty
-feed that fills with 10 posts and then holds the rest behind its new
-posts button while showing the reader's own posts at once, a like and a
-reply that become a notification on the feed's link, the tab title, and
-the notifications page, cleared once the page is opened, a reply written below its post
-that survives a redraw, is canceled with Esc, and keeps its draft apart
-from a new post's, a node
-that was away catching up, a Firefox node and a Chromium node exchanging
-posts, connected nodes that keep working after the signaling server
-stops, a search from the field at the top that lists the matching
-stored posts, never sends the query to the static server, and finds a
-whole hashtag from a link in a post, a search
-in a chain of three nodes connected by hand, where only the node two hops
-away holds the post: a 1-hop search finds nothing, **Search further**
-reaches it, and the result returns through the middle node, which runs in
-Firefox when Firefox is installed; the same chain where the first node
-opens the link of a post that only the third holds, or the page of the
-third node and then its older posts, and three
-sites where the first and the third are not linked: a
-node that uses only the first site connects directly to a node with the
-same interests that uses only the third, with signaling forwarded through
-the second site; there, a page served by a site is checked to run under
-its content security policy in Chromium, with styles and WebAssembly
-working. They check browser WebRTC and app logic, not real
-networks.
+headless browsers on one machine. The scenarios are:
+
+- three nodes spreading a post;
+- an empty feed that fills with 10 posts and then holds the rest behind
+  its new posts button, while it shows the reader's own posts at once;
+- a like and a reply that become a notification on the feed's link, the
+  tab title, and the notifications page, cleared once the page is opened;
+- a reply written below its post that survives a redraw, is canceled with
+  Esc, and keeps its draft apart from a new post's;
+- a node that was away catching up;
+- a Firefox node and a Chromium node exchanging posts;
+- connected nodes that keep working after the signaling server stops;
+- a search from the field at the top that lists the matching stored
+  posts, never sends the query to the static server, and finds a whole
+  hashtag from a link in a post;
+- a search in a chain of three nodes connected by hand, where only the
+  node two hops away holds the post: a 1-hop search finds nothing,
+  **Search further** reaches it, and the result returns through the
+  middle node, which runs in Firefox when Firefox is installed;
+- the same chain, where the first node opens the link of a post that only
+  the third holds, or the page of the third node and then its older
+  posts;
+- three sites where the first and the third are not linked: a node that
+  uses only the first site connects directly to a node with the same
+  interests that uses only the third, with signaling forwarded through
+  the second site; there, a page served by a site is checked to run under
+  its content security policy in Chromium, with styles and WebAssembly
+  working.
+
+They check browser WebRTC and app logic, not real networks.
 
 ### Manual checks during development
 
