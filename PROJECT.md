@@ -1230,6 +1230,14 @@ escape text in the interface; handle external links cautiously; do not
 trust counters or metadata sent by third parties; verify server identity
 and availability; and allow local blocking of words and authors.
 
+A site sends its pages with a Content-Security-Policy that allows only
+the site's own scripts and styles, WebAssembly for the cryptographic
+library, and WebSocket connections to any host, since the owner may add
+signaling servers; it forbids inline scripts and styles, `eval`, framing
+by other pages, plugins, and form posts elsewhere. The policy is a second
+line of defense: received text is still inserted as text, never as
+markup. The development server does not send it.
+
 Pseudonymity does not prevent Sybil attacks (one person creating many
 identities). Do not assume a signature represents one unique person.
 

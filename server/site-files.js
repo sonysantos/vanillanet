@@ -28,6 +28,23 @@ async function isFile(path) {
   }
 }
 
+// Pages may run only the site's own scripts and styles, so text from other
+// nodes can never run even if it reached the page as markup. WebAssembly is
+// allowed for libsodium. Nodes connect to signaling servers that the owner
+// may add, on any host, so WebSockets go anywhere; WebRTC is not governed by
+// connect-src. Nothing may frame the app, post forms elsewhere, or load
+// plugins.
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "connect-src 'self' wss: ws:",
+  "form-action 'self'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export function createSiteFiles(directory) {
   const root = resolve(directory);
 
@@ -57,6 +74,7 @@ export function createSiteFiles(directory) {
       headers: {
         'content-type': type,
         'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+        ...(type.startsWith('text/html') ? { 'content-security-policy': CONTENT_SECURITY_POLICY } : {}),
       },
       body: await readFile(path),
     };

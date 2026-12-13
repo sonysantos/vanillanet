@@ -21,7 +21,8 @@ local machine:
 - **Signaling:** the signaling server and client over real WebSockets on
   `127.0.0.1`, authentication, limits, and the pool of up to several
   servers per node.
-- **Sites:** static app serving, the site announcement, registration with
+- **Sites:** static app serving with the content security policy on
+  pages, the site announcement, registration with
   address checks, the registry file, list exchange, re-checks, and
   removal, with the time simulated where days are involved.
 - **Federation:** links between two or three sites started in the same
@@ -50,7 +51,9 @@ third node, and three
 sites where the first and the third are not linked: a
 node that uses only the first site connects directly to a node with the
 same interests that uses only the third, with signaling forwarded through
-the second site. They check browser WebRTC and app logic, not real
+the second site; there, a page served by a site is checked to run under
+its content security policy in Chromium, with styles and WebAssembly
+working. They check browser WebRTC and app logic, not real
 networks.
 
 ### Manual checks during development
@@ -130,8 +133,9 @@ Each item gives the reason, and how it could be tested later.
 ### Browsers and devices
 
 - **Firefox with sites and search.** Firefox was tested only in the
-  browser scenarios, not served by a site or connecting between sites; in
-  search it only relayed, and never searched itself.
+  browser scenarios, not served by a site or connecting between sites, so
+  not under the content security policy either; in search it only
+  relayed, and never searched itself.
 - **Safari and mobile browsers.** Never tested; no test runner drives
   them yet.
 - **Background tabs and sleeping devices.** Browsers slow down or suspend

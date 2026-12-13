@@ -411,6 +411,18 @@ try {
     // that no announcement without its interests spreads.
     for (const [name, site, interests] of profiles) {
       const browser = await start('chromium', `${name} setup`, name, site.siteUrl);
+      if (name === 'X') {
+        // The site's pages run under its content security policy, with the
+        // styles applied and the node created through WebAssembly.
+        const page = await browser.evaluate(`(async () => ({
+          policy: (await fetch('/')).headers.get('content-security-policy'),
+          styled: getComputedStyle(document.querySelector('.search-form')).display !== 'block',
+          node: document.querySelector('#node-identicon svg') !== null,
+        }))()`);
+        if (!/script-src 'self' 'wasm-unsafe-eval'/u.test(page.policy ?? '') || !page.styled || !page.node) {
+          throw new Error(`The site page did not work under its policy: ${JSON.stringify(page)}`);
+        }
+      }
       await browser.configure(interests);
       await stop(browser);
     }

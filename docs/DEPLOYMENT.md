@@ -129,6 +129,15 @@ The answer is the site's signed announcement: its `site_url` must be
 Then open the site in a browser: the node is created and the Network panel
 shows the site's signaling server as connected.
 
+The server sends its pages with a `Content-Security-Policy` header that
+lets them run only the site's own scripts and styles. Do not let the proxy
+replace it, and do not add inline scripts or styles to the built pages,
+since the policy blocks them:
+
+```sh
+curl -sI https://vanilla.example.org/ | grep -i content-security-policy
+```
+
 ## 5. Join the network
 
 A new site knows no other sites. Open `/register` on a site that is
