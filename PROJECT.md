@@ -1242,7 +1242,8 @@ WebDriver BiDi, with no extra dependency. It builds the app with its own
 built-in signaling server (`VITE_VANILLA_SIGNALING_URL`, also usable by
 deployments) so that it never reaches a server already running on the
 machine. Every node runs on one machine, so it checks browser WebRTC and
-app logic, not real networks.
+app logic, not real networks. `docs/TESTING.md` lists what is tested and
+what has not been tested yet, with the reasons.
 
 `docs/PROTOCOL.md` documents the formats and messages as implemented, and
 `docs/protocol-vectors.json` holds fixed examples of every signed record

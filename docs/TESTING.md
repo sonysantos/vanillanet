@@ -1,0 +1,133 @@
+# Testing Vanilla
+
+This document describes what the automated and manual checks cover, and
+what has not been tested because it needs real networks, real sites,
+other devices, or long periods of time. Passing tests here do not prove
+that Vanilla works across real networks (see `AGENTS.md`, Section 8).
+
+## What is tested
+
+### Unit and integration tests (`npm test`)
+
+`node --test` runs the files in `test/`. They need no network beyond the
+local machine:
+
+- **Records and cryptography:** identities, signed envelopes, posts,
+  interaction events, conversations, encrypted backups, server keys, and
+  the fixed examples in `docs/protocol-vectors.json`.
+- **Node logic:** storage, retention, moderation, interests and affinity,
+  the peer protocol, and WebRTC negotiation against a fake
+  `RTCPeerConnection`, including both nodes starting a connection at once.
+- **Signaling:** the signaling server and client over real WebSockets on
+  `127.0.0.1`, authentication, limits, and the pool of up to several
+  servers per node.
+- **Sites:** static app serving, the site announcement, registration with
+  address checks, the registry file, list exchange, re-checks, and
+  removal, with the time simulated where days are involved.
+- **Federation:** links between two or three sites started in the same
+  process, link limits, duplicate links, presence, forwarding through one
+  site, candidates by affinity, and sites that break the protocol.
+
+Loopback addresses are normally refused as sites. The tests allow them
+with the development option `VANILLA_SITES_ALLOW_LOOPBACK`, so every site
+runs on `127.0.0.1` with plain HTTP.
+
+### Browser scenarios (`npm run test:browser`)
+
+`browser-test/run.mjs` builds the app and runs nodes in installed
+headless browsers on one machine: three nodes spreading a post, a node
+that was away catching up, a Firefox node and a Chromium node exchanging
+posts, and connected nodes that keep working after the signaling server
+stops. They check browser WebRTC and app logic, not real networks.
+
+### Manual checks during development
+
+While building Phases 8 and 9, short scripts outside the repository
+started local sites and headless Chrome nodes to check:
+
+- two nodes connected through a site that also served the app;
+- a site registered through the registration page;
+- three sites exchanging their lists after one maintenance round;
+- a node on one site and a node on another connecting and passing a post;
+- two linked sites relinking after one restarted;
+- a browser node's presence reaching a linked site and ending when the
+  browser closed;
+- two browser nodes, each limited to its own site, meeting through a
+  server's suggestion and connecting with signaling forwarded between the
+  sites.
+
+All of them ran on one machine over loopback.
+
+## What has not been tested
+
+Each item gives the reason, and how it could be tested later.
+
+### Networks
+
+- **Real networks and NAT.** Every connection so far used loopback, where
+  WebRTC always connects directly. Different NAT types, firewalls, and
+  networks where only a TURN relay works were never tried. *Later:* nodes
+  on two or more machines on different networks (home, mobile, corporate),
+  with and without a TURN server.
+- **Latency, loss, and unstable connections.** Loopback has none.
+  *Later:* real networks, or a network emulator that adds delay and loss.
+
+### Sites
+
+- **Real domains with TLS.** Sites were tested with plain HTTP and
+  `ws://` on `127.0.0.1`; a site behind a TLS proxy with `https://` and
+  `wss://` was never run. *Later:* one or more test sites with real
+  domains and certificates, following the deployment guide.
+- **Registration of public sites.** The address checks that refuse
+  private and local addresses were tested with fixed IP addresses, and
+  registration itself only with loopback allowed.
+  Verifying a public site, and the protection against server-side request
+  forgery when real DNS answers change, were not tested. *Later:* test
+  sites on public addresses, and a DNS name that switches between a
+  public and a private address.
+- **Maintenance over days.** Re-checks, removal after 7 days, and list
+  exchange were tested with simulated time and single rounds, never by
+  running sites for days. *Later:* a few test sites left running.
+
+### Federation at scale
+
+- **Many sites and links.** Tests used at most three sites. Hundreds of
+  simultaneous links, registries of thousands of sites, and the claim
+  that two hops reach almost every site were only simulated (random meshes
+  with 256 links per site). *Later:* many site processes on several
+  machines, or a load test of one site with many links.
+- **Real limits.** The limits of 512 present nodes per link and 20,000
+  nodes per site were tested with small values set for the tests.
+  *Later:* load tests with generated nodes.
+- **Many nodes asking for candidates.** Choosing among many suggestions,
+  and how the network forms when many nodes join at once, were not
+  tested. *Later:* a simulation of node behavior, and tests with many
+  browser nodes.
+- **Malicious sites in practice.** Dishonest messages were sent by hand in
+  tests. A site that behaves badly over time, or several cooperating
+  sites, were not studied.
+
+### Browsers and devices
+
+- **Firefox with sites.** Firefox was tested only in the browser
+  scenarios, not served by a site or connecting between sites.
+- **Safari and mobile browsers.** Never tested; no test runner drives
+  them yet.
+- **Background tabs and sleeping devices.** Browsers slow down or suspend
+  pages in the background, which affects timers, heartbeats, and
+  announcements. *Later:* manual tests on phones and laptops.
+
+### Time and long use
+
+- **Clocks out of sync.** Announcements and records carry times; nodes
+  and servers with very different clocks were tested only in specific
+  checks with simulated time. *Later:* machines with clocks set apart.
+- **Long use.** Storage growth, retention over weeks, and the node
+  directory over long sessions were not observed in real use.
+
+## Reporting test conditions
+
+When a change touches networking, describe how it was tested: browsers,
+machines, networks, and anything that was not tested (see
+`CONTRIBUTING.md`). When an item above gets tested, move it to the first
+part of this document with the conditions used.

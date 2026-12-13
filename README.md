@@ -112,6 +112,8 @@ Run the automated checks with `npm test`; create a production build with
 browsers (Chrome, Chromium, or Edge, and Firefox when found; set
 `VANILLA_CHROMIUM` or `VANILLA_FIREFOX` to choose them). These run on one
 machine, so they do not prove that nodes connect across real networks.
+[docs/TESTING.md](docs/TESTING.md) lists what is tested and what has not
+been tested yet.
 
 The formats and messages are documented in
 [docs/PROTOCOL.md](docs/PROTOCOL.md), with fixed examples for other
