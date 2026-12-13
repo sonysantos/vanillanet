@@ -261,7 +261,8 @@ current search.
 **The main feed does not move under the reader.** Posts from other nodes
 that arrive after the feed was shown are not inserted; a button held at
 the top of the screen counts them ("Show 3 new posts") and shows them
-when pressed, back at the top of the feed. Own posts and replies,
+when pressed, back at the top of the feed. Screen readers are told once,
+politely, when the button appears, not at every new post. Own posts and replies,
 updated counts, and posts removed by moderation show at once. An empty
 feed fills with the first 10 posts that arrive, newest first, and only
 then holds the rest. Other pages, such as search results and a

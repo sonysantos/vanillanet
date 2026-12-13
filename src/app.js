@@ -141,6 +141,7 @@ const elements = {
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
   newPosts: document.querySelector('#new-posts'),
+  newPostsAnnouncement: document.querySelector('#new-posts-announcement'),
   replyContext: document.querySelector('#reply-context'),
   replyTarget: document.querySelector('#reply-target'),
   cancelReply: document.querySelector('#cancel-reply'),
@@ -1322,6 +1323,13 @@ async function renderPosts() {
     }
     visiblePosts = posts.filter(shown);
     const waiting = posts.length - visiblePosts.length;
+    // Screen readers hear once that new posts are waiting, when the button
+    // appears, not every time the count changes.
+    if (waiting > 0 && elements.newPosts.hidden) {
+      elements.newPostsAnnouncement.textContent = 'New posts are waiting at the top of the feed.';
+    } else if (waiting === 0) {
+      elements.newPostsAnnouncement.textContent = '';
+    }
     elements.newPosts.hidden = waiting === 0;
     elements.newPosts.textContent = `Show ${waiting} new ${waiting === 1 ? 'post' : 'posts'}`;
   }

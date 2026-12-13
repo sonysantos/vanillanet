@@ -222,6 +222,8 @@ try {
     // An empty feed shows the first 10 posts that arrive; the rest wait.
     await waitFor(async () => (await a.waitingPosts()) === 2, 'two posts waiting behind the button');
     if ((await a.posts()).length !== 10) throw new Error(`The feed shows ${(await a.posts()).length} posts, not 10.`);
+    const announcement = () => a.evaluate("document.querySelector('#new-posts-announcement').textContent");
+    if (!(await announcement())) throw new Error('Screen readers were not told about the new posts.');
     // A post of one's own still shows at once.
     await a.publish('Written by A');
     await waitFor(async () => (await a.posts()).includes('Written by A'), 'A to see its own post');
@@ -229,6 +231,7 @@ try {
     await a.evaluate("(() => { document.querySelector('#new-posts').click(); return true; })()");
     await waitFor(async () => (await a.posts()).length === 13, 'every post after the button');
     if ((await a.waitingPosts()) !== 0) throw new Error('The new posts button stayed.');
+    if (await announcement()) throw new Error('The announcement of new posts stayed.');
   });
 
   await scenario('a node that was away receives what it missed', async () => {
