@@ -667,3 +667,32 @@ test('when both nodes start a connection, the one started by the lower node ID i
     else globalThis.RTCPeerConnection = originalPeerConnection;
   }
 });
+
+test('an attempt replaced while it creates its offer does not stay pending', async () => {
+  // Browsers never settle createOffer() on a connection closed meanwhile.
+  class PendingOfferPeerConnection extends FakePeerConnection {
+    createOffer() {
+      return new Promise((resolve) => {
+        this.resolveOffer = resolve;
+      });
+    }
+  }
+  const originalPeerConnection = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = PendingOfferPeerConnection;
+  FakePeerConnection.instances = [];
+  const signaling = fakeSignaling();
+  const high = new PeerConnections({ nodeId: highNodeId, signaling });
+  try {
+    let settled = false;
+    const attempt = high.connect(lowNodeId).then(() => { settled = true; }, () => { settled = true; });
+    await deliverSignal(signaling, lowNodeId, 'offer', { type: 'offer', sdp: sdpWith(remoteFingerprint) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(settled, true, 'the replaced attempt settled');
+    assert.equal(high.peers.get(lowNodeId).initiator, undefined);
+    await attempt;
+  } finally {
+    high.close();
+    if (originalPeerConnection === undefined) delete globalThis.RTCPeerConnection;
+    else globalThis.RTCPeerConnection = originalPeerConnection;
+  }
+});

@@ -104,8 +104,8 @@ export class PeerConnections extends EventTarget {
     this.#bindChannel(connection, connection.channel);
     connection.makingOffer = true;
     try {
-      const offer = await connection.peer.createOffer();
-      await connection.peer.setLocalDescription(offer);
+      const offer = await this.#unlessClosed(connection, connection.peer.createOffer());
+      if (!connection.closed) await this.#unlessClosed(connection, connection.peer.setLocalDescription(offer));
       // The other node's offer may have replaced this attempt meanwhile.
       if (connection.closed) return;
       const description = connection.peer.localDescription.toJSON();
@@ -149,8 +149,11 @@ export class PeerConnections extends EventTarget {
       throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
     }
     const peer = new RTCPeerConnection({ iceServers: this.iceServers });
+    let markClosed;
     const connection = {
       nodeId,
+      // Settles when the connection is torn down (see #unlessClosed).
+      closedSignal: new Promise((resolve) => { markClosed = resolve; }),
       via,
       peer,
       closed: false,
@@ -181,6 +184,7 @@ export class PeerConnections extends EventTarget {
         if (!connection.remotePublicKey) this.#teardown(connection, 'timeout', 'The connection was not established in time.');
       }, 45_000),
     };
+    connection.markClosed = markClosed;
     connection.timeout.unref?.();
     this.peers.set(nodeId, connection);
     const pendingIce = this.pendingIce.get(nodeId);
@@ -414,6 +418,7 @@ export class PeerConnections extends EventTarget {
   #teardown(connection, state, error = undefined) {
     if (!connection || connection.closed) return;
     connection.closed = true;
+    connection.markClosed();
     clearTimeout(connection.timeout);
     clearTimeout(connection.aliveCheck);
     clearTimeout(connection.drainTimer);
@@ -428,6 +433,15 @@ export class PeerConnections extends EventTarget {
     try { connection.channel?.close(); } catch { /* already closed */ }
     try { connection.peer.close(); } catch { /* already closed */ }
     if (state) this.#emitState(connection.nodeId, state, error);
+  }
+
+  // Browsers never settle an RTCPeerConnection operation that was pending
+  // when the connection closed, so each one ends early once the connection is
+  // torn down; the caller then checks connection.closed. Without this, an
+  // attempt replaced by the other node's offer would wait forever, and the app
+  // would start no other automatic connection.
+  #unlessClosed(connection, operation) {
+    return Promise.race([operation, connection.closedSignal]);
   }
 
   async #addCandidate(connection, candidate) {
@@ -509,20 +523,23 @@ export class PeerConnections extends EventTarget {
     const offerCollision = kind === 'offer' && !readyForOffer;
     connection.ignoreOffer = !connection.polite && offerCollision;
     if (connection.ignoreOffer) return;
-    if (offerCollision && connection.polite) await peer.setLocalDescription({ type: 'rollback' });
+    if (offerCollision && connection.polite) await this.#unlessClosed(connection, peer.setLocalDescription({ type: 'rollback' }));
+    if (connection.closed) return;
     connection.settingRemoteAnswer = kind === 'answer';
-    await peer.setRemoteDescription(description);
+    await this.#unlessClosed(connection, peer.setRemoteDescription(description));
     connection.settingRemoteAnswer = false;
+    if (connection.closed) return;
     connection.remoteDescriptionSet = true;
     connection.remoteSdp = data.sdp;
     for (const candidate of connection.pendingCandidates.splice(0)) await this.#addCandidate(connection, candidate);
 
     if (kind === 'offer') {
-      await peer.setLocalDescription(await peer.createAnswer());
+      const answer = await this.#unlessClosed(connection, peer.createAnswer());
+      if (!connection.closed) await this.#unlessClosed(connection, peer.setLocalDescription(answer));
       if (connection.closed) return;
-      const answer = peer.localDescription.toJSON();
-      connection.localSdp = answer.sdp;
-      this.signaling.sendSignal(nodeId, 'answer', answer, connection.via);
+      const local = peer.localDescription.toJSON();
+      connection.localSdp = local.sdp;
+      this.signaling.sendSignal(nodeId, 'answer', local, connection.via);
     }
   }
 
