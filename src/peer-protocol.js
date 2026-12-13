@@ -1,12 +1,16 @@
 import { MAX_ANNOUNCEMENT_BYTES } from './discovery.js';
+import { parseQuery } from './search.js';
 import { parseJsonMessage, utf8Length } from './signaling-protocol.js';
 
 export const MAX_PEER_MESSAGE_BYTES = 64 * 1024;
 export const MAX_CATALOG_ITEMS = 256;
 export const MAX_REQUEST_ITEMS = 16;
-export const PEER_PROTOCOL_VERSION = 3;
+// Version 4 adds search (PROJECT.md, Section 11.5).
+export const PEER_PROTOCOL_VERSION = 4;
 export const MAX_GOSSIP_HOPS = 5;
 export const MAX_ANNOUNCEMENT_ITEMS = 8;
+export const MAX_SEARCH_HOPS = 6;
+export const MAX_SEARCH_RESULT_ITEMS = 10;
 const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -74,6 +78,30 @@ export function parsePeerMessage(data) {
       !['like_event', 'flag_event', 'share_event', 'clear_event'].includes(payload.event.type) ||
       !UUID_V4.test(payload.event.payload?.event_id ?? '') || payload.event.payload.event_id !== payload.event.payload.event_id.toLowerCase()) {
       throw new TypeError('GOSSIP_EVENT is invalid.');
+    }
+  } else if (type === 'SEARCH_REQUEST') {
+    let normalized = false;
+    try {
+      const { query, terms } = parseQuery(payload.query);
+      normalized = query === payload.query && terms.length > 0;
+    } catch {
+      // Reported below as an invalid query.
+    }
+    if (!exactKeys(payload, ['search_id', 'query', 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
+      payload.search_id !== payload.search_id.toLowerCase() || !normalized ||
+      !Number.isSafeInteger(payload.hop_limit) || payload.hop_limit < 1 || payload.hop_limit > MAX_SEARCH_HOPS) {
+      throw new TypeError('SEARCH_REQUEST is invalid.');
+    }
+  } else if (type === 'SEARCH_RESULT') {
+    if (!exactKeys(payload, ['search_id', 'results']) || !UUID_V4.test(payload.search_id) ||
+      payload.search_id !== payload.search_id.toLowerCase() || !Array.isArray(payload.results) ||
+      payload.results.length === 0 || payload.results.length > MAX_SEARCH_RESULT_ITEMS ||
+      !payload.results.every((result) => exactKeys(result, ['post', 'text', 'public_key']) &&
+        typeof result.text === 'string' && utf8Length(result.text) <= 2048 &&
+        typeof result.public_key === 'string' && result.public_key.length <= 128 &&
+        result.post && typeof result.post === 'object' && !Array.isArray(result.post) &&
+        UUID_V4.test(result.post.payload?.post_id ?? '') && result.post.payload.post_id === result.post.payload.post_id.toLowerCase())) {
+      throw new TypeError('SEARCH_RESULT is invalid.');
     }
   } else if (type === 'POST_NOT_FOUND') {
     if (!exactKeys(payload, ['request_id', 'post_id']) || !UUID_V4.test(payload.request_id) ||

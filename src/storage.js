@@ -57,6 +57,8 @@ export const DEFAULT_NODE_SETTINGS = Object.freeze({
   minimumFlags: 100,
   reduceRatio: 1.1,
   suppressRatio: 2,
+  // Hops a search of other nodes may travel (PROJECT.md, Section 11.5).
+  searchHops: 3,
 });
 
 function requestResult(request) {
@@ -343,6 +345,7 @@ function validateNodeSettings(settings) {
     minimumFlags: [0, 1000],
     reduceRatio: [0, 5],
     suppressRatio: [0, 5],
+    searchHops: [1, 6],
   };
   for (const [key, [minimum, maximum]] of Object.entries(bounds)) {
     if (typeof settings[key] !== 'number' || !Number.isFinite(settings[key]) ||
@@ -350,6 +353,7 @@ function validateNodeSettings(settings) {
       throw new RangeError(`${key} must be between ${minimum} and ${maximum}.`);
     }
   }
+  if (!Number.isSafeInteger(settings.searchHops)) throw new RangeError('searchHops must be a whole number.');
   if (Math.abs(weightTotal(settings) - 1) > 0.005) {
     throw new RangeError('Retention score weights must add up to 100%.');
   }
@@ -360,6 +364,8 @@ export async function getNodeSettings(database) {
   const record = await requestResult(database.transaction('settings').objectStore('settings').get('node'));
   if (!record) return { ...DEFAULT_NODE_SETTINGS };
   const { key: _key, ...settings } = record;
+  // Settings saved before a setting existed get its default.
+  for (const [name, value] of Object.entries(DEFAULT_NODE_SETTINGS)) settings[name] ??= value;
   // Earlier versions could save weights that do not add up to 100%.
   if (RETENTION_WEIGHT_KEYS.every((key) => typeof settings[key] === 'number') && Math.abs(weightTotal(settings) - 1) > 0.005) {
     for (const key of RETENTION_WEIGHT_KEYS) settings[key] = DEFAULT_NODE_SETTINGS[key];

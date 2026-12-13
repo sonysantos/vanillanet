@@ -39,7 +39,9 @@ headless browsers on one machine: three nodes spreading a post, a node
 that was away catching up, a Firefox node and a Chromium node exchanging
 posts, connected nodes that keep working after the signaling server
 stops, a search from the field at the top that lists the matching
-stored posts while the static server never receives the query, and three
+stored posts while the static server never receives the query, a search
+in a chain of three nodes connected by hand, where only the node two hops
+away holds the post and the result returns through the middle node, and three
 sites where the first and the third are not linked: a
 node that uses only the first site connects directly to a node with the
 same interests that uses only the third, with signaling forwarded through
@@ -110,6 +112,12 @@ Each item gives the reason, and how it could be tested later.
   and how the network forms when many nodes join at once, were not
   tested. *Later:* a simulation of node behavior, and tests with many
   browser nodes.
+- **Search at scale.** Search was tested in a chain of three browser
+  nodes and in simulated networks of up to eight routers. The traffic of
+  many simultaneous searches, rings of 4 to 6 hops in large networks,
+  and nodes that flood queries or withhold results were not measured.
+  *Later:* a simulation of search traffic, and tests with many browser
+  nodes.
 - **Malicious sites in practice.** Dishonest messages were sent by hand in
   tests. A site that behaves badly over time, or several cooperating
   sites, were not studied.

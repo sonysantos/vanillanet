@@ -52,7 +52,7 @@ that the server proves possession of its key, remembers that server ID,
 discovers the other node, and starts the
 DataChannel connection automatically, up to its configured connection
 limit. Both profiles must run a client
-that supports peer protocol version 3; older clients cannot connect
+that supports peer protocol version 4; older clients cannot connect
 to them. Connected nodes share the signaling servers they know. The
 Network panel lists Vanilla sites as "site" and uses them after your own
 servers; it lists signaling-only servers as discovered and uses them
@@ -398,7 +398,12 @@ it. The search field at the top of every page opens `/search#q=<words>`,
 which lists the stored posts that contain every word, newest first,
 ignoring letter case and spacing. The words follow `#`, which browsers do
 not send to the site, so the site that serves the app does not see what
-is searched. Searching other nodes is not implemented yet.
+is searched. The page then asks connected nodes, which ask theirs: first
+1 hop away, then 2, up to the search distance in Node settings (3 by
+default, 6 at most), stopping early once there are 20 results; **Search
+further** goes one hop further. Results return the way the search came
+and are checked and moderated before they are kept. Searching other nodes
+sends the search words to every node it reaches.
 
 ## Development roadmap
 

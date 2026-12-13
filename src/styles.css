@@ -38,6 +38,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .wordmark span { color: var(--green); }
 .search-form { display: flex; flex: 0 1 300px; gap: 6px; min-width: 0; margin: 0 16px; }
 .search-form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid #d8dacf; border-radius: 7px; color: var(--ink); background: #fffefa; font: inherit; font-size: 12px; }
+.network-search { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .local-badge { display: inline-flex; align-items: center; gap: 9px; color: #56634e; font-size: 12px; font-weight: 600; letter-spacing: .02em; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #86a476; box-shadow: 0 0 0 4px #e3eadc; }
 

@@ -283,7 +283,7 @@ lower server ID stays); 4005: the link limit is reached; 1008: an invalid
 message. A site processes at most 100 messages per second per link, with
 bursts of 400.
 
-## 8. Peer protocol (WebRTC DataChannel, version 3)
+## 8. Peer protocol (WebRTC DataChannel, version 4)
 
 Nodes connect with WebRTC using the signaling messages above, then open a
 reliable, ordered DataChannel labeled `vanilla-v1`. Either node may start a connection; when both start one at the same time,
@@ -292,8 +292,11 @@ the other offer, and the higher node drops its own attempt and answers.
 Each side may hold several connections. Every frame is a text message of at most 64 KiB:
 
 ```json
-{ "protocol": "vanilla", "version": 3, "type": "…", "payload": { … } }
+{ "protocol": "vanilla", "version": 4, "type": "…", "payload": { … } }
 ```
+
+Version 4 adds `SEARCH_REQUEST` and `SEARCH_RESULT` and is incompatible
+with version 3.
 
 **HELLO.** Each side first sends `HELLO` with `node_id`, `public_key`, and
 `proof`: a `peer_hello` envelope signed by the sender with `node_id`,
@@ -323,6 +326,8 @@ connection without one after 45 seconds is closed.
 | `GOSSIP_POST` | `post`, `text`, `public_key`, `hop_count` | spreads a new post |
 | `GOSSIP_EVENT` | `event`, `public_key`, `hop_count` | spreads an event, or answers a request for another author's event |
 | `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, `SHARE_EVENT` | `event` | answers a request for the sender's own event |
+| `SEARCH_REQUEST` | `search_id`, `query`, `hop_limit` (1–6) | asks for posts whose text contains every term |
+| `SEARCH_RESULT` | `search_id`, `results`: 1–10 of `{post, text, public_key}` | posts that match a search |
 
 `text` is at most 2 KiB. `public_key` is the key of the record's author;
 the receiver derives the author's `node_id` from it and verifies the
@@ -337,6 +342,29 @@ node answers a request for another author's record at `hop_count` 5 so that
 it is not forwarded again. Each node decides by its own policy what to
 store, offer, and forward (`PROJECT.md`, sections 5 and 12), so two nodes
 may hold different sets of records.
+
+**Search.** `search_id` is a lowercase UUIDv4, new for each ring of a
+search. `query` must already be normalized: at most 64 UTF-16 code units
+and 8 terms separated by single spaces, after NFKC normalization, lower
+case, removal of format characters (Unicode category Cf), and collapsed
+spacing, as for blocked words; a message whose query changes under that
+normalization is invalid. A post matches when its text contains every
+term. A node handles a `search_id` once: it answers the sender with up to
+10 of its newest matching posts that it would offer in its catalog, and
+forwards the query to its other neighbors with `hop_limit - 1` while
+`hop_limit` is above 1. When a known `search_id` arrives with a higher
+`hop_limit`, the node forwards it again but does not answer again. Each
+node remembers for 30 seconds which neighbor a `search_id` came from and
+sends results for it to that neighbor only, at most 50 posts per
+`search_id`; later results are dropped. Every node verifies the
+signatures of the results it receives. A node accepts at most 10 queries
+per minute from each neighbor and ignores the others.
+
+The searching node asks with `hop_limit` 1, then 2, and so on up to its
+search distance (3 by default), waiting at least 5 seconds per ring and
+starting the next only while it has fewer than 20 matching posts; it
+keeps at most 50 found posts per search, after its own moderation.
+Queries reveal their terms to every node they reach.
 
 **Limits.** A receiver processes at most 200 frames per second per
 connection, queues at most 400 frames or 512 KiB, and closes the

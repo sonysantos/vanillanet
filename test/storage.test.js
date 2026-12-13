@@ -174,6 +174,23 @@ test('persists bounded local node preferences', async () => {
   }
 });
 
+test('the search distance defaults to 3 hops, also for settings saved before it existed', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const defaults = await getNodeSettings(database);
+    assert.equal(defaults.searchHops, 3);
+    await assert.rejects(saveNodeSettings(database, { ...defaults, searchHops: 7 }), /searchHops/u);
+    await assert.rejects(saveNodeSettings(database, { ...defaults, searchHops: 0 }), /searchHops/u);
+    await assert.rejects(saveNodeSettings(database, { ...defaults, searchHops: 2.5 }), /whole number/u);
+    assert.equal((await saveNodeSettings(database, { ...defaults, searchHops: 6 })).searchHops, 6);
+    const { searchHops: _searchHops, ...older } = defaults;
+    await new Promise((resolve) => { database.transaction('settings', 'readwrite').objectStore('settings').put({ key: 'node', ...older }).onsuccess = resolve; });
+    assert.equal((await getNodeSettings(database)).searchHops, 3);
+  } finally {
+    database.close();
+  }
+});
+
 test('persists signed posts and deduplicates text content by content ID', async () => {
   const { database } = await createTestDatabase();
   try {

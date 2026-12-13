@@ -15,6 +15,7 @@ import {
 } from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
 import { parseQuery, queryFromHash, searchHash, searchPosts } from './search.js';
+import { MAX_RESULTS_PER_SEARCH, SearchRouter } from './network-search.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
@@ -36,7 +37,9 @@ import {
   verifyServerAnnouncement,
 } from './discovery.js';
 import { PeerConnections } from './webrtc.js';
-import { MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, PEER_PROTOCOL_VERSION } from './peer-protocol.js';
+import {
+  MAX_ANNOUNCEMENT_ITEMS, MAX_GOSSIP_HOPS, MAX_SEARCH_HOPS, MAX_SEARCH_RESULT_ITEMS, PEER_PROTOCOL_VERSION,
+} from './peer-protocol.js';
 import {
   MAX_IGNORED_SERVERS,
   RETENTION_WEIGHT_KEYS,
@@ -129,6 +132,9 @@ const elements = {
   postsHeading: document.querySelector('#posts-heading'),
   postsEyebrow: document.querySelector('#posts-eyebrow'),
   searchForm: document.querySelector('#search-form'),
+  networkSearch: document.querySelector('#network-search'),
+  networkSearchStatus: document.querySelector('#network-search-status'),
+  searchFurther: document.querySelector('#search-further'),
   searchInput: document.querySelector('#search-input'),
   nodeProfile: document.querySelector('#node-profile'),
   emptyPosts: document.querySelector('#empty-posts'),
@@ -879,6 +885,7 @@ async function planLocalRetention(settings) {
   ]);
   // Do not delete what the owner is reading or answering right now.
   const keepIds = new Set(routePostId ? postWithReplies(posts, routePostId).map(({ post }) => post.payload.post_id) : []);
+  for (const postId of networkSearch?.accepted ?? []) keepIds.add(postId);
   if (replyTargetId) keepIds.add(replyTargetId);
   return planRetention({
     posts, contents, events, settings, keepIds, localNodeId: identity.nodeId, blockedAuthors: moderationSettings.blockedAuthors,
@@ -1059,6 +1066,14 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
         public_key: authorPublicKey,
       }, { excludeNodeId: nodeId });
     }
+    return;
+  }
+  if (message.type === 'SEARCH_REQUEST') {
+    await searchRouter.receiveRequest(nodeId, message.payload);
+    return;
+  }
+  if (message.type === 'SEARCH_RESULT') {
+    await searchRouter.receiveResult(nodeId, message.payload);
     return;
   }
   const { ids } = message.payload;
@@ -1472,6 +1487,148 @@ function showSearchRoute() {
   elements.composer.hidden = true;
 }
 
+// Search of other nodes (PROJECT.md, Section 11.5). The search page asks
+// neighbors in rings of 1, 2, … hops up to the search distance; the next ring
+// starts only while the search has fewer than 20 results.
+const ENOUGH_SEARCH_RESULTS = 20;
+const SEARCH_RING_SPACING_MS = 5_000;
+const SEARCH_PEER_WAIT_MS = 15_000;
+// { query, terms, ring, limit, state, ids, accepted, timer, waitUntil } of
+// the search on this page, or null.
+let networkSearch = null;
+let lastSearchRingAt = 0;
+
+const connectedPeerIds = () => [...peerStates].filter(([, state]) => state === 'connected').map(([nodeId]) => nodeId);
+
+const searchRouter = new SearchRouter({
+  send: (nodeId, type, payload) => peerConnections.sendMessage(nodeId, type, payload),
+  neighbors: connectedPeerIds,
+  localResults: searchResultsToShare,
+  verify: ({ post, text, public_key: publicKey }) => validatePost(publicKey, post, text),
+  onResults: receiveSearchResults,
+});
+
+// The newest stored posts that match a neighbor's query and that this node
+// would offer anyway.
+async function searchResultsToShare(query) {
+  const { terms } = parseQuery(query);
+  const [posts, contents, events] = await Promise.all([
+    listAllPosts(database), getAllPostContents(database), listInteractionEvents(database),
+  ]);
+  const counts = countInteractions(events, moderationSettings.blockedAuthors);
+  const results = [];
+  for (const post of searchPosts(posts, (item) => contents.get(item.payload.content_id), terms)) {
+    if (results.length >= MAX_SEARCH_RESULT_ITEMS) break;
+    if (!shouldOffer(postPropagation(post, counts.get(post.payload.post_id)))) continue;
+    const publicKey = await authorPublicKeyFor(post.payload.author);
+    if (publicKey) results.push({ post, text: contents.get(post.payload.content_id), public_key: publicKey });
+  }
+  return results;
+}
+
+// Results of this node's search, already verified by the router. They pass
+// this node's moderation and are kept as temporary received posts.
+async function receiveSearchResults(searchId, results) {
+  const session = networkSearch;
+  if (!session?.ids.has(searchId)) return;
+  let added = false;
+  for (const { post, text, public_key: publicKey } of results) {
+    const postId = post.payload.post_id;
+    if (session.accepted.has(postId)) continue;
+    if (session.accepted.size >= MAX_RESULTS_PER_SEARCH) break;
+    if (await discardIfBlocked(publicKey, post, text)) continue;
+    await saveReceivedPost(database, publicKey, post, text);
+    session.accepted.add(postId);
+    added = true;
+  }
+  if (!added) return;
+  scheduleRetention();
+  await renderPosts();
+}
+
+async function countSearchMatches(terms) {
+  const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
+  return searchPosts(posts, (post) => contents.get(post.payload.content_id), terms).length;
+}
+
+function renderNetworkSearch() {
+  const session = networkSearch;
+  elements.networkSearch.hidden = !session;
+  if (!session) return;
+  const hops = (count) => `${count} ${count === 1 ? 'hop' : 'hops'}`;
+  elements.networkSearchStatus.textContent = {
+    waiting: 'Waiting for a connected node to search other nodes…',
+    searching: `Searching other nodes up to ${hops(session.ring)} away…`,
+    done: session.ring ? `Searched other nodes up to ${hops(session.ring)} away.` : 'No connected nodes to ask.',
+  }[session.state];
+  elements.searchFurther.hidden = session.state !== 'done' || session.ring >= MAX_SEARCH_HOPS;
+  elements.searchFurther.textContent = session.ring ? 'Search further' : 'Search other nodes';
+}
+
+function startNetworkSearch() {
+  clearTimeout(networkSearch?.timer);
+  networkSearch = null;
+  let parsed = null;
+  try {
+    parsed = parseQuery(queryFromHash(window.location.hash));
+  } catch {
+    // The page already reports an invalid query.
+  }
+  if (routeSearch && parsed?.terms.length) {
+    networkSearch = {
+      ...parsed, ring: 0, limit: nodeSettings.searchHops, state: 'waiting', ids: new Set(), accepted: new Set(),
+      timer: null, waitUntil: Date.now() + (networkSettings.autoConnect ? SEARCH_PEER_WAIT_MS : 0),
+    };
+    runSearchRing(networkSearch);
+  }
+  renderNetworkSearch();
+}
+
+function runSearchRing(session) {
+  if (networkSearch !== session) return;
+  const spacing = lastSearchRingAt + SEARCH_RING_SPACING_MS - Date.now();
+  if (spacing > 0) {
+    session.timer = setTimeout(() => runSearchRing(session), spacing);
+    return;
+  }
+  if (connectedPeerIds().length === 0) {
+    session.state = Date.now() < session.waitUntil ? 'waiting' : 'done';
+    if (session.state === 'waiting') session.timer = setTimeout(() => runSearchRing(session), 1_000);
+    renderNetworkSearch();
+    return;
+  }
+  session.ring += 1;
+  session.state = 'searching';
+  lastSearchRingAt = Date.now();
+  const searchId = crypto.randomUUID();
+  session.ids.add(searchId);
+  searchRouter.start(searchId, session.query, session.ring);
+  renderNetworkSearch();
+  session.timer = setTimeout(() => void finishSearchRing(session), Math.max(SEARCH_RING_SPACING_MS, 2_000 * session.ring));
+}
+
+async function finishSearchRing(session) {
+  if (networkSearch !== session) return;
+  const found = await countSearchMatches(session.terms);
+  if (networkSearch !== session) return;
+  if (found < ENOUGH_SEARCH_RESULTS && session.ring < session.limit) {
+    runSearchRing(session);
+    return;
+  }
+  session.state = 'done';
+  renderNetworkSearch();
+}
+
+elements.searchFurther.addEventListener('click', () => {
+  const session = networkSearch;
+  if (!session || session.state !== 'done') return;
+  session.limit = Math.min(MAX_SEARCH_HOPS, session.ring + 1);
+  session.waitUntil = Date.now() + SEARCH_PEER_WAIT_MS;
+  session.state = 'waiting';
+  runSearchRing(session);
+  renderNetworkSearch();
+});
+
 // A search opens /search#q=…; on the search page only the '#' part changes.
 elements.searchForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1480,7 +1637,9 @@ elements.searchForm.addEventListener('submit', (event) => {
   else window.location.assign(`/search${searchHash(query)}`);
 });
 window.addEventListener('hashchange', () => {
-  if (routeSearch && database && identity) void renderPosts();
+  if (!routeSearch || !database || !identity) return;
+  void renderPosts();
+  startNetworkSearch();
 });
 
 async function loadPostRoute() {
@@ -1659,6 +1818,7 @@ async function initialize() {
     showSearchRoute();
     await renderPosts();
     void loadPostRoute();
+    if (routeSearch) startNetworkSearch();
     if (networkSettings.autoConnect) {
       report('Your local node is ready. Connecting to signaling servers…');
       startNetwork();
@@ -1678,6 +1838,7 @@ let retentionPercents = {};
 
 const nodeSettingControls = {
   maxConnections: ['max-connections', 'max-connections-value', (value) => String(value)],
+  searchHops: ['search-hops', 'search-hops-value', (value) => String(value)],
   affinityShare: ['affinity-share', 'affinity-share-value', (value) => `${Math.round(value * 100)}%`],
   retentionAgeWeight: ['retention-age-weight', 'retention-age-weight-value', (value) => `${Math.round(value * 100)}%`],
   retentionLikesWeight: ['retention-likes-weight', 'retention-likes-weight-value', (value) => `${Math.round(value * 100)}%`],

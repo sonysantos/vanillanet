@@ -913,8 +913,9 @@ Suggested initial types:
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
 
-Peer messages use a strict version-3 JSON envelope over the WebRTC
-DataChannel. Version 3 is incompatible with earlier versions: an older
+Peer messages use a strict version-4 JSON envelope over the WebRTC
+DataChannel. Version 4 adds search (Section 11.5). Each version is
+incompatible with earlier ones: an older
 client rejects the envelope and closes the DataChannel. `HELLO` contains
 `node_id`, `public_key`, and `proof`; the
 receiver derives the ID from the key and requires it to match the node
@@ -1381,7 +1382,7 @@ Implement Section 11.5 in steps:
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
 
-The first two steps are implemented.
+The first three steps are implemented.
 
 ## 18. Initial version success criteria
 

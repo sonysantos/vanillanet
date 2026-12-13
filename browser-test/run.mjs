@@ -228,6 +228,52 @@ try {
     if (leaked.length) throw new Error(`The site saw the query: ${leaked.join(', ')}`);
   });
 
+  await scenario('a search reaches a node two hops away and its result returns along the chain', async () => {
+    const page = `http://127.0.0.1:${web.address().port}`;
+    const [a, b, c] = [await start('chromium', 'A4', 'A4', `${page}/search`), await start('chromium', 'B4'), await start('chromium', 'C4')];
+    const [bId, cId] = [await b.nodeId(), await c.nodeId()];
+    // Connections are made by hand so that A and C never connect, and B keeps
+    // no posts of others, so that only C can answer.
+    for (const browser of [a, b, c]) {
+      await browser.evaluate(`(() => {
+        window.confirm = () => true;
+        document.querySelector('#auto-connect').checked = false;
+        document.querySelector('#signaling-form').requestSubmit();
+        return true;
+      })()`);
+    }
+    await b.evaluate(`(() => {
+      document.querySelector('#temporary-storage-limit').value = '0';
+      document.querySelector('#save-node-settings').click();
+      return true;
+    })()`);
+    await c.publish('Lighthouse keeper diary');
+    await c.waitForPost('Lighthouse keeper diary');
+    const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
+      const item = [...document.querySelectorAll('#available-nodes li')].find((entry) => entry.querySelector('code')?.title === ${JSON.stringify(nodeId)});
+      const button = item?.querySelector('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`), `a Connect button for ${nodeId.slice(0, 15)}`);
+    await connect(b, cId);
+    await waitFor(() => b.connectedTo(cId), 'B to connect to C');
+    // B receives C's post and then deletes it, as its limit is 0 MB.
+    await sleep(4_000);
+    if ((await b.posts()).includes('Lighthouse keeper diary')) throw new Error('B kept the post of C.');
+    await connect(a, bId);
+    await waitFor(() => a.connectedTo(bId), 'A to connect to B');
+    await a.evaluate(`(() => {
+      document.querySelector('#search-input').value = 'lighthouse';
+      document.querySelector('#search-form').requestSubmit();
+      return true;
+    })()`);
+    await a.waitForPost('Lighthouse keeper diary', 30_000);
+    if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
+    const status = await a.evaluate("document.querySelector('#network-search-status').textContent");
+    if (!/2 hops/u.test(status)) throw new Error(`Unexpected search status: ${status}`);
+  });
+
   await scenario('Firefox and Chromium nodes exchange posts', async () => {
     const [a, b] = await Promise.all([start('chromium', 'Chromium'), start('firefox', 'Firefox')]);
     await Promise.all([a.waitForPeers(1), b.waitForPeers(1)]);
