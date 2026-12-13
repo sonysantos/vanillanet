@@ -1077,8 +1077,14 @@ searched. Otherwise the page searches other nodes for posts by that author
 in the same rings, stopping at 20 stored posts by the author, and offers
 **Search further**. The author, when it is reached, answers like any other
 node: with up to 10 of its newest posts. The node never connects to the
-author directly for this, which would reveal both addresses. Later pages of
-older posts are not part of this version.
+author directly for this, which would reveal both addresses. When the
+search ends, **Older posts** searches again for posts by the author
+created before the oldest one stored, with `before` set to that post's
+`created_at`; this page is enough with 10 of them. The button stays while
+each page finds any. Posts from earlier pages stay protected from cleanup
+while the page is open. `created_at` is the author's own clock, so pages
+follow the author's order; a post with exactly the same time as the
+oldest one stored may be skipped.
 
 **Results are checked.** The searching node keeps only results that fit its
 search: the terms, the post or a reply to it, or the author. Another node's
@@ -1146,7 +1152,7 @@ offers no anonymity, and the interface must say so. Hiding the origin
 (for example, by lowering the limit at random) is left for later.
 
 **Compatibility.** A `SEARCH_REQUEST` carries exactly one of `query`,
-`post_id`, or `author`. The new messages raise the peer protocol to version 4,
+`post_id`, or `author`, and `before` only with `author`. The new messages raise the peer protocol to version 4,
 incompatible with version 3, as before: nodes must update together.
 
 ## 12. Propagation and local moderation
@@ -1425,7 +1431,8 @@ Implement Section 11.5 in steps:
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
 5.  Post pages search other nodes for a missing post by its ID, in rings.
-6.  Node pages search other nodes for the posts of that node, in rings.
+6.  Node pages search other nodes for the posts of that node, in rings,
+    and **Older posts** asks for earlier pages.
 
 All six steps are implemented. The browser scenarios also cover **Search
 further**, a relaying node in Firefox, when Firefox is installed, a post

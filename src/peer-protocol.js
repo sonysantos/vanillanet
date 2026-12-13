@@ -12,6 +12,9 @@ export const MAX_ANNOUNCEMENT_ITEMS = 8;
 export const MAX_SEARCH_HOPS = 6;
 export const MAX_SEARCH_RESULT_ITEMS = 10;
 const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
+// A time as posts record it: an ISO 8601 string in UTC, as toISOString gives.
+const isTimestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+  new Date(Date.parse(value)).toISOString() === value;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 function exactKeys(value, expected) {
@@ -81,14 +84,16 @@ export function parsePeerMessage(data) {
     }
   } else if (type === 'SEARCH_REQUEST') {
     // A search is for posts whose text has every term of `query`, for the
-    // post `post_id` and its replies, or for posts by the node `author`.
+    // post `post_id` and its replies, or for posts by the node `author`,
+    // optionally only those created `before` a time, for older pages.
     const criterionKey = ['post_id', 'author'].find((key) => Object.hasOwn(payload, key)) ?? 'query';
     let validCriterion = false;
     if (criterionKey === 'post_id') {
       validCriterion = typeof payload.post_id === 'string' && UUID_V4.test(payload.post_id) &&
         payload.post_id === payload.post_id.toLowerCase();
     } else if (criterionKey === 'author') {
-      validCriterion = typeof payload.author === 'string' && NODE_ID.test(payload.author);
+      validCriterion = typeof payload.author === 'string' && NODE_ID.test(payload.author) &&
+        (!Object.hasOwn(payload, 'before') || isTimestamp(payload.before));
     } else {
       try {
         const { query, terms } = parseQuery(payload.query);
@@ -97,7 +102,7 @@ export function parsePeerMessage(data) {
         // Reported below as an invalid query.
       }
     }
-    if (!exactKeys(payload, ['search_id', criterionKey, 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
+    if (!exactKeys(payload, ['search_id', criterionKey, ...(criterionKey === 'author' && Object.hasOwn(payload, 'before') ? ['before'] : []), 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
       payload.search_id !== payload.search_id.toLowerCase() || !validCriterion ||
       !Number.isSafeInteger(payload.hop_limit) || payload.hop_limit < 1 || payload.hop_limit > MAX_SEARCH_HOPS) {
       throw new TypeError('SEARCH_REQUEST is invalid.');

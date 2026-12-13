@@ -25,7 +25,7 @@ export class SearchRouter {
     // The node IDs of the connected neighbors.
     neighbors,
     // Resolves to up to 10 results { post, text, public_key } for a
-    // criterion: { query }, { post_id }, or { author }.
+    // criterion: { query }, { post_id }, or { author, before? }.
     localResults,
     // Resolves to whether a result's signature and content are valid.
     verify,
@@ -50,8 +50,7 @@ export class SearchRouter {
   async receiveRequest(fromNodeId, payload) {
     if (!this.#allowQuery(fromNodeId)) return;
     const { search_id: searchId, hop_limit: hopLimit } = payload;
-    const key = ['post_id', 'author'].find((name) => Object.hasOwn(payload, name)) ?? 'query';
-    const criterion = { [key]: payload[key] };
+    const { search_id: _searchId, hop_limit: _hopLimit, ...criterion } = payload;
     const known = this.#route(searchId);
     if (known && (known.own || known.hopLimit >= hopLimit)) return;
     if (known) {

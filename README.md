@@ -395,7 +395,8 @@ progresses.
 `/posts/{post_id}` shows one post; when it is not stored in this browser,
 the page searches other nodes for it, hop by hop, like a search.
 `/nodes/{node_id}` lists the posts from one node that are stored in this
-browser, and searches other nodes for more unless that node is connected;
+browser, and searches other nodes for more unless that node is connected,
+with **Older posts** for earlier pages;
 a post's author links to it. The search field at the top of every page opens `/search#q=<words>`,
 which lists the stored posts that contain every word, newest first,
 ignoring letter case, spacing, and the accents of Latin letters, so

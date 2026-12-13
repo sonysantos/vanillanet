@@ -49,6 +49,9 @@ test('a result found on another node must fit the search', () => {
   assert.equal(fitsCriterion({ post_id: postId }, post('aaaaaaaa-0000-4000-8000-000000000002'), 'x'), false);
   assert.equal(fitsCriterion({ author }, post(postId), 'x'), true);
   assert.equal(fitsCriterion({ author: `sha256:${'c'.repeat(64)}` }, post(postId), 'x'), false);
+  const dated = post(postId, { created_at: '2026-01-01T00:00:00.000Z' });
+  assert.equal(fitsCriterion({ author, before: '2026-02-01T00:00:00.000Z' }, dated, 'x'), true);
+  assert.equal(fitsCriterion({ author, before: '2026-01-01T00:00:00.000Z' }, dated, 'x'), false);
 });
 
 test('a hashtag term matches only the whole tag', () => {

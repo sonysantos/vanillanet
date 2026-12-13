@@ -351,11 +351,14 @@ try {
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
   });
 
-  await scenario('a node page finds the posts of a node two hops away', async () => {
+  await scenario('a node page finds the posts of a node two hops away, then older ones', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
     const [b, c] = [await start('chromium', 'B6'), await start('chromium', 'C6')];
-    await c.publish('Notes from the orchard');
-    await c.waitForPost('Notes from the orchard');
+    // The oldest post is beyond the 10 newest that a node answers with.
+    for (const text of ['Notes from the orchard', ...Array.from({ length: 11 }, (_, n) => `Orchard log ${n + 1}`)]) {
+      await c.publish(text);
+      await c.waitForPost(text);
+    }
     const [bId, cId] = [await b.nodeId(), await c.nodeId()];
     const a = await start('chromium', 'A6', 'A6', `${page}/nodes/${cId}`);
     for (const browser of [a, b, c]) {
@@ -381,17 +384,22 @@ try {
     await connect(b, cId);
     await waitFor(() => b.connectedTo(cId), 'B to connect to C');
     await sleep(4_000);
-    if ((await b.posts()).includes('Notes from the orchard')) throw new Error('B kept the post of C.');
+    if ((await b.posts()).some((text) => text.startsWith('Orchard') || text.startsWith('Notes'))) throw new Error('B kept the posts of C.');
     await connect(a, bId);
     await waitFor(() => a.connectedTo(bId), 'A to connect to B');
     await waitFor(async () => {
-      if ((await a.posts()).includes('Notes from the orchard')) return true;
+      if ((await a.posts()).includes('Orchard log 11')) return true;
       await a.evaluate(`(() => {
         document.querySelector('#search-further:not([hidden])')?.click();
         return true;
       })()`);
       return false;
     }, 'A to find the posts of C', 60_000);
+    await waitFor(() => a.evaluate("!document.querySelector('#older-posts').hidden"), 'the Older posts button', 30_000);
+    if ((await a.posts()).includes('Notes from the orchard')) throw new Error('A found more than the newest posts at first.');
+    await a.evaluate("(() => { document.querySelector('#older-posts').click(); return true; })()");
+    await a.waitForPost('Notes from the orchard', 30_000);
+    if ((await a.posts()).filter((text) => text.startsWith('Orchard log')).length !== 11) throw new Error('A lost a newer post of C.');
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
   });
 

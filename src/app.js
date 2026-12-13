@@ -135,6 +135,7 @@ const elements = {
   networkSearch: document.querySelector('#network-search'),
   networkSearchStatus: document.querySelector('#network-search-status'),
   searchFurther: document.querySelector('#search-further'),
+  olderPosts: document.querySelector('#older-posts'),
   searchInput: document.querySelector('#search-input'),
   nodeProfile: document.querySelector('#node-profile'),
   emptyPosts: document.querySelector('#empty-posts'),
@@ -884,6 +885,7 @@ async function planLocalRetention(settings) {
   // Do not delete what the owner is reading or answering right now.
   const keepIds = new Set(routePostId ? postWithReplies(posts, routePostId).map(({ post }) => post.payload.post_id) : []);
   for (const postId of networkSearch?.accepted ?? []) keepIds.add(postId);
+  for (const postId of networkSearch?.kept ?? []) keepIds.add(postId);
   if (replyTargetId) keepIds.add(replyTargetId);
   return planRetention({
     posts, contents, events, settings, keepIds, localNodeId: identity.nodeId, blockedAuthors: moderationSettings.blockedAuthors,
@@ -1480,7 +1482,8 @@ const ENOUGH_SEARCH_RESULTS = 20;
 const SEARCH_RING_SPACING_MS = 5_000;
 const SEARCH_PEER_WAIT_MS = 15_000;
 // The search on this page, or null: { criterion ({ query } or { post_id }),
-// terms, ring, limit, state, ids, accepted, timer, waitUntil }.
+// terms, ring, limit, state, ids, accepted, kept (posts accepted by earlier
+// pages of the same node), timer, waitUntil }.
 let networkSearch = null;
 let lastSearchRingAt = 0;
 
@@ -1503,7 +1506,7 @@ async function shareableResult(post, text) {
 // What this node answers to a neighbor's search: the newest stored posts that
 // match a query, or are by an author, and that it would offer anyway, or a
 // post and its newest replies, as it would answer a request for that post.
-async function searchResultsToShare({ query, post_id: postId, author }) {
+async function searchResultsToShare({ query, post_id: postId, author, before }) {
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
   const textOf = (post) => contents.get(post.payload.content_id);
   const results = [];
@@ -1521,7 +1524,7 @@ async function searchResultsToShare({ query, post_id: postId, author }) {
   }
   const counts = countInteractions(await listInteractionEvents(database), moderationSettings.blockedAuthors);
   const candidates = author
-    ? posts.filter((post) => post.payload.author === author)
+    ? posts.filter((post) => post.payload.author === author && (!before || post.payload.created_at < before))
       .sort((left, right) => right.payload.created_at.localeCompare(left.payload.created_at))
     : searchPosts(posts, textOf, parseQuery(query).terms);
   for (const post of candidates) {
@@ -1562,7 +1565,10 @@ async function searchSatisfied(session) {
   }
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
   if (session.criterion.author) {
-    return posts.filter((post) => post.payload.author === session.criterion.author).length >= ENOUGH_SEARCH_RESULTS;
+    const { author, before } = session.criterion;
+    const found = posts.filter((post) => post.payload.author === author && (!before || post.payload.created_at < before));
+    // An older page is enough with one answer's worth of posts.
+    return found.length >= (before ? MAX_SEARCH_RESULT_ITEMS : ENOUGH_SEARCH_RESULTS);
   }
   return searchPosts(posts, (post) => contents.get(post.payload.content_id), session.terms).length >= ENOUGH_SEARCH_RESULTS;
 }
@@ -1579,6 +1585,12 @@ function renderNetworkSearch() {
   }[session.state];
   elements.searchFurther.hidden = session.state !== 'done' || session.ring >= MAX_SEARCH_HOPS;
   elements.searchFurther.textContent = session.ring ? 'Search further' : 'Search other nodes';
+  // A page of older posts is offered while the last one found any.
+  elements.olderPosts.hidden = !session.criterion.author || session.state !== 'done' || session.ring === 0 ||
+    (session.criterion.before && session.accepted.size === 0);
+  if (session.criterion.before && session.state === 'done' && session.accepted.size === 0) {
+    elements.networkSearchStatus.textContent = `No older posts were found on other nodes up to ${hopsLabel(session.ring)} away.`;
+  }
   if (!session.criterion.post_id || postSearch === null) return;
   // A post page reports the search in the status line, and a miss on its
   // not-found page, which holds the search controls.
@@ -1593,10 +1605,10 @@ function renderNetworkSearch() {
   }
 }
 
-function beginNetworkSearch(criterion, terms = []) {
+function beginNetworkSearch(criterion, terms = [], kept = new Set()) {
   clearTimeout(networkSearch?.timer);
   networkSearch = {
-    criterion, terms, ring: 0, limit: nodeSettings.searchHops, state: 'waiting', ids: new Set(), accepted: new Set(),
+    criterion, terms, ring: 0, limit: nodeSettings.searchHops, state: 'waiting', ids: new Set(), accepted: new Set(), kept,
     timer: null, waitUntil: Date.now() + (networkSettings.autoConnect ? SEARCH_PEER_WAIT_MS : 0),
   };
   runSearchRing(networkSearch);
@@ -1668,6 +1680,20 @@ async function finishSearchRing(session) {
   session.state = 'done';
   renderNetworkSearch();
 }
+
+// The next page of a node's posts: those created before the oldest one
+// stored here.
+elements.olderPosts.addEventListener('click', async () => {
+  const session = networkSearch;
+  if (!session?.criterion.author || session.state !== 'done') return;
+  const { author } = session.criterion;
+  const oldest = (await listAllPosts(database))
+    .filter((post) => post.payload.author === author)
+    .reduce((first, post) => (!first || post.payload.created_at < first ? post.payload.created_at : first), null);
+  if (networkSearch !== session) return;
+  const kept = new Set([...session.kept, ...session.accepted]);
+  beginNetworkSearch(oldest ? { author, before: oldest } : { author }, [], kept);
+});
 
 elements.searchFurther.addEventListener('click', () => {
   const session = networkSearch;

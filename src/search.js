@@ -66,10 +66,12 @@ export function searchPosts(posts, textOf, terms) {
 
 // Whether a post found on another node fits the search's criterion:
 // { terms } (the parsed query), { post_id } (the post or a reply to it), or
-// { author }. Other nodes' answers are not trusted to fit.
+// { author, before? }. Other nodes' answers are not trusted to fit.
 export function fitsCriterion(criterion, post, text) {
   if (criterion.post_id) return post.payload.post_id === criterion.post_id || post.payload.answer_to === criterion.post_id;
-  if (criterion.author) return post.payload.author === criterion.author;
+  if (criterion.author) {
+    return post.payload.author === criterion.author && (!criterion.before || post.payload.created_at < criterion.before);
+  }
   return matchesTerms(text, criterion.terms);
 }
 
