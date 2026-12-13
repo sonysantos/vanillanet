@@ -230,7 +230,10 @@ try {
 
   await scenario('a search reaches a node two hops away and its result returns along the chain', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
-    const [a, b, c] = [await start('chromium', 'A4', 'A4', `${page}/search`), await start('chromium', 'B4'), await start('chromium', 'C4')];
+    // The middle node, which only relays, runs in Firefox when it is found.
+    const [a, b, c] = [
+      await start('chromium', 'A4', 'A4', `${page}/search`), await start(firefox ? 'firefox' : 'chromium', 'B4'), await start('chromium', 'C4'),
+    ];
     const [bId, cId] = [await b.nodeId(), await c.nodeId()];
     // Connections are made by hand so that A and C never connect, and B keeps
     // no posts of others, so that only C can answer.
@@ -242,11 +245,14 @@ try {
         return true;
       })()`);
     }
-    await b.evaluate(`(() => {
-      document.querySelector('#temporary-storage-limit').value = '0';
+    const setNodeSetting = (browser, id, value) => browser.evaluate(`(() => {
+      document.querySelector('#${id}').value = '${value}';
       document.querySelector('#save-node-settings').click();
       return true;
     })()`);
+    await setNodeSetting(b, 'temporary-storage-limit', 0);
+    // A searches 1 hop away at first, and goes further by hand.
+    await setNodeSetting(a, 'search-hops', 1);
     await c.publish('Lighthouse keeper diary');
     await c.waitForPost('Lighthouse keeper diary');
     const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
@@ -268,9 +274,19 @@ try {
       document.querySelector('#search-form').requestSubmit();
       return true;
     })()`);
+    const searchState = () => a.evaluate(`({
+      status: document.querySelector('#network-search-status').textContent,
+      further: !document.querySelector('#search-further').hidden,
+    })`);
+    await waitFor(async () => {
+      const { status, further } = await searchState();
+      return further && /up to 1 hop away\./u.test(status);
+    }, 'the 1-hop search to end with Search further', 30_000);
+    if ((await a.posts()).includes('Lighthouse keeper diary')) throw new Error('A found the post 1 hop away.');
+    await a.evaluate("(() => { document.querySelector('#search-further').click(); return true; })()");
     await a.waitForPost('Lighthouse keeper diary', 30_000);
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
-    const status = await a.evaluate("document.querySelector('#network-search-status').textContent");
+    const { status } = await searchState();
     if (!/2 hops/u.test(status)) throw new Error(`Unexpected search status: ${status}`);
   });
 

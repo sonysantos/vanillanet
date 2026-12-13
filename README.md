@@ -420,6 +420,9 @@ The initial implementation is expected to proceed incrementally:
     cleanup.
 8.  Resilience, security hardening, interoperability tests, and
     documentation.
+9.  Vanilla sites and their federation, so that nodes of every site form
+    one network.
+10. Search of post texts on the node and, hop by hop, on other nodes.
 
 The first milestone is a small working network, not a production-scale
 social platform.

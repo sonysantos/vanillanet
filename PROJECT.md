@@ -1076,9 +1076,9 @@ rings: the node asks its neighbors with a limit of 1, then 2, and so on
 up to its setting. Each ring waits for answers for a few seconds; the
 next ring starts only if the search has fewer than 20 results by then.
 There is no message to stop a ring already under way: it ends by its hop
-limit, and the searching node shows every result up to 50 per search and
-ignores the rest. Results are counted once per post ID, after the node's
-own moderation. At the end of the
+limit. The searching node shows every matching post it stores, and keeps
+at most 50 posts found on other nodes per search, ignoring the rest.
+Results are counted once per post ID, after the node's own moderation. At the end of the
 results, **Search further** runs one more ring, up to the ceiling. Most
 searches end close and cheap; only rare terms travel far. With 10
 neighbors per node, 4 or 5 hops can already reach tens of thousands of
@@ -1382,7 +1382,8 @@ Implement Section 11.5 in steps:
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
 
-The first three steps are implemented.
+All four steps are implemented. The browser scenario also covers **Search
+further** and a relaying node in Firefox, when Firefox is installed.
 
 ## 18. Initial version success criteria
 
