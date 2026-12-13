@@ -162,6 +162,11 @@ let statusIsError = false;
 const peerStates = new Map();
 const peerErrors = new Map();
 const peerRetryAfter = new Map();
+// Node ID -> time until which a node suggested by a server stays a candidate.
+const suggestedNodes = new Map();
+let candidateTimer = null;
+const CANDIDATE_LIFETIME_MS = 10 * 60 * 1000;
+const CANDIDATE_REQUEST_INTERVAL_MS = 60 * 1000;
 const seenGossipHops = new Map();
 // Posts discarded since the page opened, so catalogs do not request them again.
 const discardedPostIds = new Set();
@@ -256,7 +261,17 @@ function knownInterests() {
   return (nodeId) => byNode.get(nodeId);
 }
 
-function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
+// Nodes this node may connect to: those on its servers and those its
+// servers suggested from other sites.
+function reachableNodeIds() {
+  const now = Date.now();
+  for (const [nodeId, until] of suggestedNodes) {
+    if (until <= now) suggestedNodes.delete(nodeId);
+  }
+  return [...new Set([...(signaling?.nodes ?? []), ...suggestedNodes.keys()])];
+}
+
+function renderNetworkNodes(nodeIds = reachableNodeIds()) {
   elements.availableNodes.replaceChildren();
   const interestsOf = knownInterests();
   for (const nodeId of nodeIds) {
@@ -270,8 +285,8 @@ function renderNetworkNodes(nodeIds = [...(signaling?.nodes ?? [])]) {
     const state = peerStates.get(nodeId);
     if (state === 'connected') button.textContent = 'Connected';
     else if (state === 'connecting') button.textContent = 'Connecting…';
-    else button.textContent = identity.nodeId < nodeId ? 'Connect' : 'Wait for offer';
-    button.disabled = !peerConnections || identity.nodeId > nodeId || state === 'connected' || state === 'connecting' ||
+    else button.textContent = 'Connect';
+    button.disabled = !peerConnections || state === 'connected' || state === 'connecting' ||
       peerConnections.peers.size >= peerConnections.maxConnections;
     button.addEventListener('click', async () => {
       button.disabled = true;
@@ -315,6 +330,9 @@ function stopNetwork({ disableAuto = false } = {}) {
   clearTimeout(peerRetryTimer);
   clearTimeout(announcementTimer);
   clearTimeout(isolationTimer);
+  clearInterval(candidateTimer);
+  candidateTimer = null;
+  suggestedNodes.clear();
   announcementTimer = null;
   isolationTimer = null;
   ownAnnouncement = null;
@@ -354,8 +372,8 @@ function maybeConnectToPeer() {
   if (!automaticConnectionEnabled || !networkSettings?.autoConnect || !signaling?.authenticated ||
     !peerConnections || peerAttemptPending || peerConnections.peers.size >= peerConnections.maxConnections) return;
   const now = Date.now();
-  const candidates = [...signaling.nodes]
-    .filter((nodeId) => identity.nodeId < nodeId && !peerConnections.peers.has(nodeId))
+  const candidates = reachableNodeIds()
+    .filter((nodeId) => !peerConnections.peers.has(nodeId))
     .sort();
   const candidate = chooseCandidate({
     candidates: candidates.filter((nodeId) => (peerRetryAfter.get(nodeId) ?? 0) <= now),
@@ -413,9 +431,9 @@ function attachSignalingHandlers(activeSignaling) {
   activeSignaling.addEventListener('nodes', (event) => {
     if (signaling !== activeSignaling) return;
     const present = new Set(event.detail);
-    forgetDepartedPeers(present);
+    forgetDepartedPeers(new Set(reachableNodeIds()));
     checkReturningPeers(present);
-    renderNetworkNodes(event.detail);
+    renderNetworkNodes();
     maybeConnectToPeer();
   });
   activeSignaling.addEventListener('signal', (event) => {
@@ -425,9 +443,14 @@ function attachSignalingHandlers(activeSignaling) {
       renderPeerStates();
     }
   });
-  activeSignaling.addEventListener('unavailable', () => {
+  activeSignaling.addEventListener('unavailable', (event) => {
     if (signaling !== activeSignaling) return;
+    suggestedNodes.delete(event.detail);
     elements.signalingStatus.textContent = 'The target node is no longer available.';
+  });
+  activeSignaling.addEventListener('candidates', (event) => {
+    if (signaling !== activeSignaling) return;
+    void receiveCandidates(event.detail.announcements);
   });
   activeSignaling.addEventListener('status', () => {
     if (signaling !== activeSignaling) return;
@@ -537,6 +560,8 @@ async function announceSelf() {
       ownAnnouncement = announcement;
       broadcastNodes([announcement]);
       signaling.announce(announcement);
+      requestCandidates();
+      candidateTimer ??= setInterval(requestCandidates, CANDIDATE_REQUEST_INTERVAL_MS);
     }
   } catch (error) {
     elements.signalingStatus.textContent = error.message || 'Could not announce this node.';
@@ -545,6 +570,34 @@ async function announceSelf() {
     announcementPending = false;
   }
   void announceSelf();
+}
+
+// Asks the servers for neighbor candidates while this node has room for
+// more connections. Servers choose them by affinity and at random.
+function requestCandidates() {
+  if (!signaling || !peerConnections || !networkSettings?.autoConnect) return;
+  if (peerConnections.peers.size >= peerConnections.maxConnections) return;
+  signaling.requestCandidates([...peerConnections.peers.keys()]);
+}
+
+async function receiveCandidates(announcements) {
+  const activeSignaling = signaling;
+  let added = false;
+  for (const announcement of announcements) {
+    try {
+      const payload = await verifyNodeAnnouncement(announcement);
+      if (payload.node_id === identity.nodeId) continue;
+      // Known announcements give the candidate's interests and servers.
+      nodeDirectory.add(announcement);
+      suggestedNodes.set(payload.node_id, Math.min(Date.parse(payload.expires_at), Date.now() + CANDIDATE_LIFETIME_MS));
+      added = true;
+    } catch {
+      // A server cannot vouch for a node: an invalid announcement is skipped.
+    }
+  }
+  if (!added || signaling !== activeSignaling) return;
+  renderNetworkNodes();
+  maybeConnectToPeer();
 }
 
 async function receiveNodeList(nodeId, announcements) {
@@ -1107,6 +1160,9 @@ function attachPeerHandlers(activePeerConnections) {
         }
       }
       offeredPostIds.delete(nodeId);
+      // A suggested node that could not be reached is not tried again until
+      // a server suggests it again.
+      if (state !== 'closed' && state !== 'stale' && !signaling?.nodes.has(nodeId)) suggestedNodes.delete(nodeId);
       peerStates.set(nodeId, 'retrying');
       // A stale connection belongs to a node that came back, so it is
       // replaced at once.

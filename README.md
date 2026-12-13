@@ -161,8 +161,11 @@ and tells them which sites it is linked to. Each node gives its signed
 announcement to its servers, and each site tells its linked sites which
 nodes are present on it. A node can reach a node of another site through
 its own server, which forwards the signaling to that site directly or
-through one linked site. Suggesting neighbors by affinity is not
-implemented yet.
+through one linked site. Each node also asks its servers for neighbor
+candidates: up to 32 nodes of the server and of linked sites, about half
+chosen by shared interests and the rest at random. The node verifies them
+and chooses with its own settings, so two nodes on different sites can
+meet without sharing a server.
 
 A node reads the list of its own site and learns other sites from its
 neighbors; the **Vanilla sites** panel lists them. It connects to the

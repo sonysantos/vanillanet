@@ -23,6 +23,7 @@ const DOWN_AFTER_MISSES = 2;
 // - 'nodes': union of the nodes present on connected servers
 // - 'signal': a client signal plus `via`, the URL of the server that carried it
 // - 'unavailable': node ID that a server could not reach
+// - 'candidates': { announcements, via } suggested by a server
 // - 'status': a server changed state
 // - 'server-connected' { url, serverId, announcement } and 'server-failed' { url, error }
 export class SignalingPool extends EventTarget {
@@ -114,6 +115,11 @@ export class SignalingPool extends EventTarget {
   announce(announcement) {
     this.#announcement = announcement;
     for (const entry of this.#connected()) this.#announceTo(entry);
+  }
+
+  // Asks every connected server for neighbor candidates.
+  requestCandidates(excludeNodeIds = []) {
+    for (const { client } of this.#connected()) client.requestCandidates?.(excludeNodeIds);
   }
 
   #announceTo(entry) {
@@ -256,6 +262,7 @@ export class SignalingPool extends EventTarget {
     listen('nodes', () => this.#emitNodes());
     listen('signal', (detail) => this.#emit('signal', { ...detail, via: entry.url }));
     listen('unavailable', (nodeId) => this.#emit('unavailable', nodeId));
+    listen('candidates', (announcements) => this.#emit('candidates', { announcements, via: entry.url }));
     listen('disconnected', ({ code } = {}) => {
       if (entry.status !== 'connected') return;
       this.#retryLater(entry, code === REPLACED_CLOSE_CODE

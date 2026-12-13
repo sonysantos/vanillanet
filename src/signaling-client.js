@@ -124,6 +124,13 @@ export class SignalingClient extends EventTarget {
     return true;
   }
 
+  // Asks the server for neighbor candidates; they arrive as 'candidates'.
+  requestCandidates(excludeNodeIds = []) {
+    if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) return false;
+    this.socket.send(JSON.stringify(signalingEnvelope('CANDIDATES_REQUEST', { exclude_node_ids: excludeNodeIds.slice(0, 64) })));
+    return true;
+  }
+
   disconnect() {
     if (!this.socket) return;
     if (this.authenticated && this.socket.readyState === this.WebSocketClass.OPEN) {
@@ -200,6 +207,18 @@ export class SignalingClient extends EventTarget {
       }
       this.nodes = new Set(message.payload.nodes);
       this.dispatchEvent(new CustomEvent('nodes', { detail: [...this.nodes] }));
+      return;
+    }
+    if (message.type === 'CANDIDATES') {
+      if (!this.authenticated) throw new TypeError('Received candidates before authentication.');
+      exactKeys(message.payload, ['announcements'], 'CANDIDATES payload');
+      const { announcements } = message.payload;
+      if (!Array.isArray(announcements) || announcements.length > 32 ||
+        announcements.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) {
+        throw new TypeError('Candidate list is invalid.');
+      }
+      // The announcements are signed by their nodes and verified by the app.
+      this.dispatchEvent(new CustomEvent('candidates', { detail: announcements }));
       return;
     }
     if (message.type === 'NODE_AVAILABLE' || message.type === 'NODE_UNAVAILABLE') {

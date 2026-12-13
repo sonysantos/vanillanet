@@ -176,6 +176,8 @@ Version 3 adds `ANNOUNCE` and is incompatible with version 2.
 | server → node | `SIGNAL` | `from_node_id`, `kind`, `data` |
 | server → node | `SIGNAL_UNAVAILABLE` | `target_node_id` |
 | node → server | `ANNOUNCE` | `announcement`: the node's signed node announcement |
+| node → server | `CANDIDATES_REQUEST` | `exclude_node_ids`: up to 64 node IDs, such as the node's current peers |
+| server → node | `CANDIDATES` | `announcements`: up to 32 signed node announcements |
 | node → server | `PING` / `GOODBYE` | `{}` |
 | server → node | `PONG` | `{}` |
 
@@ -190,6 +192,15 @@ which the server shares with linked sites as presence (Section 7). The
 server accepts it only if it is valid, at most 4 KiB, names the
 authenticated node, and lists the server in `server_ids`, and closes the
 connection otherwise.
+
+`CANDIDATES` suggests neighbors from the nodes that announced themselves
+to the server and the nodes present on linked sites, leaving out the
+requesting node and the excluded ones: up to 16 with the highest affinity
+(Jaccard similarity of interests) to the requesting node's announcement,
+and the rest at random, within 56 KiB. The server ignores a request that
+comes less than 10 seconds after the previous one from the same node. The
+node must verify each announcement; a server cannot vouch for a node, and
+the node proves its identity only with `HELLO` (Section 8).
 
 **Limits and closing codes.** The default server allows 10 messages per
 second with bursts of 20, 5 unauthenticated connections per IP address,
@@ -276,8 +287,10 @@ bursts of 400.
 
 Nodes connect with WebRTC using the signaling messages above, then open a
 reliable, ordered DataChannel labeled `vanilla-v1`. Only the node with the
-lexicographically lower `node_id` starts a connection; each side may hold
-several. Every frame is a text message of at most 64 KiB:
+Either node may start a connection; when both start one at the same time,
+the connection started by the lower `node_id` is kept: that node ignores
+the other offer, and the higher node drops its own attempt and answers.
+Each side may hold several connections. Every frame is a text message of at most 64 KiB:
 
 ```json
 { "protocol": "vanilla", "version": 3, "type": "…", "payload": { … } }

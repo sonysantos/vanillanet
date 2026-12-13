@@ -90,7 +90,6 @@ export class PeerConnections extends EventTarget {
 
   async connect(nodeId) {
     if (!validNodeId(nodeId) || nodeId === this.nodeId) throw new TypeError('Peer node ID is invalid.');
-    if (this.nodeId > nodeId) throw new Error('Wait for the lower node ID to initiate the connection.');
     // Connections are never renegotiated: the remote side treats any new offer
     // as a fresh start, so a stale local attempt is replaced, not reused.
     const via = this.signaling.routeFor?.(nodeId);
@@ -100,12 +99,15 @@ export class PeerConnections extends EventTarget {
       throw new Error(`The maximum number of peer connections is already active (current limit: ${this.maxConnections}).`);
     }
     const connection = this.#createConnection(nodeId, via);
+    connection.initiator = true;
     connection.channel = connection.peer.createDataChannel('vanilla-v1', { ordered: true });
     this.#bindChannel(connection, connection.channel);
     connection.makingOffer = true;
     try {
       const offer = await connection.peer.createOffer();
       await connection.peer.setLocalDescription(offer);
+      // The other node's offer may have replaced this attempt meanwhile.
+      if (connection.closed) return;
       const description = connection.peer.localDescription.toJSON();
       connection.localSdp = description.sdp;
       this.signaling.sendSignal(nodeId, 'offer', description, via);
@@ -443,6 +445,14 @@ export class PeerConnections extends EventTarget {
 
   async #receiveSignal({ from_node_id: nodeId, kind, data, via }) {
     let connection = this.peers.get(nodeId);
+    // Either node may start a connection. When both start one at the same
+    // time, the connection started by the lower node ID is kept: that node
+    // ignores the other offer, and the higher node drops its own attempt.
+    if (connection && kind === 'offer' && connection.initiator && !connection.remoteDescriptionSet) {
+      if (this.nodeId < nodeId) return;
+      this.#teardown(connection);
+      connection = undefined;
+    }
     // The signaling server vouches for the sender, so a negotiation belongs to
     // the server that started it. Otherwise any other connected server could
     // forge an offer and replace a connection it did not negotiate.

@@ -144,7 +144,7 @@ async function orderedIdentities() {
 const lowNodeId = `sha256:${'0'.repeat(64)}`;
 const highNodeId = `sha256:${'1'.repeat(64)}`;
 
-test('the lower node ID initiates one offer and phase 2 limits the client to one peer', async () => {
+test('a node initiates one offer and phase 2 limits the client to one peer', async () => {
   const originalPeerConnection = globalThis.RTCPeerConnection;
   globalThis.RTCPeerConnection = FakePeerConnection;
   FakePeerConnection.instances = [];
@@ -162,8 +162,11 @@ test('the lower node ID initiates one offer and phase 2 limits the client to one
     assert.equal(FakePeerConnection.instances[0].channel.label, 'vanilla-v1');
     await assert.rejects(peerConnections.connect(secondPeerId), /one active peer/u);
 
+    // The higher node ID may initiate too.
+    sent.length = 0;
     const higherNode = new PeerConnections({ nodeId: firstPeerId, signaling });
-    await assert.rejects(higherNode.connect(localNodeId), /lower node ID/u);
+    await higherNode.connect(localNodeId);
+    assert.deepEqual(sent, [[localNodeId, 'offer', { type: 'offer', sdp: fakeSdp }, undefined]]);
     higherNode.close();
   } finally {
     peerConnections.close();
@@ -622,5 +625,45 @@ test('a connection that stops answering a check is closed as stale', async () =>
     mock.timers.reset();
     peers.close();
     restore();
+  }
+});
+
+test('when both nodes start a connection, the one started by the lower node ID is kept', async () => {
+  const originalPeerConnection = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = FakePeerConnection;
+  FakePeerConnection.instances = [];
+  const lowSent = [];
+  const highSent = [];
+  const lowSignaling = new EventTarget();
+  lowSignaling.sendSignal = (...args) => lowSent.push(args);
+  const highSignaling = new EventTarget();
+  highSignaling.sendSignal = (...args) => highSent.push(args);
+  const low = new PeerConnections({ nodeId: lowNodeId, signaling: lowSignaling });
+  const high = new PeerConnections({ nodeId: highNodeId, signaling: highSignaling });
+  const deliver = (signaling, from, [, kind, data]) => {
+    signaling.dispatchEvent(new CustomEvent('signal', { detail: { from_node_id: from, kind, data, via: undefined } }));
+  };
+  try {
+    await low.connect(highNodeId);
+    await high.connect(lowNodeId);
+    const lowConnection = low.peers.get(highNodeId);
+    // The lower node ignores the higher node's offer and keeps its own.
+    deliver(lowSignaling, highNodeId, highSent[0]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(low.peers.get(highNodeId), lowConnection);
+    assert.equal(lowSent.length, 1);
+    // The higher node drops its attempt and answers the lower node's offer.
+    deliver(highSignaling, lowNodeId, lowSent[0]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(high.peers.get(lowNodeId).initiator, undefined);
+    assert.equal(highSent.at(-1)[1], 'answer');
+    deliver(lowSignaling, highNodeId, highSent.at(-1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(lowConnection.remoteDescriptionSet, true);
+  } finally {
+    low.close();
+    high.close();
+    if (originalPeerConnection === undefined) delete globalThis.RTCPeerConnection;
+    else globalThis.RTCPeerConnection = originalPeerConnection;
   }
 });

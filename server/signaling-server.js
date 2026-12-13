@@ -28,6 +28,7 @@ import {
   signalingEnvelope,
   validateSignalingPayload,
 } from '../src/signaling-protocol.js';
+import { selectCandidates } from './candidates.js';
 import { FEDERATION_PATH, createFederation } from './federation.js';
 import { createSiteFiles } from './site-files.js';
 import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.js';
@@ -36,6 +37,7 @@ import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.j
 // check which key controls the address it is served from.
 export { ANNOUNCEMENT_PATH, SITES_PATH };
 const MAX_REGISTRATION_BODY_BYTES = 4 * 1024;
+const CANDIDATES_INTERVAL_MS = 10_000;
 const MAX_TRACKED_REGISTRATION_IPS = 10_000;
 
 export const SIGNALING_LIMITS = Object.freeze({
@@ -434,6 +436,22 @@ export async function createSignalingServer({
 
     if (message.type === 'PING') {
       send(socket, signalingEnvelope('PONG', {}));
+      return;
+    }
+    if (message.type === 'CANDIDATES_REQUEST') {
+      // Requests closer than this are ignored, as the answer would barely change.
+      const time = now();
+      if (socket.candidatesAt && time - socket.candidatesAt < CANDIDATES_INTERVAL_MS) return;
+      socket.candidatesAt = time;
+      const local = [...authenticatedByNodeId.values()]
+        .filter((other) => other !== socket && other.announcement && Date.parse(other.announcement.payload.expires_at) > time)
+        .map((other) => other.announcement);
+      const announcements = selectCandidates({
+        announcements: [...local, ...(federation?.directory() ?? [])],
+        interests: socket.announcement?.payload.interests ?? [],
+        excludeNodeIds: [socket.nodeId, ...message.payload.exclude_node_ids],
+      });
+      send(socket, signalingEnvelope('CANDIDATES', { announcements }));
       return;
     }
     if (message.type === 'ANNOUNCE') {

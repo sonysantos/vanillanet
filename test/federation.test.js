@@ -456,3 +456,34 @@ test('a forwarded signal must be a valid signal', async () => {
   }));
   assert.equal((await link.closed).code, LINK_CLOSE.invalid);
 });
+
+function nextCandidates(client) {
+  return new Promise((resolve) => client.addEventListener('candidates', (event) => resolve(event.detail), { once: true }));
+}
+
+test('a server suggests nodes of linked sites by affinity, excluding the requester and its peers', async () => {
+  const { a, b } = await linkedPair();
+  const x = await connectNode(a, { interests: ['music'] });
+  x.client.announce(x.announcement);
+  const near = await connectNode(b, { interests: ['music'] });
+  near.client.announce(near.announcement);
+  const far = await connectNode(b, { interests: ['chess'] });
+  far.client.announce(far.announcement);
+  const peer = await connectNode(a);
+  peer.client.announce(peer.announcement);
+  await waitFor(() => a.federation.directory().length === 2, 'presence of B nodes');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const received = nextCandidates(x.client);
+  x.client.requestCandidates([peer.id]);
+  const ids = (await received).map(({ payload }) => payload.node_id);
+  assert.equal(ids[0], near.id);
+  assert.deepEqual(new Set(ids), new Set([near.id, far.id]));
+
+  // A request soon after the previous one is ignored.
+  let again = false;
+  x.client.addEventListener('candidates', () => { again = true; }, { once: true });
+  x.client.requestCandidates([]);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(again, false);
+});

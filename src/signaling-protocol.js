@@ -6,6 +6,8 @@ export const MAX_SDP_BYTES = 48 * 1024;
 export const MAX_ICE_CANDIDATE_BYTES = 4 * 1024;
 export const MAX_SOCKET_BUFFERED_BYTES = 256 * 1024;
 export const MAX_TARGET_SERVERS = 8;
+export const MAX_CANDIDATES = 32;
+export const MAX_CANDIDATE_EXCLUSIONS = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -225,6 +227,14 @@ export function validateSignalingPayload(message, authenticated = false, limits 
       !(payload.data.sdpMLineIndex === null || (Number.isSafeInteger(payload.data.sdpMLineIndex) && payload.data.sdpMLineIndex >= 0 && payload.data.sdpMLineIndex <= 255)) ||
       (Object.hasOwn(payload.data, 'usernameFragment') && !(payload.data.usernameFragment === null || (typeof payload.data.usernameFragment === 'string' && utf8Length(payload.data.usernameFragment) <= 256)))) {
       throw new RangeError('ICE candidate is invalid or exceeds its 4 KiB limit.');
+    }
+    return;
+  }
+  if (type === 'CANDIDATES_REQUEST') {
+    exactKeys(payload, ['exclude_node_ids'], 'CANDIDATES_REQUEST payload');
+    if (!Array.isArray(payload.exclude_node_ids) || payload.exclude_node_ids.length > MAX_CANDIDATE_EXCLUSIONS ||
+      !payload.exclude_node_ids.every((id) => typeof id === 'string' && nodeIdPattern.test(id))) {
+      throw new TypeError('CANDIDATES_REQUEST exclusions are invalid.');
     }
     return;
   }

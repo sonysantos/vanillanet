@@ -357,6 +357,23 @@ test('reaches a node on no connected server through federation, with server hint
   assert.throws(() => pool.routeFor(node('8')), /No signaling server/u);
 });
 
+test('asks connected servers for candidates and reports them with their server', async () => {
+  const { pool, clients } = createPool([A, B]);
+  pool.start();
+  clients[0].accept('id-a');
+  await flush();
+  const requests = [];
+  clients[0].requestCandidates = (exclude) => requests.push(exclude);
+  clients[1].requestCandidates = () => assert.fail('B is not connected');
+  pool.requestCandidates([node('1')]);
+  assert.deepEqual(requests, [[node('1')]]);
+  let received;
+  pool.addEventListener('candidates', (event) => { received = event.detail; });
+  clients[0].emit('candidates', [{ payload: {} }]);
+  assert.deepEqual(received, { announcements: [{ payload: {} }], via: A });
+  pool.stop();
+});
+
 test('promoting a discovered server makes it a regular one', async () => {
   const { pool, clients, urls } = createPool([owned(A), discovered(B)]);
   pool.start();

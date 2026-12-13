@@ -234,8 +234,9 @@ On first launch, a browser without an identity creates one locally
 without a setup click. The generated key stays in that browser's
 IndexedDB; opening the same profile reuses it. The app uses the saved
 signaling server list to authenticate and search for nodes
-automatically. The lower `node_id` initiates the single Phase 2 peer
-connection when an eligible node appears. Signaling reconnects use a
+automatically. The lower `node_id` initiated the single Phase 2 peer
+connection when an eligible node appeared; since Phase 9 either node may
+start it (Section 9.8). Signaling reconnects use a
 bounded backoff, and failed peer attempts are retried after a cooldown.
 Owners can pause automatic connection or disconnect. Server list, ICE
 server, and auto-connect preferences are local operational settings;
@@ -1195,9 +1196,10 @@ Phase 2 exchanges only `HELLO`, `PING`, and `PONG` over the DataChannel
 to verify the connection. These JSON frames are limited to 4 KiB and
 validated before use. Post content and signed interaction events remain
 in Phase 3. For the initial browser prototype, the node with the
-lexicographically lower `node_id` initiates the DataChannel offer; this
-avoids competing initial offers while keeping either node able to
-receive the connection. Phase 2 permits one active peer connection at a
+lexicographically lower `node_id` initiated the DataChannel offer; this
+avoided competing initial offers while keeping either node able to
+receive the connection. Phase 9 lets either node start a connection and
+keeps the one started by the lower `node_id` when both do (Section 9.8). Phase 2 permits one active peer connection at a
 time; multiple-neighbor management belongs to Phase 4.
 
 ### Phase 3 --- Content and events
@@ -1285,7 +1287,7 @@ Implement Section 9.8 in steps:
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
 
-The first four steps are implemented. A simulation of random meshes with
+The first five steps are implemented. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
 
