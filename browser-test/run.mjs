@@ -338,6 +338,50 @@ try {
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
   });
 
+  await scenario('a node page finds the posts of a node two hops away', async () => {
+    const page = `http://127.0.0.1:${web.address().port}`;
+    const [b, c] = [await start('chromium', 'B6'), await start('chromium', 'C6')];
+    await c.publish('Notes from the orchard');
+    await c.waitForPost('Notes from the orchard');
+    const [bId, cId] = [await b.nodeId(), await c.nodeId()];
+    const a = await start('chromium', 'A6', 'A6', `${page}/nodes/${cId}`);
+    for (const browser of [a, b, c]) {
+      await browser.evaluate(`(() => {
+        window.confirm = () => true;
+        document.querySelector('#auto-connect').checked = false;
+        document.querySelector('#signaling-form').requestSubmit();
+        return true;
+      })()`);
+    }
+    await b.evaluate(`(() => {
+      document.querySelector('#temporary-storage-limit').value = '0';
+      document.querySelector('#save-node-settings').click();
+      return true;
+    })()`);
+    const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
+      const item = [...document.querySelectorAll('#available-nodes li')].find((entry) => entry.querySelector('code')?.title === ${JSON.stringify(nodeId)});
+      const button = item?.querySelector('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`), `a Connect button for ${nodeId.slice(0, 15)}`);
+    await connect(b, cId);
+    await waitFor(() => b.connectedTo(cId), 'B to connect to C');
+    await sleep(4_000);
+    if ((await b.posts()).includes('Notes from the orchard')) throw new Error('B kept the post of C.');
+    await connect(a, bId);
+    await waitFor(() => a.connectedTo(bId), 'A to connect to B');
+    await waitFor(async () => {
+      if ((await a.posts()).includes('Notes from the orchard')) return true;
+      await a.evaluate(`(() => {
+        document.querySelector('#search-further:not([hidden])')?.click();
+        return true;
+      })()`);
+      return false;
+    }, 'A to find the posts of C', 60_000);
+    if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
+  });
+
   await scenario('Firefox and Chromium nodes exchange posts', async () => {
     const [a, b] = await Promise.all([start('chromium', 'Chromium'), start('firefox', 'Firefox')]);
     await Promise.all([a.waitForPeers(1), b.waitForPeers(1)]);

@@ -44,7 +44,8 @@ in a chain of three nodes connected by hand, where only the node two hops
 away holds the post: a 1-hop search finds nothing, **Search further**
 reaches it, and the result returns through the middle node, which runs in
 Firefox when Firefox is installed; the same chain where the first node
-opens the link of a post that only the third holds, and three
+opens the link of a post that only the third holds, or the page of the
+third node, and three
 sites where the first and the third are not linked: a
 node that uses only the first site connects directly to a node with the
 same interests that uses only the third, with signaling forwarded through

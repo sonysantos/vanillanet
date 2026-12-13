@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { matchesTerms, parseQuery, queryFromHash, searchHash, searchPosts } from '../src/search.js';
+import { fitsCriterion, matchesTerms, parseQuery, queryFromHash, searchHash, searchPosts } from '../src/search.js';
 
 test('normalizes a query into unique terms, within its limits', () => {
   assert.deepEqual(parseQuery('  Vanilla​  P2P vanilla '), { query: 'vanilla p2p vanilla', terms: ['vanilla', 'p2p'] });
@@ -36,4 +36,17 @@ test('the query travels after # and survives special characters', () => {
   assert.equal(queryFromHash(hash), 'café & tea #1');
   assert.equal(queryFromHash(''), '');
   assert.equal(queryFromHash('#other=1'), '');
+});
+
+test('a result found on another node must fit the search', () => {
+  const author = `sha256:${'b'.repeat(64)}`;
+  const postId = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const post = (id, extra = {}) => ({ payload: { post_id: id, author, ...extra } });
+  assert.equal(fitsCriterion({ terms: ['coffee'] }, post(postId), 'Fresh coffee'), true);
+  assert.equal(fitsCriterion({ terms: ['coffee'] }, post(postId), 'Tea'), false);
+  assert.equal(fitsCriterion({ post_id: postId }, post(postId), 'x'), true);
+  assert.equal(fitsCriterion({ post_id: postId }, post('aaaaaaaa-0000-4000-8000-000000000002', { answer_to: postId }), 'x'), true);
+  assert.equal(fitsCriterion({ post_id: postId }, post('aaaaaaaa-0000-4000-8000-000000000002'), 'x'), false);
+  assert.equal(fitsCriterion({ author }, post(postId), 'x'), true);
+  assert.equal(fitsCriterion({ author: `sha256:${'c'.repeat(64)}` }, post(postId), 'x'), false);
 });

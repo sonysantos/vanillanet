@@ -80,13 +80,15 @@ export function parsePeerMessage(data) {
       throw new TypeError('GOSSIP_EVENT is invalid.');
     }
   } else if (type === 'SEARCH_REQUEST') {
-    // A search is for posts whose text has every term of `query`, or for
-    // the post `post_id` and its replies.
-    const byPost = Object.hasOwn(payload, 'post_id');
+    // A search is for posts whose text has every term of `query`, for the
+    // post `post_id` and its replies, or for posts by the node `author`.
+    const criterionKey = ['post_id', 'author'].find((key) => Object.hasOwn(payload, key)) ?? 'query';
     let validCriterion = false;
-    if (byPost) {
+    if (criterionKey === 'post_id') {
       validCriterion = typeof payload.post_id === 'string' && UUID_V4.test(payload.post_id) &&
         payload.post_id === payload.post_id.toLowerCase();
+    } else if (criterionKey === 'author') {
+      validCriterion = typeof payload.author === 'string' && NODE_ID.test(payload.author);
     } else {
       try {
         const { query, terms } = parseQuery(payload.query);
@@ -95,7 +97,7 @@ export function parsePeerMessage(data) {
         // Reported below as an invalid query.
       }
     }
-    if (!exactKeys(payload, ['search_id', byPost ? 'post_id' : 'query', 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
+    if (!exactKeys(payload, ['search_id', criterionKey, 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
       payload.search_id !== payload.search_id.toLowerCase() || !validCriterion ||
       !Number.isSafeInteger(payload.hop_limit) || payload.hop_limit < 1 || payload.hop_limit > MAX_SEARCH_HOPS) {
       throw new TypeError('SEARCH_REQUEST is invalid.');

@@ -14,7 +14,7 @@ import {
   shouldOffer,
 } from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
-import { parseQuery, queryFromHash, searchHash, searchPosts } from './search.js';
+import { fitsCriterion, parseQuery, queryFromHash, searchHash, searchPosts } from './search.js';
 import { MAX_RESULTS_PER_SEARCH, SearchRouter } from './network-search.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
@@ -1491,9 +1491,9 @@ async function shareableResult(post, text) {
 }
 
 // What this node answers to a neighbor's search: the newest stored posts that
-// match a query and that it would offer anyway, or a post and its newest
-// replies, as it would answer a request for that post.
-async function searchResultsToShare({ query, post_id: postId }) {
+// match a query, or are by an author, and that it would offer anyway, or a
+// post and its newest replies, as it would answer a request for that post.
+async function searchResultsToShare({ query, post_id: postId, author }) {
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
   const textOf = (post) => contents.get(post.payload.content_id);
   const results = [];
@@ -1510,7 +1510,11 @@ async function searchResultsToShare({ query, post_id: postId }) {
     return results;
   }
   const counts = countInteractions(await listInteractionEvents(database), moderationSettings.blockedAuthors);
-  for (const post of searchPosts(posts, textOf, parseQuery(query).terms)) {
+  const candidates = author
+    ? posts.filter((post) => post.payload.author === author)
+      .sort((left, right) => right.payload.created_at.localeCompare(left.payload.created_at))
+    : searchPosts(posts, textOf, parseQuery(query).terms);
+  for (const post of candidates) {
     if (results.length >= MAX_SEARCH_RESULT_ITEMS) break;
     if (!shouldOffer(postPropagation(post, counts.get(post.payload.post_id)))) continue;
     const item = await shareableResult(post, textOf(post));
@@ -1529,6 +1533,7 @@ async function receiveSearchResults(searchId, results) {
     const postId = post.payload.post_id;
     if (session.accepted.has(postId)) continue;
     if (session.accepted.size >= MAX_RESULTS_PER_SEARCH) break;
+    if (!fitsCriterion({ ...session.criterion, terms: session.terms }, post, text)) continue;
     if (await discardIfBlocked(publicKey, post, text)) continue;
     await saveReceivedPost(database, publicKey, post, text);
     session.accepted.add(postId);
@@ -1546,6 +1551,9 @@ async function searchSatisfied(session) {
     return Boolean(record?.post && record.text !== null);
   }
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
+  if (session.criterion.author) {
+    return posts.filter((post) => post.payload.author === session.criterion.author).length >= ENOUGH_SEARCH_RESULTS;
+  }
   return searchPosts(posts, (post) => contents.get(post.payload.content_id), session.terms).length >= ENOUGH_SEARCH_RESULTS;
 }
 
@@ -1555,6 +1563,7 @@ function renderNetworkSearch() {
   if (!session) return;
   elements.networkSearchStatus.textContent = {
     waiting: 'Waiting for a connected node to search other nodes…',
+    direct: 'This node is connected, so its posts arrive directly.',
     searching: `Searching other nodes up to ${hopsLabel(session.ring)} away…`,
     done: session.ring ? `Searched other nodes up to ${hopsLabel(session.ring)} away.` : 'No connected nodes to ask.',
   }[session.state];
@@ -1584,6 +1593,13 @@ function beginNetworkSearch(criterion, terms = []) {
   renderNetworkSearch();
 }
 
+// A node page searches other nodes for that node's posts, unless the node is
+// this one (PROJECT.md, Section 11.5).
+function startAuthorSearch() {
+  if (!routeNodeId || routeNodeId === identity.nodeId) return;
+  beginNetworkSearch({ author: routeNodeId });
+}
+
 // Starts the search of the search page's address, if it has terms.
 function startNetworkSearch() {
   let parsed = null;
@@ -1606,6 +1622,13 @@ function runSearchRing(session) {
   const spacing = lastSearchRingAt + SEARCH_RING_SPACING_MS - Date.now();
   if (spacing > 0) {
     session.timer = setTimeout(() => runSearchRing(session), spacing);
+    return;
+  }
+  // A connected author sends its whole history when the catalogs are
+  // exchanged, so its posts are not searched for.
+  if (session.criterion.author && peerStates.get(session.criterion.author) === 'connected') {
+    session.state = 'direct';
+    renderNetworkSearch();
     return;
   }
   if (connectedPeerIds().length === 0) {
@@ -1804,6 +1827,7 @@ async function initialize() {
     await renderPosts();
     void loadPostRoute();
     if (routeSearch) startNetworkSearch();
+    startAuthorSearch();
     if (networkSettings.autoConnect) {
       report('Your local node is ready. Connecting to signaling servers…');
       startNetwork();

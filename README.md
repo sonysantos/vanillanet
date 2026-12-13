@@ -393,9 +393,10 @@ progresses.
 ## Pages
 
 `/posts/{post_id}` shows one post; when it is not stored in this browser,
-the page searches other nodes for it, hop by hop, like a search. `/nodes/{node_id}` lists the posts
-from one node that are stored in this browser; a post's author links to
-it. The search field at the top of every page opens `/search#q=<words>`,
+the page searches other nodes for it, hop by hop, like a search.
+`/nodes/{node_id}` lists the posts from one node that are stored in this
+browser, and searches other nodes for more unless that node is connected;
+a post's author links to it. The search field at the top of every page opens `/search#q=<words>`,
 which lists the stored posts that contain every word, newest first,
 ignoring letter case and spacing. The words follow `#`, which browsers do
 not send to the site, so the site that serves the app does not see what
@@ -404,7 +405,8 @@ is searched. The page then asks connected nodes, which ask theirs: first
 default, 6 at most), stopping early once there are 20 results; **Search
 further** goes one hop further. Results return the way the search came
 and are checked and moderated before they are kept. Searching other nodes
-sends the search words, or the post ID, to every node it reaches.
+sends the search words, the post ID, or the node ID to every node it
+reaches.
 
 ## Development roadmap
 

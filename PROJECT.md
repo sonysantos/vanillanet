@@ -1068,6 +1068,20 @@ not found, the not-found page offers **Search further**. Before a peer is
 connected, the page waits up to 15 seconds for one, or does not wait when
 automatic connection is off.
 
+**A node's posts.** A node page, `/nodes/{node_id}`, shows the posts of that
+author stored on the node at once. When the author is a connected
+neighbor, its posts arrive with the exchange of catalogs, and nothing is
+searched. Otherwise the page searches other nodes for posts by that author
+in the same rings, stopping at 20 stored posts by the author, and offers
+**Search further**. The author, when it is reached, answers like any other
+node: with up to 10 of its newest posts. The node never connects to the
+author directly for this, which would reveal both addresses. Later pages of
+older posts are not part of this version.
+
+**Results are checked.** The searching node keeps only results that fit its
+search: the terms, the post or a reply to it, or the author. Another node's
+answer is not trusted to fit.
+
 **Matching.** A query has at most 64 UTF-16 code units and 8 terms
 separated by spaces. Queries and post texts are compared after the
 normalization used for blocked words (Section 7): compatibility forms,
@@ -1116,8 +1130,8 @@ with the highest limit can guess that the sender started it. Search
 offers no anonymity, and the interface must say so. Hiding the origin
 (for example, by lowering the limit at random) is left for later.
 
-**Compatibility.** A `SEARCH_REQUEST` carries either `query` or
-`post_id`. The new messages raise the peer protocol to version 4,
+**Compatibility.** A `SEARCH_REQUEST` carries exactly one of `query`,
+`post_id`, or `author`. The new messages raise the peer protocol to version 4,
 incompatible with version 3, as before: nodes must update together.
 
 ## 12. Propagation and local moderation
@@ -1388,10 +1402,12 @@ Implement Section 11.5 in steps:
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
 5.  Post pages search other nodes for a missing post by its ID, in rings.
+6.  Node pages search other nodes for the posts of that node, in rings.
 
-All five steps are implemented. The browser scenarios also cover **Search
-further**, a relaying node in Firefox, when Firefox is installed, and a
-post link that finds a post two hops away.
+All six steps are implemented. The browser scenarios also cover **Search
+further**, a relaying node in Firefox, when Firefox is installed, a post
+link that finds a post two hops away, and a node page that finds the posts
+of a node two hops away.
 
 ## 18. Initial version success criteria
 

@@ -31,6 +31,15 @@ export function searchPosts(posts, textOf, terms) {
     .sort((left, right) => right.payload.created_at.localeCompare(left.payload.created_at));
 }
 
+// Whether a post found on another node fits the search's criterion:
+// { terms } (the parsed query), { post_id } (the post or a reply to it), or
+// { author }. Other nodes' answers are not trusted to fit.
+export function fitsCriterion(criterion, post, text) {
+  if (criterion.post_id) return post.payload.post_id === criterion.post_id || post.payload.answer_to === criterion.post_id;
+  if (criterion.author) return post.payload.author === criterion.author;
+  return matchesTerms(text, criterion.terms);
+}
+
 // Reads the query of a /search#q=… address. The query is after '#', which
 // browsers do not send to the site.
 export function queryFromHash(hash) {

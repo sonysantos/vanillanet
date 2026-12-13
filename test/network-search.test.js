@@ -7,7 +7,10 @@ import { matchesTerms, parseQuery } from '../src/search.js';
 
 const SEARCH_ID = '00000000-0000-4000-8000-000000000001';
 const postId = (index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-const result = (index, text) => ({ post: { payload: { post_id: postId(index) } }, text, public_key: 'key' });
+const AUTHOR_OF_C = `sha256:${'c'.repeat(64)}`;
+const result = (index, text, author = `sha256:${'a'.repeat(64)}`) => ({
+  post: { payload: { post_id: postId(index), author } }, text, public_key: 'key',
+});
 
 // A network of routers joined by the given links. Messages are delivered
 // one at a time, through the peer message validation.
@@ -27,8 +30,9 @@ function network(links, posts = {}, { now = () => 0 } = {}) {
     routers.set(name, new SearchRouter({
       send: (to, type, payload) => queue.push({ from: name, to, message: parsePeerMessage(JSON.stringify(peerEnvelope(type, payload))) }),
       neighbors: () => [...neighbors.get(name)],
-      localResults: async ({ query, post_id: postId }) => {
+      localResults: async ({ query, post_id: postId, author }) => {
         if (postId) return (posts[name] ?? []).filter(({ post }) => post.payload.post_id === postId);
+        if (author) return (posts[name] ?? []).filter(({ post }) => post.payload.author === author);
         const { terms } = parseQuery(query);
         return (posts[name] ?? []).filter(({ text }) => matchesTerms(text, terms));
       },
@@ -137,6 +141,13 @@ test('a search for a post ID finds that post two hops away', async () => {
   assert.deepEqual(net.received.A, ['wanted']);
 });
 
+test('a search for an author finds its posts two hops away', async () => {
+  const net = network([['A', 'B'], ['B', 'C']], { B: [result(1, 'other')], C: [result(2, 'by author', AUTHOR_OF_C)] });
+  net.routers.get('A').start(SEARCH_ID, { author: AUTHOR_OF_C }, 2);
+  await net.run();
+  assert.deepEqual(net.received.A, ['by author']);
+});
+
 test('search messages are validated, including the hop ceiling and a normalized query', () => {
   const parse = (type, payload) => parsePeerMessage(JSON.stringify(peerEnvelope(type, payload)));
   assert.equal(parse('SEARCH_REQUEST', { search_id: SEARCH_ID, query: 'coffee tea', hop_limit: 6 }).payload.hop_limit, 6);
@@ -152,11 +163,14 @@ test('search messages are validated, including the hop ceiling and a normalized 
     assert.throws(() => parse('SEARCH_REQUEST', payload), /SEARCH_REQUEST is invalid/u, JSON.stringify(payload));
   }
   assert.equal(parse('SEARCH_REQUEST', { search_id: SEARCH_ID, post_id: postId(1), hop_limit: 3 }).payload.post_id, postId(1));
+  assert.equal(parse('SEARCH_REQUEST', { search_id: SEARCH_ID, author: AUTHOR_OF_C, hop_limit: 3 }).payload.author, AUTHOR_OF_C);
   for (const payload of [
     { search_id: SEARCH_ID, post_id: postId(1), query: 'coffee', hop_limit: 1 },
     { search_id: SEARCH_ID, post_id: 'not-a-uuid', hop_limit: 1 },
     { search_id: SEARCH_ID, post_id: 'aaaaaaaa-0000-4000-8000-000000000001'.toUpperCase(), hop_limit: 1 },
     { search_id: SEARCH_ID, hop_limit: 1 },
+    { search_id: SEARCH_ID, author: 'sha256:abc', hop_limit: 1 },
+    { search_id: SEARCH_ID, author: AUTHOR_OF_C, post_id: postId(1), hop_limit: 1 },
   ]) {
     assert.throws(() => parse('SEARCH_REQUEST', payload), /SEARCH_REQUEST is invalid/u, JSON.stringify(payload));
   }
