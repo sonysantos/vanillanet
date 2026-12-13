@@ -1381,7 +1381,7 @@ Implement Section 11.5 in steps:
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
 
-The first step is implemented.
+The first two steps are implemented.
 
 ## 18. Initial version success criteria
 

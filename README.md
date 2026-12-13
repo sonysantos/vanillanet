@@ -394,7 +394,11 @@ progresses.
 
 `/posts/{post_id}` shows one post. `/nodes/{node_id}` lists the posts
 from one node that are stored in this browser; a post's author links to
-it.
+it. The search field at the top of every page opens `/search#q=<words>`,
+which lists the stored posts that contain every word, newest first,
+ignoring letter case and spacing. The words follow `#`, which browsers do
+not send to the site, so the site that serves the app does not see what
+is searched. Searching other nodes is not implemented yet.
 
 ## Development roadmap
 

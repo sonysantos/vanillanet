@@ -38,7 +38,9 @@ runs on `127.0.0.1` with plain HTTP.
 headless browsers on one machine: three nodes spreading a post, a node
 that was away catching up, a Firefox node and a Chromium node exchanging
 posts, connected nodes that keep working after the signaling server
-stops, and three sites where the first and the third are not linked: a
+stops, a search from the field at the top that lists the matching
+stored posts while the static server never receives the query, and three
+sites where the first and the third are not linked: a
 node that uses only the first site connects directly to a node with the
 same interests that uses only the third, with signaling forwarded through
 the second site. They check browser WebRTC and app logic, not real

@@ -26,9 +26,13 @@ const CONTENT_TYPES = {
   '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon',
 };
 
+// Every address the static server was asked for.
+const requestedUrls = [];
+
 // Serves the build, and index.html for app routes such as /posts/{id}.
 function serveStatic(directory) {
   const server = createServer(async (request, response) => {
+    requestedUrls.push(request.url);
     const path = normalize(join(directory, decodeURIComponent(new URL(request.url, 'http://x').pathname)));
     const inside = path.startsWith(directory + sep);
     let file = inside && extname(path) ? path : join(directory, 'index.html');
@@ -197,6 +201,31 @@ try {
     await a.publish('Written while B was away');
     b = await start('chromium', 'B2 again', 'B2');
     await b.waitForPost('Written while B was away');
+  });
+
+  await scenario('the search field finds stored posts without telling the site the query', async () => {
+    const a = await start('chromium', 'Searcher');
+    for (const text of ['Morning coffee notes', 'Coffee and poetry tonight', 'Nothing to see']) {
+      await a.publish(text);
+      await a.waitForPost(text);
+    }
+    const search = (query) => a.evaluate(`(() => {
+      document.querySelector('#search-input').value = ${JSON.stringify(query)};
+      document.querySelector('#search-form').requestSubmit();
+      return true;
+    })()`);
+    const results = () => a.evaluate("location.pathname === '/search' ? [...document.querySelectorAll('#post-list .post-body')].map((body) => body.textContent) : null");
+    await search('COFFEE');
+    await waitFor(async () => (await results())?.length === 2, 'two results for "coffee"');
+    const found = await results();
+    if (found[0] !== 'Coffee and poetry tonight') throw new Error(`Unexpected order: ${found.join(' / ')}`);
+    // A new search on the results page changes only the part after '#'.
+    await search('coffee poetry');
+    await waitFor(async () => JSON.stringify(await results()) === JSON.stringify(['Coffee and poetry tonight']), 'one result for "coffee poetry"');
+    await search('tea');
+    await waitFor(async () => (await results())?.length === 0, 'no results for "tea"');
+    const leaked = requestedUrls.filter((url) => /coffee|poetry|tea/iu.test(url));
+    if (leaked.length) throw new Error(`The site saw the query: ${leaked.join(', ')}`);
   });
 
   await scenario('Firefox and Chromium nodes exchange posts', async () => {

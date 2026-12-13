@@ -10,7 +10,7 @@
   <body>
     <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu" title="Open node menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" /></svg></button>
     <main class="page-shell">
-      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
+      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><form id="search-form" class="search-form" role="search" autocomplete="off"><label class="visually-hidden" for="search-input">Search posts</label><input id="search-input" type="search" maxlength="64" placeholder="Search posts" spellcheck="false" /><button class="button button-quiet button-small" type="submit">Search</button></form><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
       <section class="intro" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></div><div id="node-identicon" class="node-identicon"></div></section>
       <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
 
@@ -22,7 +22,7 @@
             <form id="post-form"><label class="visually-hidden" for="post-text">Post text</label><textarea id="post-text" name="text" rows="4" placeholder="What would you like to share?" required></textarea><div class="composer-footer"><span id="character-count" class="character-count">0 / 255 code points</span><button id="publish-post" class="button button-primary" type="submit" disabled>Publish post</button></div></form>
           </section>
           <section id="posts-panel" class="posts-section" aria-labelledby="posts-title" hidden>
-            <div class="section-heading"><div><p class="eyebrow">Stored in this browser</p><h2 id="posts-title"><span id="posts-heading">Posts</span> <span id="post-count" class="count-pill">0</span></h2></div></div>
+            <div class="section-heading"><div><p id="posts-eyebrow" class="eyebrow">Stored in this browser</p><h2 id="posts-title"><span id="posts-heading">Posts</span> <span id="post-count" class="count-pill">0</span></h2></div></div>
             <div id="node-profile" class="node-profile" hidden></div>
             <div id="empty-posts" class="empty-state"><span class="empty-mark" aria-hidden="true">✳</span><p>Posts from your node and others will appear here.</p></div><ol id="post-list" class="post-list" aria-live="polite"></ol>
           </section>

@@ -14,6 +14,7 @@ import {
   shouldOffer,
 } from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
+import { parseQuery, queryFromHash, searchHash, searchPosts } from './search.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
@@ -126,6 +127,9 @@ const elements = {
   postNotFoundId: document.querySelector('#post-not-found-id'),
   postCount: document.querySelector('#post-count'),
   postsHeading: document.querySelector('#posts-heading'),
+  postsEyebrow: document.querySelector('#posts-eyebrow'),
+  searchForm: document.querySelector('#search-form'),
+  searchInput: document.querySelector('#search-input'),
   nodeProfile: document.querySelector('#node-profile'),
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
@@ -208,6 +212,10 @@ const routeNodeId = (() => {
     return '';
   }
 })();
+// True on the /search page, whose query is after '#' (PROJECT.md, 11.5).
+const routeSearch = /^\/search\/?$/u.test(window.location.pathname);
+// Pages other than the feed show the composer only while replying.
+const isSubpage = routePostId !== null || routeNodeId !== null || routeSearch;
 const pendingPostLookups = new Map();
 // Progress of the search for the post of a /posts/{id} page: null when there
 // is nothing to report, 'searching', or 'missing'.
@@ -1293,6 +1301,7 @@ async function renderPosts() {
   let visiblePosts = posts;
   if (routePostId !== null) visiblePosts = postWithReplies(posts, routePostId).map(({ post }) => post);
   else if (routeNodeId !== null) visiblePosts = posts.filter((post) => post.payload.author === routeNodeId);
+  else if (routeSearch) visiblePosts = currentSearchResults(posts, contents);
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
   elements.emptyPosts.hidden = visiblePosts.length > 0 || routePostId !== null;
@@ -1304,7 +1313,7 @@ async function renderPosts() {
   }
   elements.postNotFound.hidden = postSearch !== 'missing';
   // Other pages show the composer only while replying.
-  if (routePostId !== null || routeNodeId !== null) elements.composer.hidden = !replyTargetId;
+  if (isSubpage) elements.composer.hidden = !replyTargetId;
   if (routePostId !== null) {
     elements.postsPanel.hidden = false;
     elements.postsPanel.querySelector('.section-heading').hidden = true;
@@ -1438,6 +1447,42 @@ function showNodeRoute() {
   elements.nodeProfile.hidden = false;
 }
 
+// The posts of this node that match the search in the address, and the
+// texts of the search page. An invalid query is reported, not thrown.
+function currentSearchResults(posts, contents) {
+  let terms = [];
+  let problem = '';
+  const input = queryFromHash(window.location.hash);
+  try {
+    ({ terms } = parseQuery(input));
+  } catch (error) {
+    problem = error.message;
+  }
+  elements.searchInput.value = input;
+  document.title = input ? `${input} | Search | Vanilla` : 'Search | Vanilla';
+  elements.emptyPosts.querySelector('p').textContent = problem ||
+    (terms.length ? 'No posts stored on this device match this search.' : 'Type words to search the posts stored on this device.');
+  return terms.length ? searchPosts(posts, (post) => contents.get(post.payload.content_id), terms) : [];
+}
+
+function showSearchRoute() {
+  if (!routeSearch) return;
+  elements.postsEyebrow.textContent = 'Search · stored in this browser';
+  elements.postsHeading.textContent = 'Search results';
+  elements.composer.hidden = true;
+}
+
+// A search opens /search#q=…; on the search page only the '#' part changes.
+elements.searchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const query = elements.searchInput.value.trim();
+  if (routeSearch) window.location.hash = searchHash(query);
+  else window.location.assign(`/search${searchHash(query)}`);
+});
+window.addEventListener('hashchange', () => {
+  if (routeSearch && database && identity) void renderPosts();
+});
+
 async function loadPostRoute() {
   if (routePostId === null) return;
   document.title = routePostId ? 'Post | Vanilla' : 'Post not found | Vanilla';
@@ -1518,7 +1563,7 @@ function beginReply(post) {
 
 function cancelReply() {
   replyTargetId = null;
-  if (routePostId !== null || routeNodeId !== null) elements.composer.hidden = true;
+  if (isSubpage) elements.composer.hidden = true;
   elements.replyContext.hidden = true;
   elements.text.placeholder = 'What would you like to share?';
 }
@@ -1611,6 +1656,7 @@ async function initialize() {
     automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
     showNodeRoute();
+    showSearchRoute();
     await renderPosts();
     void loadPostRoute();
     if (networkSettings.autoConnect) {
