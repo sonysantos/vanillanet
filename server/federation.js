@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 
 import { isRelayableAnnouncement, isServerId, verifyNodeAnnouncement, verifyServerAnnouncement } from '../src/discovery.js';
 import { decodeBase64Url, encodeBase64Url, signEnvelope, verifyEnvelope } from '../src/identity.js';
-import { parseJsonMessage } from '../src/signaling-protocol.js';
+import { parseJsonMessage, validateSignalingPayload } from '../src/signaling-protocol.js';
 import { siteConnectionLookup } from './site-registry.js';
 
 export const FEDERATION_PATH = '/federation';
@@ -36,6 +36,14 @@ export const MAX_DIRECTORY_NODES = 20_000;
 const MAX_PRESENCE_ITEMS = 8;
 const MAX_ABSENCE_ITEMS = 64;
 const NODE_ID = /^sha256:[0-9a-f]{64}$/u;
+// Signals pass at most two links: to the target's site, or through one site
+// linked to it.
+export const MAX_FORWARD_HOPS = 2;
+const MAX_ROUTE_SITES = 8;
+// The site a remote node's negotiation came from, kept so that answers can
+// return the same way; it lasts longer than a negotiation may.
+const RETURN_ROUTE_MS = 2 * 60 * 1000;
+const MAX_RETURN_ROUTES = 4096;
 
 // Closing codes of a link.
 export const LINK_CLOSE = Object.freeze({
@@ -98,6 +106,10 @@ export function createFederation({
   announcement,
   // Returns the signed announcements of the nodes present on this site.
   localAnnouncements = () => [],
+  // Delivers a forwarded signal to a node on this site; returns whether it could.
+  deliver = () => false,
+  // Tells a node on this site that its signal could not be delivered.
+  unavailable = () => {},
   maxPresentPerLink = MAX_PRESENT_PER_LINK,
   maxDirectoryNodes = MAX_DIRECTORY_NODES,
   maxLinks = MAX_LINKS,
@@ -111,6 +123,8 @@ export function createFederation({
   // `present` maps node IDs to the announcements of nodes present on that site.
   const links = new Map();
   let directorySize = 0;
+  // Node ID -> { serverId, expiresAt }: the site a remote node signaled from.
+  const returnRoutes = new Map();
   const dialing = new Set();
   const retries = new Map();
   const pendingByIp = new Map();
@@ -285,8 +299,98 @@ export function createFederation({
     }
   }
 
+  function rememberReturnRoute(nodeId, serverId) {
+    returnRoutes.delete(nodeId);
+    if (returnRoutes.size >= MAX_RETURN_ROUTES) returnRoutes.delete(returnRoutes.keys().next().value);
+    returnRoutes.set(nodeId, { serverId, expiresAt: now() + RETURN_ROUTE_MS });
+  }
+
+  function returnRoute(nodeId) {
+    const route = returnRoutes.get(nodeId);
+    if (!route) return null;
+    if (route.expiresAt > now()) return route.serverId;
+    returnRoutes.delete(nodeId);
+    return null;
+  }
+
+  // Sends a message toward a site, directly or through a neighbor.
+  function sendToward(serverId, type, payload) {
+    const hop = nextHop(serverId);
+    if (!hop) return false;
+    return send(links.get(hop).socket, type, { ...payload, hops: hop === serverId ? 0 : MAX_FORWARD_HOPS - 1 });
+  }
+
+  function nextHop(serverId) {
+    if (links.has(serverId)) return serverId;
+    const relays = [...links.values()].filter(({ linkedIds }) => linkedIds.has(serverId));
+    if (relays.length === 0) return null;
+    return relays[Math.floor(random() * relays.length)].serverId;
+  }
+
+  function presentOn(nodeId) {
+    const time = now();
+    return [...links.values()].filter(({ present }) => {
+      const item = present.get(nodeId);
+      return item && Date.parse(item.payload.expires_at) > time;
+    }).map(({ serverId }) => serverId);
+  }
+
+  function verifySignal(payload) {
+    validateSignalingPayload({
+      type: 'SIGNAL', payload: { target_node_id: payload.target_node_id, kind: payload.kind, data: payload.data },
+    }, true);
+  }
+
+  // `hops` counts the links a message may still pass after the current one:
+  // 1 when it reached a relay, 0 when it reached its destination. A message
+  // sent straight to its destination starts at 0.
+  function receiveForward(link, payload) {
+    exactKeys(payload, ['from_server_id', 'from_node_id', 'target_server_id', 'target_node_id', 'kind', 'data', 'hops'], 'FORWARD payload');
+    const { from_server_id: fromServerId, from_node_id: fromNodeId, target_server_id: targetServerId, target_node_id: targetNodeId, hops } = payload;
+    if (![fromServerId, targetServerId].every(isServerId) || ![fromNodeId, targetNodeId].every((id) => NODE_ID.test(id)) ||
+      ![0, 1].includes(hops) || (fromServerId !== link.serverId && hops !== 0)) {
+      throw new TypeError('FORWARD route is invalid.');
+    }
+    verifySignal(payload);
+    const fail = () => sendToward(fromServerId, 'UNDELIVERABLE', {
+      origin_server_id: fromServerId, origin_node_id: fromNodeId, target_node_id: targetNodeId,
+    });
+    if (targetServerId === ownId) {
+      rememberReturnRoute(fromNodeId, fromServerId);
+      if (!deliver({ fromNodeId, targetNodeId, kind: payload.kind, data: payload.data })) fail();
+      return;
+    }
+    // A relay passes it on only to a site it is linked to.
+    if (hops === 1 && links.has(targetServerId)) {
+      send(links.get(targetServerId).socket, 'FORWARD', { ...payload, hops: 0 });
+      return;
+    }
+    fail();
+  }
+
+  function receiveUndeliverable(link, payload) {
+    exactKeys(payload, ['origin_server_id', 'origin_node_id', 'target_node_id', 'hops'], 'UNDELIVERABLE payload');
+    const { origin_server_id: originServerId, origin_node_id: originNodeId, target_node_id: targetNodeId, hops } = payload;
+    if (!isServerId(originServerId) || ![originNodeId, targetNodeId].every((id) => NODE_ID.test(id)) || ![0, 1].includes(hops)) {
+      throw new TypeError('UNDELIVERABLE route is invalid.');
+    }
+    if (originServerId === ownId) {
+      unavailable({ originNodeId, targetNodeId });
+    } else if (hops === 1 && links.has(originServerId)) {
+      send(links.get(originServerId).socket, 'UNDELIVERABLE', { ...payload, hops: 0 });
+    }
+  }
+
   async function handle(link, received) {
     if (links.get(link.serverId) !== link) return;
+    if (received.type === 'FORWARD') {
+      receiveForward(link, received.payload);
+      return;
+    }
+    if (received.type === 'UNDELIVERABLE') {
+      receiveUndeliverable(link, received.payload);
+      return;
+    }
     if (received.type === 'LINKS') {
       exactKeys(received.payload, ['server_ids'], 'LINKS payload');
       link.linkedIds = verifyLinkList(received.payload.server_ids);
@@ -528,11 +632,21 @@ export function createFederation({
 
     // The linked site through which `serverId` can be reached: the site
     // itself when linked, or a linked site that is linked to it.
-    nextHop(serverId) {
-      if (links.has(serverId)) return serverId;
-      const relays = [...links.values()].filter(({ linkedIds }) => linkedIds.has(serverId));
-      if (relays.length === 0) return null;
-      return relays[Math.floor(random() * relays.length)].serverId;
+    nextHop,
+
+    // Sends a signal from a node on this site to a node on another site:
+    // the site it last signaled from, the linked sites where it is present,
+    // then the servers its announcement names. Returns whether it was sent.
+    forward({ fromNodeId, targetNodeId, kind, data, hints = [] }) {
+      const sites = [...new Set([returnRoute(targetNodeId), ...presentOn(targetNodeId), ...hints])]
+        .filter((serverId) => serverId && serverId !== ownId).slice(0, MAX_ROUTE_SITES);
+      for (const serverId of sites) {
+        const sent = sendToward(serverId, 'FORWARD', {
+          from_server_id: ownId, from_node_id: fromNodeId, target_server_id: serverId, target_node_id: targetNodeId, kind, data,
+        });
+        if (sent) return true;
+      }
+      return false;
     },
 
     // A node on this site gave its announcement, new or renewed.
@@ -545,13 +659,7 @@ export function createFederation({
     },
 
     // The linked sites where a node is present.
-    presentOn(nodeId) {
-      const time = now();
-      return [...links.values()].filter(({ present }) => {
-        const item = present.get(nodeId);
-        return item && Date.parse(item.payload.expires_at) > time;
-      }).map(({ serverId }) => serverId);
-    },
+    presentOn,
 
     // The newest unexpired announcement of each node present on linked sites.
     directory() {

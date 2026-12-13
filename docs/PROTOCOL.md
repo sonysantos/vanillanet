@@ -172,7 +172,7 @@ Version 3 adds `ANNOUNCE` and is incompatible with version 2.
 | Direction | Type | Payload |
 |---|---|---|
 | server → node | `NODE_AVAILABLE`, `NODE_UNAVAILABLE` | `node_id` |
-| node → server | `SIGNAL` | `target_node_id`, `kind` (`offer`, `answer`, or `ice`), `data` |
+| node → server | `SIGNAL` | `target_node_id`, `kind` (`offer`, `answer`, or `ice`), `data`, optionally `target_server_ids` (up to 8 server IDs) |
 | server → node | `SIGNAL` | `from_node_id`, `kind`, `data` |
 | server → node | `SIGNAL_UNAVAILABLE` | `target_node_id` |
 | node → server | `ANNOUNCE` | `announcement`: the node's signed node announcement |
@@ -238,6 +238,8 @@ links per IP address.
 | `LINKS` | `server_ids`: up to 256 server IDs | the sites the sender is linked to, sent when the link opens and after changes |
 | `PRESENT` | `announcements`: 1–8 node announcements | nodes present on the sender, sent when the link opens and when a node announces |
 | `ABSENT` | `node_ids`: 1–64 node IDs | nodes that left the sender |
+| `FORWARD` | `from_server_id`, `from_node_id`, `target_server_id`, `target_node_id`, `kind`, `data`, `hops` | a signal for a node on another site |
+| `UNDELIVERABLE` | `origin_server_id`, `origin_node_id`, `target_node_id`, `hops` | a forwarded signal that could not be delivered |
 
 A site accepts a node as present on the sender only while the node's own
 announcement is valid and lists the sender in `server_ids`; other entries
@@ -247,6 +249,22 @@ is reported absent, or when its announcement expires. A site accepts at
 most 512 present nodes per link and closes a link that sends more; it
 keeps at most 20,000 nodes of other sites and forgets random ones when
 full. Messages of a link are processed in order.
+
+**Forwarding.** When a node signals a node that is not connected to its
+server, the server forwards the signal to the target's site: first the
+site the target last signaled from (remembered for 2 minutes), then the
+linked sites where the target is present, then the servers the node gave
+in `target_server_ids`, which it reads from the target's signed
+announcement. The server sends `FORWARD` straight to a linked target site
+with `hops` 0, or to a linked site that is linked to it with `hops` 1;
+that relay passes it on with `hops` 0 only if it is linked to the target
+site. A site that sends `hops` 1 must be the origin site. The target site
+checks the signal like a `SIGNAL` from a node and delivers it with
+`from_node_id`. When there is no route, or the target is not connected,
+the origin node receives `SIGNAL_UNAVAILABLE`, by `UNDELIVERABLE` when it
+must come back from another site. Sites do not verify that `from_node_id`
+is the real sender on another site; nodes prove their identities to each
+other with `HELLO` (Section 8) once the channel opens.
 
 **Closing codes.** 4003: the site is not approved; 4004: the two sites
 are already linked (when both dial each other, the link dialed by the

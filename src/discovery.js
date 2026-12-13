@@ -309,6 +309,11 @@ export class NodeDirectory {
     return [...this.#nodes.values()];
   }
 
+  get(nodeId, now = Date.now()) {
+    this.#expire(now);
+    return this.#nodes.get(nodeId) ?? null;
+  }
+
   // Servers where known nodes can be found.
   serverIds(now = Date.now()) {
     return new Set(this.list(now).flatMap(({ payload }) => payload.server_ids));

@@ -175,6 +175,17 @@ export async function createSignalingServer({
       registry: siteRegistry,
       announcement: currentAnnouncement,
       localAnnouncements: () => [...authenticatedByNodeId.values()].map(({ announcement: own }) => own).filter(Boolean),
+      // A signal forwarded from another site, for a node on this site.
+      deliver: ({ fromNodeId, targetNodeId, kind, data }) => {
+        const target = authenticatedByNodeId.get(targetNodeId);
+        return target?.readyState === WebSocket.OPEN &&
+          send(target, signalingEnvelope('SIGNAL', { from_node_id: fromNodeId, kind, data }));
+      },
+      // Another site could not deliver a signal from a node on this site.
+      unavailable: ({ originNodeId, targetNodeId }) => {
+        const origin = authenticatedByNodeId.get(originNodeId);
+        if (origin) send(origin, signalingEnvelope('SIGNAL_UNAVAILABLE', { target_node_id: targetNodeId }));
+      },
       ...federationOptions,
     })
     : null;
@@ -444,11 +455,14 @@ export async function createSignalingServer({
       return;
     }
     if (message.type === 'SIGNAL') {
-      const { target_node_id: targetNodeId, kind, data: signalData } = message.payload;
+      const { target_node_id: targetNodeId, kind, data: signalData, target_server_ids: hints = [] } = message.payload;
       if (targetNodeId === socket.nodeId) throw new TypeError('A node cannot signal itself.');
       const target = authenticatedByNodeId.get(targetNodeId);
-      const delivered = target?.readyState === WebSocket.OPEN &&
-        send(target, signalingEnvelope('SIGNAL', { from_node_id: socket.nodeId, kind, data: signalData }));
+      // A node on another site is reached through federation.
+      const delivered = target
+        ? target.readyState === WebSocket.OPEN &&
+          send(target, signalingEnvelope('SIGNAL', { from_node_id: socket.nodeId, kind, data: signalData }))
+        : Boolean(federation?.forward({ fromNodeId: socket.nodeId, targetNodeId, kind, data: signalData, hints }));
       if (!delivered) {
         send(socket, signalingEnvelope('SIGNAL_UNAVAILABLE', { target_node_id: targetNodeId }));
       }

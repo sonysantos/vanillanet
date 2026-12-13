@@ -756,7 +756,8 @@ on another site through its own server, as it does for a node on the same
 server, and may add the target's servers from the target's signed
 announcement. The server delivers it to the target's site directly, or
 through one linked site that is linked to it; the answer returns the same
-way. Each forwarded message names the origin site and node and carries a
+way, because the target's site remembers for a short time which site the
+origin node signaled from. Each forwarded message names the origin site and node and carries a
 hop count, and messages are never forwarded more than two hops. Nodes
 still authenticate each other end to end with `HELLO` (Section 11), bound
 to the encrypted channel, so a site that alters or invents signals can
@@ -1284,7 +1285,7 @@ Implement Section 9.8 in steps:
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
 
-The first three steps are implemented. A simulation of random meshes with
+The first four steps are implemented. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
 

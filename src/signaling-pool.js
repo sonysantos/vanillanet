@@ -40,9 +40,12 @@ export class SignalingPool extends EventTarget {
     maxActive = 3,
     autoReconnect = true,
     createClient = (options) => new SignalingClient(options),
+    // Servers named in a node's signed announcement, if this node knows it.
+    serverHintsFor = () => [],
   }) {
     super();
     this.identity = identity;
+    this.serverHintsFor = serverHintsFor;
     this.maxActive = maxActive;
     this.autoReconnect = autoReconnect;
     this.createClient = createClient;
@@ -135,10 +138,18 @@ export class SignalingPool extends EventTarget {
   }
 
   // Selects the server for a new negotiation. Every signal of that negotiation
-  // must then pass the returned URL to sendSignal().
+  // must then pass the returned URL to sendSignal(). A node on no connected
+  // server is reached through federation, from a server its announcement
+  // names if this node is connected to one, or else from any server.
   routeFor(nodeId) {
-    const urls = this.#connected().filter(({ client }) => client.nodes.has(nodeId)).map(({ url }) => url);
-    if (urls.length === 0) throw new Error('The node is not available on any connected signaling server.');
+    const connected = this.#connected();
+    let urls = connected.filter(({ client }) => client.nodes.has(nodeId)).map(({ url }) => url);
+    if (urls.length === 0) {
+      const hints = new Set(this.serverHintsFor(nodeId));
+      const named = connected.filter(({ client }) => hints.has(client.serverId));
+      urls = (named.length ? named : connected).map(({ url }) => url);
+    }
+    if (urls.length === 0) throw new Error('No signaling server is connected.');
     // Alternate between servers, so one that falsely lists a node cannot
     // capture every attempt to reach it.
     const url = urls[(urls.indexOf(this.#lastRoutes.get(nodeId)) + 1) % urls.length];
@@ -150,7 +161,8 @@ export class SignalingPool extends EventTarget {
   sendSignal(nodeId, kind, data, via) {
     const entry = this.#entries.get(via);
     if (entry?.status !== 'connected') throw new Error('The signaling server for this negotiation is not connected.');
-    entry.client.sendSignal(nodeId, kind, data);
+    const hints = entry.client.nodes.has(nodeId) ? [] : this.serverHintsFor(nodeId).filter((id) => id !== entry.client.serverId);
+    entry.client.sendSignal(nodeId, kind, data, hints);
   }
 
   #connected() {

@@ -154,8 +154,7 @@ test('routes a negotiation through one server and tags incoming signals', async 
   assert.equal(pool.routeFor(node('1')), A);
   pool.sendSignal(node('1'), 'ice', {}, B);
   assert.equal(clients[0].sent.length, 0);
-  assert.deepEqual(clients[1].sent, [[node('1'), 'ice', {}]]);
-  assert.throws(() => pool.routeFor(node('9')), /not available/u);
+  assert.deepEqual(clients[1].sent, [[node('1'), 'ice', {}, []]]);
 
   let signal;
   pool.addEventListener('signal', (event) => { signal = event.detail; });
@@ -340,6 +339,23 @@ test('gives the node announcement to the connected servers it lists, also later'
   assert.deepEqual(clients[2].announced, [announcement]);
   pool.stop();
 }));
+
+test('reaches a node on no connected server through federation, with server hints', async () => {
+  const hints = { [node('9')]: ['id-b', 'id-x'] };
+  const { pool, clients } = createPool([A, B], { serverHintsFor: (nodeId) => hints[nodeId] ?? [] });
+  pool.start();
+  clients[0].accept('id-a');
+  clients[1].accept('id-b');
+  await flush();
+  // A server named in the node's announcement comes first.
+  assert.equal(pool.routeFor(node('9')), B);
+  pool.sendSignal(node('9'), 'offer', {}, B);
+  assert.deepEqual(clients[1].sent, [[node('9'), 'offer', {}, ['id-x']]]);
+  // Without hints, any connected server forwards it.
+  assert.ok([A, B].includes(pool.routeFor(node('8'))));
+  pool.stop();
+  assert.throws(() => pool.routeFor(node('8')), /No signaling server/u);
+});
 
 test('promoting a discovered server makes it a regular one', async () => {
   const { pool, clients, urls } = createPool([owned(A), discovered(B)]);

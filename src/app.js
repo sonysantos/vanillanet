@@ -1175,6 +1175,7 @@ function startNetworkNow() {
     servers: networkSettings.servers,
     maxActive: networkSettings.maxServers,
     autoReconnect: networkSettings.autoConnect,
+    serverHintsFor: (nodeId) => nodeDirectory?.get(nodeId)?.payload.server_ids ?? [],
   });
   peerConnections = new PeerConnections({
     nodeId: identity.nodeId,

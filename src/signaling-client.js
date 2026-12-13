@@ -105,8 +105,10 @@ export class SignalingClient extends EventTarget {
     });
   }
 
-  sendSignal(targetNodeId, kind, data) {
-    const message = signalingEnvelope('SIGNAL', { target_node_id: targetNodeId, kind, data });
+  sendSignal(targetNodeId, kind, data, targetServerIds = []) {
+    const payload = { target_node_id: targetNodeId, kind, data };
+    if (targetServerIds.length) payload.target_server_ids = targetServerIds.slice(0, 8);
+    const message = signalingEnvelope('SIGNAL', payload);
     validateSignalingPayload(message, true);
     if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) {
       throw new Error('Signaling connection is not authenticated.');

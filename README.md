@@ -159,8 +159,10 @@ at `/federation` with up to 256 random sites of its list
 (`VANILLA_FEDERATION_MAX_LINKS` can lower this), proves its key to them,
 and tells them which sites it is linked to. Each node gives its signed
 announcement to its servers, and each site tells its linked sites which
-nodes are present on it. Forwarding signaling through these links and
-suggesting neighbors by affinity are not implemented yet.
+nodes are present on it. A node can reach a node of another site through
+its own server, which forwards the signaling to that site directly or
+through one linked site. Suggesting neighbors by affinity is not
+implemented yet.
 
 A node reads the list of its own site and learns other sites from its
 neighbors; the **Vanilla sites** panel lists them. It connects to the

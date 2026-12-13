@@ -345,3 +345,114 @@ test('presence ends when the node announcement expires', async () => {
   assert.deepEqual(b.federation.presentOn(node.id), []);
   assert.deepEqual(b.federation.directory(), []);
 });
+
+function nextSignal(client) {
+  return new Promise((resolve) => client.addEventListener('signal', (event) => resolve(event.detail), { once: true }));
+}
+
+const offer = { type: 'offer', sdp: 'v=0 test offer' };
+const answer = { type: 'answer', sdp: 'v=0 test answer' };
+
+test('a signal reaches a node on a linked site, and the answer returns', async () => {
+  const { a, b } = await linkedPair();
+  const x = await connectNode(a);
+  const y = await connectNode(b);
+  y.client.announce(y.announcement);
+  await waitFor(() => a.federation.presentOn(y.id).length === 1, 'presence of Y');
+  const received = nextSignal(y.client);
+  x.client.sendSignal(y.id, 'offer', offer);
+  assert.deepEqual(await received, { from_node_id: x.id, kind: 'offer', data: offer });
+  // B remembers where X signaled from, although X never announced itself.
+  const replied = nextSignal(x.client);
+  y.client.sendSignal(x.id, 'answer', answer);
+  assert.deepEqual(await replied, { from_node_id: y.id, kind: 'answer', data: answer });
+});
+
+test('a signal reaches a site two links away through a site linked to it', async () => {
+  const a = await startSite();
+  const b = await startSite();
+  const c = await startSite();
+  await register(a, b);
+  await register(b, c);
+  for (const site of [a, b, c]) site.federation.start();
+  await waitFor(() => linked(a, b) && linked(b, c) && a.federation.nextHop(c.id) === b.id, 'links and routes');
+  assert.equal(linked(a, c), false);
+  const x = await connectNode(a);
+  const y = await connectNode(c);
+  // A does not know Y; X names Y's server, as found in Y's announcement.
+  const received = nextSignal(y.client);
+  x.client.sendSignal(y.id, 'offer', offer, [c.id]);
+  assert.deepEqual(await received, { from_node_id: x.id, kind: 'offer', data: offer });
+  const replied = nextSignal(x.client);
+  y.client.sendSignal(x.id, 'answer', answer);
+  assert.deepEqual(await replied, { from_node_id: y.id, kind: 'answer', data: answer });
+});
+
+test('a node learns when its signal cannot be delivered on another site', async () => {
+  const { a, b } = await linkedPair();
+  const x = await connectNode(a);
+  const absent = `sha256:${'5'.repeat(64)}`;
+  const unavailable = new Promise((resolve) => x.client.addEventListener('unavailable', (event) => resolve(event.detail), { once: true }));
+  x.client.sendSignal(absent, 'offer', offer, [b.id]);
+  assert.equal(await unavailable, absent);
+  // Without any route, the node's own server answers at once.
+  const nowhere = new Promise((resolve) => x.client.addEventListener('unavailable', (event) => resolve(event.detail), { once: true }));
+  x.client.sendSignal(absent, 'offer', offer, [`sha256:${'6'.repeat(64)}`]);
+  assert.equal(await nowhere, absent);
+});
+
+test('a linked site cannot forward signals in the name of another site, nor invalid ones', async () => {
+  const a = await startSite();
+  const b = await startSite();
+  await register(a, b);
+  const link = openLink(b);
+  await link.open;
+  link.socket.send(federationMessage('LINK_INIT', {
+    announcement: (await (await fetch(`http://127.0.0.1:${a.port}/.well-known/vanilla-server.json`)).json()),
+    client_nonce: encodeBase64Url(new Uint8Array(32)),
+  }));
+  await waitFor(() => link.messages.length === 1, 'the challenge');
+  link.socket.send(federationMessage('LINK_RESPONSE', {
+    envelope: await signEnvelope(a.identity, {
+      protocol: 'vanilla', version: 1, type: 'LINK_AUTH',
+      payload: { server_id: a.id, peer_server_id: b.id, nonce: link.messages[0].payload.envelope.payload.nonce },
+    }),
+  }));
+  await waitFor(() => linked(b, a), 'the hand-made link');
+  const y = await connectNode(b);
+  const forward = (fields) => federationMessage('FORWARD', {
+    from_server_id: a.id, from_node_id: `sha256:${'1'.repeat(64)}`, target_server_id: b.id, target_node_id: y.id,
+    kind: 'offer', data: offer, hops: 0, ...fields,
+  });
+  const received = nextSignal(y.client);
+  link.socket.send(forward({}));
+  assert.equal((await received).from_node_id, `sha256:${'1'.repeat(64)}`);
+  // As the first link of a route, the sender must be the origin site.
+  link.socket.send(forward({ from_server_id: `sha256:${'7'.repeat(64)}`, hops: 1 }));
+  assert.equal((await link.closed).code, LINK_CLOSE.invalid);
+});
+
+test('a forwarded signal must be a valid signal', async () => {
+  const a = await startSite();
+  const b = await startSite();
+  await register(a, b);
+  const link = openLink(b);
+  await link.open;
+  link.socket.send(federationMessage('LINK_INIT', {
+    announcement: (await (await fetch(`http://127.0.0.1:${a.port}/.well-known/vanilla-server.json`)).json()),
+    client_nonce: encodeBase64Url(new Uint8Array(32)),
+  }));
+  await waitFor(() => link.messages.length === 1, 'the challenge');
+  link.socket.send(federationMessage('LINK_RESPONSE', {
+    envelope: await signEnvelope(a.identity, {
+      protocol: 'vanilla', version: 1, type: 'LINK_AUTH',
+      payload: { server_id: a.id, peer_server_id: b.id, nonce: link.messages[0].payload.envelope.payload.nonce },
+    }),
+  }));
+  await waitFor(() => linked(b, a), 'the hand-made link');
+  link.socket.send(federationMessage('FORWARD', {
+    from_server_id: a.id, from_node_id: `sha256:${'1'.repeat(64)}`, target_server_id: b.id, target_node_id: `sha256:${'2'.repeat(64)}`,
+    kind: 'offer', data: { type: 'answer', sdp: 'mismatched' }, hops: 0,
+  }));
+  assert.equal((await link.closed).code, LINK_CLOSE.invalid);
+});

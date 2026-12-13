@@ -5,6 +5,7 @@ export const MAX_SIGNALING_MESSAGE_BYTES = 64 * 1024;
 export const MAX_SDP_BYTES = 48 * 1024;
 export const MAX_ICE_CANDIDATE_BYTES = 4 * 1024;
 export const MAX_SOCKET_BUFFERED_BYTES = 256 * 1024;
+export const MAX_TARGET_SERVERS = 8;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -196,9 +197,17 @@ export function validateSignalingPayload(message, authenticated = false, limits 
   if (!authenticated) throw new TypeError('Authenticate before sending signaling messages.');
 
   if (type === 'SIGNAL') {
-    exactKeys(payload, ['target_node_id', 'kind', 'data'], 'SIGNAL payload');
+    // A node may add the servers named in the target's signed announcement,
+    // so that its server can forward the signal to another site.
+    const keys = ['target_node_id', 'kind', 'data'];
+    if (Object.hasOwn(payload ?? {}, 'target_server_ids')) keys.push('target_server_ids');
+    exactKeys(payload, keys, 'SIGNAL payload');
     if (!nodeIdPattern.test(payload.target_node_id) || !['offer', 'answer', 'ice'].includes(payload.kind)) {
       throw new TypeError('SIGNAL target or kind is invalid.');
+    }
+    if (Object.hasOwn(payload, 'target_server_ids') && (!Array.isArray(payload.target_server_ids) ||
+      payload.target_server_ids.length > MAX_TARGET_SERVERS || !payload.target_server_ids.every((id) => typeof id === 'string' && nodeIdPattern.test(id)))) {
+      throw new TypeError('SIGNAL target servers are invalid.');
     }
     if (payload.kind === 'offer' || payload.kind === 'answer') {
       exactKeys(payload.data, ['type', 'sdp'], 'SDP description');
