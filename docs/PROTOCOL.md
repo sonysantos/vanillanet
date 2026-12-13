@@ -340,7 +340,7 @@ gossip: the author sends `hop_count` 1, and each node that receives a
 record for the first time, or by a shorter path, forwards it with `hop_count + 1` to its other neighbors, up to 5. A
 node answers a request for another author's record at `hop_count` 5 so that
 it is not forwarded again. Each node decides by its own policy what to
-store, offer, and forward (`PROJECT.md`, sections 5 and 12), so two nodes
+store, offer, and forward (`PROJECT.md`, sections 6 and 12), so two nodes
 may hold different sets of records.
 
 **Search.** `search_id` is a lowercase UUIDv4, new for each ring of a
@@ -352,8 +352,10 @@ of that author's newest posts that it would offer; with `before`, a time
 in the format of `created_at`, only those created earlier. The searching node
 drops results that do not fit its search. `query` must already be normalized: at most 64 UTF-16 code units
 and 8 terms separated by single spaces, after NFKC normalization, lower
-case, removal of format characters (Unicode category Cf), and collapsed
-spacing, as for blocked words; a message whose query changes under that
+case, removal of the combining marks of Latin-script letters (NFD, drop
+the marks that follow a Latin letter, then NFC), `ø`, `ł`, and `đ` read
+as `o`, `l`, and `d`, removal of format characters (Unicode category
+Cf), and collapsed spacing, as for blocked words; a message whose query changes under that
 normalization is invalid. A post matches when its text contains every
 term. A node handles a `search_id` once: it answers the sender with up to
 10 of its newest matching posts that it would offer in its catalog, and

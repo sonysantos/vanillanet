@@ -16,7 +16,8 @@ local machine:
   interaction events, conversations, encrypted backups, server keys, and
   the fixed examples in `docs/protocol-vectors.json`.
 - **Node logic:** storage, retention, moderation, interests and affinity,
-  the peer protocol, and WebRTC negotiation against a fake
+  conversations, notifications, local search and the routing of searches
+  between nodes, the peer protocol, and WebRTC negotiation against a fake
   `RTCPeerConnection`, including both nodes starting a connection at once.
 - **Signaling:** the signaling server and client over real WebSockets on
   `127.0.0.1`, authentication, limits, and the pool of up to several

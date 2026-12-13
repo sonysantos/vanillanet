@@ -61,9 +61,8 @@ protocol, or sophisticated consensus mechanisms.
     creation date, signature, and reference to its text content.
 -   The initial maximum post length is 255 Unicode code points in UTF-8
     text. Count Unicode code points correctly; JavaScript UTF-16
-    `String.length` is not a correct general-purpose count. Confirm the
-    exact character-counting and normalization rules before stabilizing
-    the protocol.
+    `String.length` is not a correct general-purpose count. The
+    normalization and counting rules are fixed in Section 19.1.
 -   Text content has an identity (`content_id`) separate from each
     publication's identity (`post_id`). Identical text may be published
     more than once.
@@ -203,12 +202,10 @@ A content hash proves that retrieved bytes match the identifier; it does
 not prove who published the text or when. Authorship and publication
 integrity must be established through the signed post record.
 
-An IPFS-style CIDv1 using the `raw` codec and SHA-256 multihash has been
-discussed as a possible `content_id` format. This is a proposal, not an
-approved protocol decision. If adopted, the project must specify the
-exact bytes being hashed, including UTF-8 encoding and text
-normalization. A raw-block CID must not be described as interchangeable
-with every UnixFS file CID.
+`content_id` is an IPFS-style CIDv1 using the `raw` codec and SHA-256
+multihash, computed over the normalized UTF-8 text bytes (Section 19.1).
+A raw-block CID must not be described as interchangeable with every
+UnixFS file CID.
 
 Local storage should avoid storing identical text payloads more than
 once when practical, while retaining separate publication records for
@@ -362,8 +359,8 @@ from a blocked author: it does not store, show, or relay the post. A new
 block also deletes matching posts already stored, including related
 posts, after the owner confirms. The node's own posts are exempt.
 Unblocking does not restore posts; another node may send them again on a
-later connection. Words match whole words, ignoring letter case and
-invisible characters but not accents. A node blocks up to 100 words or
+later connection. Words match whole words after the normalization
+described above. A node blocks up to 100 words or
 phrases of 64 characters and 500 authors. Post catalogs carry only IDs,
 so blocks are checked after the text arrives. Signed events from blocked
 authors still spread but do not count in the local totals.
@@ -374,7 +371,7 @@ relayed them, and only after the signature is verified. Excess posts are
 skipped without being remembered, so another node may offer them later.
 The node's own posts and a post opened by its link are exempt. The
 interface shows how many posts were skipped. Blocks are
-local settings, excluded from backups.
+kept in the owner's encrypted backups (Section 6.3).
 
 ## 8. Topology and neighbors
 
@@ -443,7 +440,7 @@ The first version may combine bootstrap and signaling on the same
 volunteer server. Do not assume STUN/TURN is the same function or that
 the signaling server knows the final data path.
 
-### 9.2.1 Initial signaling service
+#### 9.2.1 Initial signaling service
 
 The first signaling service is a small, independent Node.js process. It
 keeps only active WebSocket presence in memory and forwards negotiation
@@ -994,7 +991,7 @@ original author's public key and are verified before storage or relay.
 History responses use the maximum hop count and are not gossiped again;
 catalog exchange remains the recovery path for requested history.
 All older peer clients must be upgraded before they can connect to
-version-3 clients. Signaling messages and signed post/event envelopes
+version-4 clients. Signaling messages and signed post/event envelopes
 remain at their separately defined protocol versions.
 
 ### 11.3 Initial signaling recipient authentication
@@ -1154,7 +1151,7 @@ most 10 posts, the newest that match, and forwards at most 50 posts per
 node on the path cannot alter or invent posts, though it can withhold
 them. The searching node applies its own moderation (blocked words and
 authors, Section 12) before showing a result, and keeps accepted posts as
-temporary received posts (Section 6.2). A post the node deleted before is
+temporary received posts (Section 6.1). A post the node deleted before is
 accepted again, because its owner searched for it.
 
 **Privacy.** A query reveals its terms to every node it reaches, and its
@@ -1182,8 +1179,8 @@ The local application exposes node preferences in a collapsible sidebar
 beside the post feed. Its bounded controls use these initial UI ranges:
 maximum connections 1--50; affinity share 0--100 percent, with
 exploration as the complementary share; temporary storage 0--100 MB;
-minimum flags 0--1000; moderation ratios 0--5; and retention weights
-0--100 percent per factor. These bounds are local interface limits, not
+minimum flags 0--1000; moderation ratios 0--5; retention weights
+0--100 percent per factor; and search distance 1--6 hops. These bounds are local interface limits, not
 protocol constraints. Settings are stored in IndexedDB and are not
 included in encrypted backups. Phase 4 enforces the configured
 connection limit, and Phase 6 uses the affinity share to choose
@@ -1586,6 +1583,7 @@ initial defaults are:
 -   `minimumFlags`: 100.
 -   `reduceRatio`: 1.1.
 -   `suppressRatio`: 2.0.
+-   `searchHops`: 3 (range 1--6; the protocol ceiling is 6).
 -   Local gossip and request rates, subject to hard protocol safety
     limits.
 
@@ -1607,7 +1605,8 @@ and cannot be relaxed by an individual node.
     real-network testing. Node settings may impose stricter limits but
     cannot disable protocol safety limits.
 -   Bootstrap/signaling server deployment, discovery, abuse handling,
-    and operational guidance.
+    and operational guidance. A first guide is `docs/DEPLOYMENT.md`; it
+    has not been tried on real servers yet.
 -   TURN availability, volunteer operation, and relay costs. The client
     must support optional TURN configuration but must not depend on one
     central provider.

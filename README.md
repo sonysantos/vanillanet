@@ -16,16 +16,16 @@ control its content.
 See it running at [https://vanill.app/](https://vanill.app/), the first
 Vanilla site.
 
-> **Project status:** Early-stage / experimental. The local browser
-> application can create a node identity, store signed posts in
-> IndexedDB, export/import encrypted local backups, authenticate to a
-> signaling server, and establish a WebRTC DataChannel with another
-> browser. Connected nodes exchange missing post history and signed
-> like/share/flag events directly over that channel. Replies are first-class
-> signed posts. Multi-peer connections, catalog-based replication, bounded
-> gossip, interest-based neighbor selection, local moderation, and
-> automatic cleanup of temporary posts are implemented. Robustness work
-> (limits, browser tests, and protocol documentation) is in progress.
+> **Project status:** Early-stage / experimental. The browser app creates
+> a node identity, stores signed posts in IndexedDB, and exchanges posts,
+> replies, and signed like/share/flag events directly with other browsers
+> over WebRTC. Multi-peer connections, catalog-based replication, bounded
+> gossip, interest-based neighbor selection, local moderation, cleanup of
+> temporary posts, encrypted backups, notifications, and search across
+> nodes are implemented. Vanilla sites serve the app, keep a list of one
+> another, and federate so that nodes of every site form one network.
+> Nothing has been tried yet on real networks or real servers; see
+> [docs/TESTING.md](docs/TESTING.md).
 
 ## Vanilla is a proof of concept
 
@@ -67,7 +67,7 @@ after connection and history sync complete. Replies, likes, shares, and flags
 are signed and sent peer to peer. Click an active Like or Flag again to
 remove it. Share copies the post link and records that action in the
 share count. The connection settings are saved per
-browser; use the connection panel to pause automatic connection or
+browser; use the Network panel to pause automatic connection or
 configure another signaling server.
 
 The signaling process binds to `127.0.0.1` by default. For remote use,
@@ -96,7 +96,7 @@ active-node count, and outbound buffer ceiling. The protocol safety
 ceilings documented in `PROJECT.md` cannot be raised.
 
 The app uses no public STUN/TURN provider by default. Supply a JSON array
-of `RTCIceServer` entries in the connection panel when needed. TURN is a
+of `RTCIceServer` entries in the Network panel when needed. TURN is a
 relay fallback and may expose traffic metadata to its operator.
 
 The identity and posts remain in each browser's IndexedDB. Signed posts
@@ -147,7 +147,8 @@ deployment: the service, a TLS proxy, joining the network, settings, and
 an optional TURN server. Each site keeps its own browser data, so a node on one site
 is a different node from one on another site.
 
-The footer links to `/register`, where anyone can register another site.
+The footer and the **About Vanilla** section of the sidebar link to
+`/register`, where anyone can register another site.
 The server fetches that site's announcement and approves it when its
 signature is valid and it names that same address; it then keeps the
 site in `server/.data/sites.json` (or `VANILLA_SITES_FILE`). It contacts
@@ -237,11 +238,13 @@ received from peers to find alternative nodes and servers.
 A Vanilla node represents an independent presence in the network, not
 necessarily a real-world person.
 
-Each node is intended to have: - A unique identifier derived from its
-public key. - Its own cryptographic identity and signing keys. - Its own
-posts and interaction history. - Up to ten publicly shared interest
-keywords or phrases. - Local filters, moderation settings, and storage
-limits.
+Each node has:
+
+-   A unique identifier derived from its public key.
+-   Its own cryptographic identity and signing keys.
+-   Its own posts and interaction history.
+-   Up to ten publicly shared interest keywords or phrases.
+-   Local filters, moderation settings, and storage limits.
 
 No real name, email address, phone number, or other civil identity is
 required.
@@ -254,17 +257,20 @@ identities.
 
 The initial scope is deliberately text-only.
 
-Posts can receive: - **Likes** --- positive reactions. - **Flags** ---
-reports that a post is considered inappropriate. - **Replies** ---
-responses that are themselves posts.
+Posts can receive:
 
-Likes, flags, and replies are represented as individual events rather
+-   **Likes:** positive reactions.
+-   **Shares:** copies of the post's link.
+-   **Flags:** reports that a post is considered inappropriate.
+-   **Replies:** responses that are themselves posts.
+
+Likes, shares, flags, and replies are represented as individual events rather
 than authoritative global counters. Nodes exchange and deduplicate these
 events, then calculate approximate counts locally. Counts may differ
 temporarily because the network uses eventual consistency.
 
-Events and posts are intended to be cryptographically signed so that
-nodes can verify their origin and integrity. Signatures do not prove
+Events and posts are cryptographically signed so that nodes can verify
+their origin and integrity. Signatures do not prove
 that an identity represents one unique person: users may create multiple
 pseudonymous identities.
 
@@ -272,7 +278,7 @@ pseudonymous identities.
 
 Each node stores its data in the browser, using IndexedDB.
 
-The planned retention model distinguishes three kinds of posts:
+The retention model distinguishes three kinds of posts:
 
 1.  **Own posts:** created by the local node and kept persistently.
 2.  **Related posts:** posts the local node has liked or replied to;
@@ -280,11 +286,11 @@ The planned retention model distinguishes three kinds of posts:
 3.  **Other received posts:** temporary content subject to a
     configurable storage limit and automatic cleanup.
 
-Temporary content is prioritized using factors such as age, likes,
-replies, and flags. The exact scoring formula remains an implementation
-decision.
+Temporary content is prioritized by age, likes and shares, replies, and
+flags, with weights that each owner sets in Node settings (see
+`PROJECT.md`, Section 6.2).
 
-Users should be able to export and import a local copy of their data.
+Users can export and import an encrypted copy of their data.
 Browser storage can still be cleared by the user or browser, so exports
 and backups remain important.
 
@@ -389,9 +395,9 @@ The current architectural direction includes:
     needed.
 -   Cryptographic signatures for posts, events, and announcements.
 
-Specific libraries, cryptographic algorithms, wire formats, and
-implementation details will be selected and documented as development
-progresses.
+The libraries, cryptographic algorithms, and wire formats chosen so far
+are recorded in `PROJECT.md` (Section 19.1) and
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Pages
 
@@ -444,22 +450,30 @@ The initial implementation is expected to proceed incrementally:
     one network.
 10. Search of post texts on the node and, hop by hop, on other nodes.
 
-The first milestone is a small working network, not a production-scale
-social platform.
+All ten steps have a first implementation. The first milestone is a
+small working network, not a production-scale social platform, and what
+has not been tested yet is listed in [docs/TESTING.md](docs/TESTING.md).
 
 ## Contributing
 
 Vanilla is intended to be an open project that can be maintained,
 extended, and forked by volunteers.
 
-Contributions may include: - Client and server implementation. -
-Protocol design and documentation. - Security and privacy reviews. -
-Browser compatibility testing. - Usability improvements. - Independent
-bootstrap/signaling server operation.
+Contributions may include:
+
+-   Client and server implementation.
+-   Protocol design and documentation.
+-   Security and privacy reviews.
+-   Browser compatibility testing.
+-   Usability improvements.
+-   Independent bootstrap/signaling server operation.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and
+[PHILOSOPHY.md](PHILOSOPHY.md).
 
 Please read [`PROJECT.md`](PROJECT.md) for the current requirements and
 architectural specification, and [`AGENTS.md`](AGENTS.md) for
-repository-specific instructions for coding agents, when available.
+repository-specific instructions for coding agents.
 
 Before making a substantial architectural change, discuss the proposal
 and its trade-offs in an issue or design discussion. Keep
