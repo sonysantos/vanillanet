@@ -84,8 +84,27 @@ function node(browser) {
       document.querySelector('#post-form').requestSubmit();
       return true;
     })()`),
+    // An empty feed shows the first 10 posts that arrive; with 10 of its own,
+    // the feed holds posts from others.
+    async fillFeed() {
+      for (let index = 1; index <= 10; index += 1) {
+        await this.publish(`${browser.name} note ${index}`);
+        await this.waitForPost(`${browser.name} note ${index}`);
+      }
+    },
+    // How many posts wait behind the feed's new posts button.
+    waitingPosts: () => browser.evaluate(`(() => {
+      const button = document.querySelector('#new-posts');
+      return button.hidden ? 0 : Number(button.textContent.match(/\\d+/u)[0]);
+    })()`),
+    // Posts that arrive on a feed already showing others wait behind the new
+    // posts button, which a reader would press.
     async waitForPost(text, timeoutMs) {
-      await waitFor(async () => (await this.posts()).includes(text), `${browser.name} to receive "${text}"`, timeoutMs);
+      await waitFor(async () => {
+        if ((await this.posts()).includes(text)) return true;
+        await this.evaluate("(() => { document.querySelector('#new-posts:not([hidden])')?.click(); return true; })()");
+        return false;
+      }, `${browser.name} to receive "${text}"`, timeoutMs);
     },
     async waitForPeers(count, timeoutMs) {
       await waitFor(async () => (await this.connected()) >= count, `${browser.name} to connect to ${count} peers`, timeoutMs);
@@ -193,6 +212,25 @@ try {
     await Promise.all([b.waitForPost('Hello from A'), c.waitForPost('Hello from A')]);
   });
 
+  await scenario('the feed holds posts from other nodes until the reader asks for them', async () => {
+    const [a, b] = [await start('chromium', 'A7'), await start('chromium', 'B7')];
+    await a.waitForPeers(1);
+    for (let index = 1; index <= 12; index += 1) {
+      await b.publish(`B post ${index}`);
+      await b.waitForPost(`B post ${index}`);
+    }
+    // An empty feed shows the first 10 posts that arrive; the rest wait.
+    await waitFor(async () => (await a.waitingPosts()) === 2, 'two posts waiting behind the button');
+    if ((await a.posts()).length !== 10) throw new Error(`The feed shows ${(await a.posts()).length} posts, not 10.`);
+    // A post of one's own still shows at once.
+    await a.publish('Written by A');
+    await waitFor(async () => (await a.posts()).includes('Written by A'), 'A to see its own post');
+    if ((await a.posts()).length !== 11 || (await a.waitingPosts()) !== 2) throw new Error('Publishing changed the waiting posts.');
+    await a.evaluate("(() => { document.querySelector('#new-posts').click(); return true; })()");
+    await waitFor(async () => (await a.posts()).length === 13, 'every post after the button');
+    if ((await a.waitingPosts()) !== 0) throw new Error('The new posts button stayed.');
+  });
+
   await scenario('a node that was away receives what it missed', async () => {
     const a = await start('chromium', 'A2');
     let b = await start('chromium', 'B2');
@@ -264,6 +302,9 @@ try {
       return true;
     })()`);
     await setNodeSetting(b, 'temporary-storage-limit', 0);
+    // B's feed already shows 10 posts, so posts of C wait behind the new
+    // posts button there instead of being shown, which would keep them stored.
+    await b.fillFeed();
     // A searches 1 hop away at first, and goes further by hand.
     await setNodeSetting(a, 'search-hops', 1);
     await c.publish('Lighthouse keeper diary');
@@ -279,7 +320,7 @@ try {
     await waitFor(() => b.connectedTo(cId), 'B to connect to C');
     // B receives C's post and then deletes it, as its limit is 0 MB.
     await sleep(4_000);
-    if ((await b.posts()).includes('Lighthouse keeper diary')) throw new Error('B kept the post of C.');
+    if ((await b.posts()).includes('Lighthouse keeper diary') || await b.waitingPosts()) throw new Error('B kept the post of C.');
     await connect(a, bId);
     await waitFor(() => a.connectedTo(bId), 'A to connect to B');
     await a.evaluate(`(() => {
@@ -306,24 +347,28 @@ try {
   await scenario('a post link finds the post two hops away', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
     const [b, c] = [await start('chromium', 'B5'), await start('chromium', 'C5')];
-    await c.publish('Tide tables for the harbour');
-    await c.waitForPost('Tide tables for the harbour');
-    const postPath = await c.evaluate("document.querySelector('#post-list a[href^=\"/posts/\"]').getAttribute('href')");
-    const a = await start('chromium', 'A5', 'A5', `${page}${postPath}`);
-    const [bId, cId] = [await b.nodeId(), await c.nodeId()];
-    for (const browser of [a, b, c]) {
-      await browser.evaluate(`(() => {
-        window.confirm = () => true;
-        document.querySelector('#auto-connect').checked = false;
-        document.querySelector('#signaling-form').requestSubmit();
-        return true;
-      })()`);
-    }
+    const stopConnecting = (browser) => browser.evaluate(`(() => {
+      window.confirm = () => true;
+      document.querySelector('#auto-connect').checked = false;
+      document.querySelector('#signaling-form').requestSubmit();
+      return true;
+    })()`);
+    for (const browser of [b, c]) await stopConnecting(browser);
     await b.evaluate(`(() => {
       document.querySelector('#temporary-storage-limit').value = '0';
       document.querySelector('#save-node-settings').click();
       return true;
     })()`);
+    // B's feed already shows 10 posts, so posts of C wait behind the new
+    // posts button there instead of being shown, which would keep them stored. C
+    // publishes once automatic connection is off, so B cannot get it before.
+    await b.fillFeed();
+    await c.publish('Tide tables for the harbour');
+    await c.waitForPost('Tide tables for the harbour');
+    const postPath = await c.evaluate("document.querySelector('#post-list a[href^=\"/posts/\"]').getAttribute('href')");
+    const a = await start('chromium', 'A5', 'A5', `${page}${postPath}`);
+    await stopConnecting(a);
+    const [bId, cId] = [await b.nodeId(), await c.nodeId()];
     const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
       const item = [...document.querySelectorAll('#available-nodes li')].find((entry) => entry.querySelector('code')?.title === ${JSON.stringify(nodeId)});
       const button = item?.querySelector('button');
@@ -334,7 +379,7 @@ try {
     await connect(b, cId);
     await waitFor(() => b.connectedTo(cId), 'B to connect to C');
     await sleep(4_000);
-    if ((await b.posts()).includes('Tide tables for the harbour')) throw new Error('B kept the post of C.');
+    if ((await b.posts()).includes('Tide tables for the harbour') || await b.waitingPosts()) throw new Error('B kept the post of C.');
     await connect(a, bId);
     await waitFor(() => a.connectedTo(bId), 'A to connect to B');
     // The search runs by itself if A connected in time; otherwise the
@@ -376,6 +421,9 @@ try {
       document.querySelector('#save-node-settings').click();
       return true;
     })()`);
+    // B's feed already shows 10 posts, so posts of C wait behind the new
+    // posts button there instead of being shown, which would keep them stored.
+    await b.fillFeed();
     const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
       const item = [...document.querySelectorAll('#available-nodes li')].find((entry) => entry.querySelector('code')?.title === ${JSON.stringify(nodeId)});
       const button = item?.querySelector('button');
@@ -386,7 +434,9 @@ try {
     await connect(b, cId);
     await waitFor(() => b.connectedTo(cId), 'B to connect to C');
     await sleep(4_000);
-    if ((await b.posts()).some((text) => text.startsWith('Orchard') || text.startsWith('Notes'))) throw new Error('B kept the posts of C.');
+    if ((await b.posts()).some((text) => text.startsWith('Orchard') || text.startsWith('Notes')) || await b.waitingPosts()) {
+      throw new Error('B kept the posts of C.');
+    }
     await connect(a, bId);
     await waitFor(() => a.connectedTo(bId), 'A to connect to B');
     await waitFor(async () => {

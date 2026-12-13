@@ -122,6 +122,8 @@ textarea::placeholder { color: #a1a398; }
 .empty-state { display: flex; min-height: 105px; align-items: center; gap: 13px; padding: 18px; border: 1px dashed #d4d7ca; border-radius: 10px; color: #777b70; }
 .empty-state p { margin: 0; font-size: 12px; }
 .empty-mark { color: #90a083; font-size: 22px; }
+.new-posts { position: sticky; z-index: 20; top: 12px; display: flex; justify-content: center; height: 0; overflow: visible; }
+.new-posts-button { box-shadow: 0 4px 14px rgba(30, 35, 27, .18); }
 .post-list { display: grid; gap: 11px; margin: 15px 0 0; padding: 0; list-style: none; }
 .post-card { padding: 17px 19px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .post + .post { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }

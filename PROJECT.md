@@ -254,7 +254,18 @@ in the browser's local database.
 
 The temporary storage limit must not delete own or related posts. The
 project must document that these classes may consume space beyond the
-temporary limit.
+temporary limit. Posts on screen are also kept while they are shown: the
+main feed, the post and replies of a post page, and results of the
+current search.
+
+**The main feed does not move under the reader.** Posts from other nodes
+that arrive after the feed was shown are not inserted; a button held at
+the top of the screen counts them ("Show 3 new posts") and shows them
+when pressed, back at the top of the feed. Own posts and replies,
+updated counts, and posts removed by moderation show at once. An empty
+feed fills with the first 10 posts that arrive, newest first, and only
+then holds the rest. Other pages, such as search results and a
+node's posts, update as posts arrive.
 
 ### 5.2 Temporary content garbage collection
 

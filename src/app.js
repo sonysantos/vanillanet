@@ -140,6 +140,7 @@ const elements = {
   nodeProfile: document.querySelector('#node-profile'),
   emptyPosts: document.querySelector('#empty-posts'),
   postList: document.querySelector('#post-list'),
+  newPosts: document.querySelector('#new-posts'),
   replyContext: document.querySelector('#reply-context'),
   replyTarget: document.querySelector('#reply-target'),
   cancelReply: document.querySelector('#cancel-reply'),
@@ -226,6 +227,15 @@ const isSubpage = routePostId !== null || routeNodeId !== null || routeSearch;
 // Progress of the search for the post of a /posts/{id} page: null when there
 // is nothing to report, 'searching', or 'missing'.
 let postSearch = null;
+// The main feed does not change under the reader: posts from other nodes that
+// arrive after it was shown wait behind the new posts button. Own posts,
+// counters, and removals by moderation still show at once. null until the
+// feed is first shown, or after the reader asks for the new posts.
+let feedShownIds = null;
+// Whether an empty feed is still filling up to FEED_FILL_POSTS posts.
+let feedFilling = false;
+const FEED_FILL_POSTS = 10;
+const isFeed = routePostId === null && routeNodeId === null && !routeSearch;
 // Deeper replies keep the indent of this level.
 const MAX_REPLY_INDENT = 3;
 
@@ -886,6 +896,8 @@ async function planLocalRetention(settings) {
   const keepIds = new Set(routePostId ? postWithReplies(posts, routePostId).map(({ post }) => post.payload.post_id) : []);
   for (const postId of networkSearch?.accepted ?? []) keepIds.add(postId);
   for (const postId of networkSearch?.kept ?? []) keepIds.add(postId);
+  // Posts on the feed are not removed while they are being read.
+  for (const postId of feedShownIds ?? []) keepIds.add(postId);
   if (replyTargetId) keepIds.add(replyTargetId);
   return planRetention({
     posts, contents, events, settings, keepIds, localNodeId: identity.nodeId, blockedAuthors: moderationSettings.blockedAuthors,
@@ -1292,6 +1304,27 @@ async function renderPosts() {
   if (routePostId !== null) visiblePosts = postWithReplies(posts, routePostId).map(({ post }) => post);
   else if (routeNodeId !== null) visiblePosts = posts.filter((post) => post.payload.author === routeNodeId);
   else if (routeSearch) visiblePosts = currentSearchResults(posts, contents);
+  if (isFeed) {
+    feedShownIds ??= new Set(posts.map((post) => post.payload.post_id));
+    for (const post of posts) {
+      if (post.payload.author === identity.nodeId) feedShownIds.add(post.payload.post_id);
+    }
+    const shown = (post) => feedShownIds.has(post.payload.post_id);
+    // An empty feed has nothing being read, so it fills with the newest posts
+    // that arrive, up to 10, before new ones wait behind the button.
+    if (!posts.some(shown)) feedFilling = true;
+    if (feedFilling) {
+      for (const post of posts) {
+        if (posts.filter(shown).length >= FEED_FILL_POSTS) break;
+        feedShownIds.add(post.payload.post_id);
+      }
+      if (posts.filter(shown).length >= FEED_FILL_POSTS) feedFilling = false;
+    }
+    visiblePosts = posts.filter(shown);
+    const waiting = posts.length - visiblePosts.length;
+    elements.newPosts.hidden = waiting === 0;
+    elements.newPosts.textContent = `Show ${waiting} new ${waiting === 1 ? 'post' : 'posts'}`;
+  }
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
   elements.emptyPosts.hidden = visiblePosts.length > 0 || routePostId !== null;
@@ -1680,6 +1713,13 @@ async function finishSearchRing(session) {
   session.state = 'done';
   renderNetworkSearch();
 }
+
+elements.newPosts.addEventListener('click', async () => {
+  feedShownIds = null;
+  feedFilling = false;
+  await renderPosts();
+  elements.postsPanel.scrollIntoView({ block: 'start' });
+});
 
 // The next page of a node's posts: those created before the oldest one
 // stored here.
@@ -2174,6 +2214,8 @@ elements.importForm.addEventListener('submit', async (event) => {
     await deleteBlockedPosts();
     showNode();
     showNodeRoute();
+    feedShownIds = null;
+    feedFilling = false;
     await renderPosts();
     scheduleRetention();
     report('Backup restored for this node.');
