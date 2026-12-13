@@ -13,6 +13,9 @@ posts and interaction events. Volunteer-operated bootstrap and signaling
 servers help nodes find each other, but they do not own the network or
 control its content.
 
+See it running at [https://vanill.app/](https://vanill.app/), the first
+Vanilla site.
+
 > **Project status:** Early-stage / experimental. The local browser
 > application can create a node identity, store signed posts in
 > IndexedDB, export/import encrypted local backups, authenticate to a

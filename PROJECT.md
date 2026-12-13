@@ -1302,6 +1302,12 @@ some may never reach the owner's node. Arrival times are kept in
 IndexedDB, not in backups, and start over after a restore. There is no
 option to follow an author (Section 19.1).
 
+**About Vanilla.** The last section of the sidebar says what Vanilla is
+and links to the source code and the MIT License on GitHub, and invites
+people to run a site, with links to the deployment guide and to
+`/register`. External links open in a new tab without sending the page's
+address.
+
 **Replies.** A reply is written right below the post it answers, so the
 original stays in view and the page does not jump; Esc or Cancel ends it
 and returns focus to that post's Reply button. Each reply's draft is

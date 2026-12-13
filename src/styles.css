@@ -217,4 +217,7 @@ a.post-author:hover .signed-label { text-decoration: underline; }
 .register-panel .network-list a { overflow-wrap: anywhere; color: var(--green-dark); font-size: 13px; }
 .register-panel .network-list code { max-width: 50%; color: var(--muted); font: 10px/1.4 var(--mono); }
 .site-footer a { color: inherit; }
+.about-heading { margin: 18px 0 0; color: #465342; font-size: 13px; }
+.about-links { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.about-links a { color: var(--green-dark); font-size: 12px; }
 .site-links a { overflow-wrap: anywhere; color: var(--green-dark); font-size: 12px; }
