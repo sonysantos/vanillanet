@@ -326,15 +326,17 @@ owner's interests. They help find nodes with shared interests, but must
 not exclude connections with nodes that have different interests.
 
 The initial implementation normalizes interests like blocked words
-(compatibility forms, letter case, invisible characters, and spacing
-are ignored) and stores at most 10 of 64 UTF-16 code units. They are
+(compatibility forms, letter case, invisible characters, spacing, and
+the accents of Latin letters are ignored) and stores at most 10 of 64 UTF-16 code units. They are
 sent in the node's announcements, which are renewed within a minute of
 a change. Interests received from other nodes are compared after the
 same normalization.
 
 Each node may also keep a local list of blocked words or phrases. By
 default, this list is private and need not be disclosed; it is included
-only in the owner's encrypted backups.
+only in the owner's encrypted backups. Blocked words are compared after
+the normalization described for interests: a blocked `idiota` also
+blocks `idíota` and `IDIOTA`.
 
 The node should first receive metadata/catalogs and decide whether to
 request full text. Blocked words may be checked in metadata when
@@ -1085,16 +1087,21 @@ answer is not trusted to fit.
 **Matching.** A query has at most 64 UTF-16 code units and 8 terms
 separated by spaces. Queries and post texts are compared after the
 normalization used for blocked words (Section 7): compatibility forms,
-letter case, invisible characters, and spacing are ignored. A post
-matches when its text contains every term.
+letter case, invisible characters, and spacing are ignored, and so are
+the accents of Latin letters, with `ø`, `ł`, and `đ` read as `o`, `l`,
+and `d`: `cafe`, `Café`, and `CAFÉ` match each other. Marks of other
+scripts are kept, since in Devanagari or Thai they are vowels and
+Cyrillic `й` is not `и`. Vietnamese words that differ only by tone then
+match each other, a known limitation. A post matches when its text
+contains every term.
 
 **Hashtags.** A hashtag is `#` followed by letters, marks, digits, or `_`,
 not preceded by one of those. A term that is a hashtag matches only that
 whole tag, so `#art` does not match `#artificial`; `art` matches both.
 Hashtags in a post's text link to a search for them,
 `/search#q=%23<tag>`. The link is built with DOM elements and text nodes,
-so a post's text is never read as markup. Accents are not ignored: `#cafe`
-does not match `#café`.
+so a post's text is never read as markup. Like other terms, `#cafe`
+matches `#café`.
 
 **Hop limit.** The owner sets the search distance in Node settings: 1 to
 6 hops, 3 by default. The protocol ceiling is 6: a node rejects a query

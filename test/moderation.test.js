@@ -25,8 +25,11 @@ test('blocked words match whole words and phrases', () => {
   assert.equal(blocks('s\u200bpam', 'spam'), true);
   assert.equal(blocks('ｓｐａｍ', 'spam'), true);
   assert.equal(blocks('coração', 'cora'), false);
-  assert.equal(blocks('coracao', 'coração'), false);
+  // Accents of Latin letters are ignored in both directions.
+  assert.equal(blocks('coracao', 'coração'), true);
+  assert.equal(blocks('idíota', 'idiota'), true);
   assert.equal(blocks('AÇÃO', 'ação'), true);
+  assert.equal(blocks('мой', 'мои'), false);
   assert.equal(blocks('C++ is fun', 'c++'), true);
   assert.equal(blocks('a.b', 'a+b'), false);
   assert.equal(blocks('𝒳 🙂', '🙂'), true);
@@ -41,7 +44,7 @@ test('blocked authors match, but the node never blocks itself', () => {
 });
 
 test('blocked words are normalized, unique, and bounded', () => {
-  assert.deepEqual(normalizeBlockedWords([' Spam ', 'spam', '']), ['spam']);
+  assert.deepEqual(normalizeBlockedWords([' Spam ', 'spam', '', 'Ação', 'acao']), ['spam', 'acao']);
   assert.throws(() => normalizeBlockedWords(Array.from({ length: 101 }, (_, n) => `w${n}`)), RangeError);
   assert.throws(() => normalizeBlockedWords(['x'.repeat(65)]), RangeError);
 });

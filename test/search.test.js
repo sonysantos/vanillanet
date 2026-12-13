@@ -17,7 +17,7 @@ test('a text matches when it contains every term', () => {
   assert.equal(matchesTerms('Poetry and music tonight', terms), true);
   assert.equal(matchesTerms('Some music', terms), false);
   assert.equal(matchesTerms('MUSICAL poetry', terms), true, 'terms match inside words');
-  assert.equal(matchesTerms('música poetry', terms), false, 'accents distinguish, as for blocked words');
+  assert.equal(matchesTerms('música poetry', terms), true, 'accents of Latin letters are ignored, as for blocked words');
   assert.equal(matchesTerms(undefined, terms), false);
   assert.equal(matchesTerms('anything', []), false);
 });
@@ -57,7 +57,7 @@ test('a hashtag term matches only the whole tag', () => {
   assert.equal(matchesTerms('Reading about #artificial life', ['#art']), false);
   assert.equal(matchesTerms('A#art is not a tag', ['#art']), false);
   assert.equal(matchesTerms('#artificial and later #art', ['#art']), true);
-  assert.equal(matchesTerms('Visiting the #café', ['#café']), true);
+  assert.equal(matchesTerms('Visiting the #café', parseQuery('#café').terms), true);
   assert.equal(matchesTerms('Reading about #artificial life', ['art']), true);
 });
 
@@ -68,4 +68,16 @@ test('hashtags in a post become searches for them', () => {
   assert.deepEqual(splitHashtags('No tags: a#b, # alone'), ['No tags: a#b, # alone']);
   assert.deepEqual(splitHashtags(`#${'x'.repeat(64)}`), [`#${'x'.repeat(64)}`]);
   assert.deepEqual(splitHashtags('<b>#tag</b>'), ['<b>', { tag: '#tag', hash: '#q=%23tag' }, '</b>']);
+});
+
+test('accents of Latin letters are ignored, other marks are kept', () => {
+  assert.equal(matchesTerms('Um CAFÉ e uma ação', ['cafe', 'acao']), true);
+  assert.equal(matchesTerms('Um cafe', parseQuery('Café').terms), true);
+  assert.equal(matchesTerms('Smørrebrød in Łódź', parseQuery('smorrebrod lodz').terms), true);
+  assert.equal(matchesTerms('Visiting the #cafe', parseQuery('#Café').terms), true);
+  assert.equal(parseQuery('İstanbul').query, 'istanbul');
+  // Marks that are vowels or distinct letters in other scripts stay.
+  assert.equal(parseQuery('नमस्ते').query, 'नमस्ते');
+  assert.equal(parseQuery('й').query, 'й');
+  assert.equal(matchesTerms('мой', ['мои']), false);
 });

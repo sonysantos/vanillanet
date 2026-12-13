@@ -41,10 +41,19 @@ export class AuthorRateLimit {
   }
 }
 
-// Compatibility forms, letter case, invisible characters, and spacing do not
-// distinguish blocked words. Accents do.
+// Latin letters with a stroke, which Unicode does not decompose into a
+// letter and a mark.
+const LATIN_STROKES = new Map([['ø', 'o'], ['ł', 'l'], ['đ', 'd']]);
+
+// Compatibility forms, letter case, invisible characters, spacing, and the
+// accents of Latin letters do not distinguish blocked words, interests, or
+// searches: 'Café' and 'cafe' compare equal. Marks of other scripts are kept,
+// since in Devanagari or Thai they are vowels, and Cyrillic 'й' is not 'и'.
 export function comparableText(text) {
-  return text.normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu, '').replace(/\s+/gu, ' ').trim();
+  return text.normalize('NFKC').toLowerCase()
+    .normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+    .replace(/[øłđ]/gu, (letter) => LATIN_STROKES.get(letter))
+    .replace(/\p{Cf}/gu, '').replace(/\s+/gu, ' ').trim();
 }
 
 // Turns owner input into a list of unique words or phrases.

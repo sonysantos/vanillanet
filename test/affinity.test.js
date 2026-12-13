@@ -4,7 +4,8 @@ import test from 'node:test';
 import { affinity, chooseCandidate, normalizeInterests, sharedInterests } from '../src/affinity.js';
 
 test('normalizes interests like blocked words', () => {
-  assert.deepEqual(normalizeInterests([' Free  Software ', 'free software', '', 'Música']), ['free software', 'música']);
+  assert.deepEqual(normalizeInterests([' Free  Software ', 'free software', '', 'Música', 'musica']), ['free software', 'musica']);
+  assert.deepEqual(sharedInterests(['Música'], ['MUSICA']), ['musica']);
   assert.throws(() => normalizeInterests(Array.from({ length: 11 }, (_, n) => `topic ${n}`)), /10 interests/);
   assert.throws(() => normalizeInterests(['x'.repeat(65)]), /64 characters/);
 });
