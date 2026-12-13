@@ -354,11 +354,6 @@ try {
   await scenario('a node page finds the posts of a node two hops away, then older ones', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
     const [b, c] = [await start('chromium', 'B6'), await start('chromium', 'C6')];
-    // The oldest post is beyond the 10 newest that a node answers with.
-    for (const text of ['Notes from the orchard', ...Array.from({ length: 11 }, (_, n) => `Orchard log ${n + 1}`)]) {
-      await c.publish(text);
-      await c.waitForPost(text);
-    }
     const [bId, cId] = [await b.nodeId(), await c.nodeId()];
     const a = await start('chromium', 'A6', 'A6', `${page}/nodes/${cId}`);
     for (const browser of [a, b, c]) {
@@ -368,6 +363,13 @@ try {
         document.querySelector('#signaling-form').requestSubmit();
         return true;
       })()`);
+    }
+    // The oldest post is beyond the 10 newest that a node answers with. The
+    // posts are published once automatic connection is off, so that B and C
+    // do not connect by themselves meanwhile.
+    for (const text of ['Notes from the orchard', ...Array.from({ length: 11 }, (_, n) => `Orchard log ${n + 1}`)]) {
+      await c.publish(text);
+      await c.waitForPost(text);
     }
     await b.evaluate(`(() => {
       document.querySelector('#temporary-storage-limit').value = '0';
