@@ -18,10 +18,43 @@ export function parseQuery(input) {
   return { query, terms };
 }
 
+// A hashtag is '#' and letters, marks, digits, or '_', not preceded by one
+// of those. A term that is a hashtag matches only that whole tag, so '#art'
+// does not match '#artificial'; other terms match any part of the text.
+const TAG_CHAR = /[\p{L}\p{M}\p{N}_]/u;
+const HASHTAG_TERM = /^#[\p{L}\p{M}\p{N}_]+$/u;
+const HASHTAGS = /(?<![\p{L}\p{M}\p{N}_])#[\p{L}\p{M}\p{N}_]+/gu;
+
+function containsTag(comparable, tag) {
+  for (let index = comparable.indexOf(tag); index !== -1; index = comparable.indexOf(tag, index + 1)) {
+    const before = comparable.slice(0, index);
+    const after = comparable.slice(index + tag.length);
+    if (!TAG_CHAR.test(Array.from(before).at(-1) ?? '') && !TAG_CHAR.test(Array.from(after)[0] ?? '')) return true;
+  }
+  return false;
+}
+
 export function matchesTerms(text, terms) {
   if (typeof text !== 'string' || terms.length === 0) return false;
   const comparable = comparableText(text);
-  return terms.every((term) => comparable.includes(term));
+  return terms.every((term) => (HASHTAG_TERM.test(term) ? containsTag(comparable, term) : comparable.includes(term)));
+}
+
+// Splits a post's text into plain strings and hashtags { tag, hash }, where
+// `hash` is the address part of a search for that tag. A tag too long to
+// search stays plain text.
+export function splitHashtags(text) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(HASHTAGS)) {
+    const query = comparableText(match[0]);
+    if (query.length > MAX_QUERY_LENGTH || !HASHTAG_TERM.test(query)) continue;
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    parts.push({ tag: match[0], hash: searchHash(query) });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
 }
 
 // The posts whose text matches, newest first. `textOf` returns a post's text,

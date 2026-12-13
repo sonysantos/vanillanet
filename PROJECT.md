@@ -1088,6 +1088,14 @@ normalization used for blocked words (Section 7): compatibility forms,
 letter case, invisible characters, and spacing are ignored. A post
 matches when its text contains every term.
 
+**Hashtags.** A hashtag is `#` followed by letters, marks, digits, or `_`,
+not preceded by one of those. A term that is a hashtag matches only that
+whole tag, so `#art` does not match `#artificial`; `art` matches both.
+Hashtags in a post's text link to a search for them,
+`/search#q=%23<tag>`. The link is built with DOM elements and text nodes,
+so a post's text is never read as markup. Accents are not ignored: `#cafe`
+does not match `#café`.
+
 **Hop limit.** The owner sets the search distance in Node settings: 1 to
 6 hops, 3 by default. The protocol ceiling is 6: a node rejects a query
 with a higher limit, whatever the sender's setting. A search grows in

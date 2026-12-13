@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { fitsCriterion, matchesTerms, parseQuery, queryFromHash, searchHash, searchPosts } from '../src/search.js';
+import { fitsCriterion, matchesTerms, parseQuery, queryFromHash, searchHash, searchPosts, splitHashtags } from '../src/search.js';
 
 test('normalizes a query into unique terms, within its limits', () => {
   assert.deepEqual(parseQuery('  Vanilla​  P2P vanilla '), { query: 'vanilla p2p vanilla', terms: ['vanilla', 'p2p'] });
@@ -49,4 +49,23 @@ test('a result found on another node must fit the search', () => {
   assert.equal(fitsCriterion({ post_id: postId }, post('aaaaaaaa-0000-4000-8000-000000000002'), 'x'), false);
   assert.equal(fitsCriterion({ author }, post(postId), 'x'), true);
   assert.equal(fitsCriterion({ author: `sha256:${'c'.repeat(64)}` }, post(postId), 'x'), false);
+});
+
+test('a hashtag term matches only the whole tag', () => {
+  assert.equal(matchesTerms('Painting today #Art', ['#art']), true);
+  assert.equal(matchesTerms('#art, then coffee', ['#art']), true);
+  assert.equal(matchesTerms('Reading about #artificial life', ['#art']), false);
+  assert.equal(matchesTerms('A#art is not a tag', ['#art']), false);
+  assert.equal(matchesTerms('#artificial and later #art', ['#art']), true);
+  assert.equal(matchesTerms('Visiting the #café', ['#café']), true);
+  assert.equal(matchesTerms('Reading about #artificial life', ['art']), true);
+});
+
+test('hashtags in a post become searches for them', () => {
+  assert.deepEqual(splitHashtags('Hello #Vanilla, see #p2p_net!'), [
+    'Hello ', { tag: '#Vanilla', hash: '#q=%23vanilla' }, ', see ', { tag: '#p2p_net', hash: '#q=%23p2p_net' }, '!',
+  ]);
+  assert.deepEqual(splitHashtags('No tags: a#b, # alone'), ['No tags: a#b, # alone']);
+  assert.deepEqual(splitHashtags(`#${'x'.repeat(64)}`), [`#${'x'.repeat(64)}`]);
+  assert.deepEqual(splitHashtags('<b>#tag</b>'), ['<b>', { tag: '#tag', hash: '#q=%23tag' }, '</b>']);
 });

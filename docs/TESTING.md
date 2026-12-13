@@ -39,7 +39,8 @@ headless browsers on one machine: three nodes spreading a post, a node
 that was away catching up, a Firefox node and a Chromium node exchanging
 posts, connected nodes that keep working after the signaling server
 stops, a search from the field at the top that lists the matching
-stored posts while the static server never receives the query, a search
+stored posts, never sends the query to the static server, and finds a
+whole hashtag from a link in a post, a search
 in a chain of three nodes connected by hand, where only the node two hops
 away holds the post: a 1-hop search finds nothing, **Search further**
 reaches it, and the result returns through the middle node, which runs in

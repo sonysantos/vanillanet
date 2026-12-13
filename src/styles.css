@@ -143,6 +143,8 @@ a.post-author:hover .signed-label { text-decoration: underline; }
 .author-identicon { display: block; flex: 0 0 auto; overflow: hidden; border-radius: 50%; }
 .signed-label { color: #63805b; font: 10px/1.4 var(--mono); }
 .post-body { margin: 15px 0 17px; color: #2b3029; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.post-body .hashtag { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: rgba(43, 48, 41, .3); text-underline-offset: 2px; }
+.post-body .hashtag:hover { text-decoration-color: currentColor; }
 .post-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .post-actions .button { gap: 7px; font-size: 11px; }

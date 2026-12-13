@@ -398,7 +398,9 @@ the page searches other nodes for it, hop by hop, like a search.
 browser, and searches other nodes for more unless that node is connected;
 a post's author links to it. The search field at the top of every page opens `/search#q=<words>`,
 which lists the stored posts that contain every word, newest first,
-ignoring letter case and spacing. The words follow `#`, which browsers do
+ignoring letter case and spacing. A hashtag such as `#art` finds that
+whole tag, not `#artificial`, and hashtags in posts link to a search for
+them. The words follow `#`, which browsers do
 not send to the site, so the site that serves the app does not see what
 is searched. The page then asks connected nodes, which ask theirs: first
 1 hop away, then 2, up to the search distance in Node settings (3 by

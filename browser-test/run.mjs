@@ -205,7 +205,7 @@ try {
 
   await scenario('the search field finds stored posts without telling the site the query', async () => {
     const a = await start('chromium', 'Searcher');
-    for (const text of ['Morning coffee notes', 'Coffee and poetry tonight', 'Nothing to see']) {
+    for (const text of ['Reading about #artificial gardens', 'Morning coffee notes #art', 'Coffee and poetry tonight', 'Nothing to see']) {
       await a.publish(text);
       await a.waitForPost(text);
     }
@@ -224,7 +224,20 @@ try {
     await waitFor(async () => JSON.stringify(await results()) === JSON.stringify(['Coffee and poetry tonight']), 'one result for "coffee poetry"');
     await search('tea');
     await waitFor(async () => (await results())?.length === 0, 'no results for "tea"');
-    const leaked = requestedUrls.filter((url) => /coffee|poetry|tea/iu.test(url));
+    // A hashtag in a post links to a search for that whole tag.
+    await search('gardens');
+    await waitFor(async () => (await results())?.length === 1, 'one result for "gardens"');
+    if (await a.evaluate("document.querySelector('#post-list a.hashtag')?.textContent") !== '#artificial') {
+      throw new Error('The hashtag of a post is not a link.');
+    }
+    await search('notes');
+    await waitFor(async () => (await results())?.length === 1, 'one result for "notes"');
+    await a.evaluate(`(() => {
+      [...document.querySelectorAll('#post-list a.hashtag')].find((link) => link.textContent === '#art').click();
+      return true;
+    })()`);
+    await waitFor(async () => JSON.stringify(await results()) === JSON.stringify(['Morning coffee notes #art']), 'one result for "#art"');
+    const leaked = requestedUrls.filter((url) => /coffee|poetry|tea|gardens|notes|%23|#/iu.test(url));
     if (leaked.length) throw new Error(`The site saw the query: ${leaked.join(', ')}`);
   });
 

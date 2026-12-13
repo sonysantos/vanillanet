@@ -14,7 +14,7 @@ import {
   shouldOffer,
 } from './moderation.js';
 import { balanceWeights, planRetention } from './retention.js';
-import { fitsCriterion, parseQuery, queryFromHash, searchHash, searchPosts } from './search.js';
+import { fitsCriterion, parseQuery, queryFromHash, searchHash, searchPosts, splitHashtags } from './search.js';
 import { MAX_RESULTS_PER_SEARCH, SearchRouter } from './network-search.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
@@ -1354,7 +1354,17 @@ async function renderPosts() {
 
       const body = document.createElement('p');
       body.className = 'post-body';
-      body.textContent = contents.get(post.payload.content_id) ?? '[Post text is unavailable]';
+      const bodyText = contents.get(post.payload.content_id);
+      if (bodyText === undefined) body.textContent = '[Post text is unavailable]';
+      // Hashtags link to a search for them; the text stays text nodes.
+      else body.append(...splitHashtags(bodyText).map((part) => {
+        if (typeof part === 'string') return part;
+        const link = document.createElement('a');
+        link.className = 'hashtag';
+        link.href = `/search${part.hash}`;
+        link.textContent = part.tag;
+        return link;
+      }));
 
       const counts = countsByPost.get(post.payload.post_id) ?? { likes: 0, shares: 0, flags: 0 };
       const replyCount = repliesByPost.get(post.payload.post_id) ?? 0;
