@@ -8,12 +8,15 @@
 // checks the browsers' WebRTC and the app logic, not real networks.
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 import { createSignalingServer } from '../server/signaling-server.js';
+import { SITES_PATH, createSiteRegistry } from '../server/site-registry.js';
+import { createIdentity } from '../src/identity.js';
 import { findBrowser, launchBrowser } from './browsers.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -59,6 +62,18 @@ function node(browser) {
     ...browser,
     nodeId: () => browser.evaluate("document.querySelector('#node-id').textContent"),
     posts: () => browser.evaluate("[...document.querySelectorAll('.post-body')].map((body) => body.textContent)"),
+    connectedTo: (nodeId) => browser.evaluate(`[...document.querySelectorAll('#peer-connections li')].some((item) =>
+      item.querySelector('code')?.title === ${JSON.stringify(nodeId)} && item.querySelector('.peer-status')?.textContent === 'connected')`),
+    // Saves interests and limits the node to one server, its own site.
+    configure: (interests) => browser.evaluate(`(async () => {
+      document.querySelector('#interests').value = ${JSON.stringify(interests.join('\n'))};
+      document.querySelector('#interests-form').requestSubmit();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      document.querySelector('#max-servers').value = '1';
+      document.querySelector('#signaling-form').requestSubmit();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return true;
+    })()`),
     connected: () => browser.evaluate("[...document.querySelectorAll('#peer-connections .peer-status')].filter((status) => status.textContent === 'connected').length"),
     publish: (text) => browser.evaluate(`(() => {
       document.querySelector('#post-text').value = ${JSON.stringify(text)};
@@ -80,13 +95,15 @@ const firefox = findBrowser('firefox');
 const open = [];
 let signaling;
 let web;
+let sitesDir;
+const sites = [];
 const results = [];
 
-async function start(family, name, profileName = name) {
+async function start(family, name, profileName = name, url = `http://127.0.0.1:${web.address().port}/`) {
   const executable = family === 'firefox' ? firefox : chromium;
   const browser = node(await launchBrowser(family, executable, join(workspace, profileName), name));
   open.push(browser);
-  await browser.navigate(`http://127.0.0.1:${web.address().port}/`);
+  await browser.navigate(url);
   let lastError;
   await waitFor(() => browser.evaluate("document.querySelector('#node-id')?.textContent.startsWith('sha256:') ?? false")
     .catch((error) => { lastError = error; return false; }), `${name} to create its node`)
@@ -95,6 +112,37 @@ async function start(family, name, profileName = name) {
       throw new Error(`${error.message} Status: ${status}. ${lastError?.message ?? ''}`);
     });
   return browser;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createNetServer().once('error', reject).listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+// A Vanilla site on 127.0.0.1: the app, signaling, a site list, and federation.
+async function startSite() {
+  const port = await freePort();
+  const identity = await createIdentity();
+  const siteUrl = `http://127.0.0.1:${port}/`;
+  const server = await createSignalingServer({
+    host: '127.0.0.1', port, identity, siteUrl, siteDirectory: sitesDir,
+    siteRegistry: createSiteRegistry({ ownServerId: identity.nodeId, ownSiteUrl: siteUrl, allowLoopback: true }),
+    federationOptions: { allowLoopback: true },
+  });
+  const site = { server, siteUrl, id: identity.nodeId };
+  sites.push(site);
+  return site;
+}
+
+async function register(at, site) {
+  const response = await fetch(new URL(SITES_PATH, at.siteUrl), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: site.siteUrl }),
+  });
+  if (!response.ok) throw new Error(`Could not register ${site.siteUrl}: ${response.status}.`);
 }
 
 async function stop(browser) {
@@ -123,6 +171,10 @@ async function scenario(title, run, skip = null) {
 
 try {
   if (!chromium) throw new Error('No Chromium browser found. Install Chrome, Chromium, or Edge, or set VANILLA_CHROMIUM.');
+  // Sites serve a build that uses the signaling of the site it came from.
+  sitesDir = join(workspace, 'site-dist');
+  delete process.env.VITE_VANILLA_SIGNALING_URL;
+  await build({ root, logLevel: 'error', build: { outDir: sitesDir, emptyOutDir: true } });
   signaling = await createSignalingServer({ port: 0 });
   process.env.VITE_VANILLA_SIGNALING_URL = `ws://127.0.0.1:${signaling.port}/`;
   const outDir = join(workspace, 'dist');
@@ -155,6 +207,42 @@ try {
     await Promise.all([b.waitForPost('From Chromium'), a.waitForPost('From Firefox')]);
   }, firefox ? null : 'Firefox not found');
 
+  await scenario('nodes of two sites that are not linked meet by affinity', async () => {
+    // A and C are linked only to B. X uses only A, Y only C, and Z only B.
+    const [a, b, c] = [await startSite(), await startSite(), await startSite()];
+    const profiles = [['X', a, ['music', 'poetry']], ['Y', c, ['music', 'poetry']], ['Z', b, ['chess']]];
+    // Each node saves its settings before the sites share anything, so
+    // that no announcement without its interests spreads.
+    for (const [name, site, interests] of profiles) {
+      const browser = await start('chromium', `${name} setup`, name, site.siteUrl);
+      await browser.configure(interests);
+      await stop(browser);
+    }
+    await register(a, b);
+    await register(b, c);
+    for (const site of [a, b, c]) site.server.federation.start();
+    await waitFor(() => a.server.federation.nextHop(c.id) === b.id && c.server.federation.nextHop(a.id) === b.id,
+      'routes between A and C through B');
+    if (a.server.federation.linkedServerIds.includes(c.id)) throw new Error('A and C should not be linked.');
+
+    const z = await start('chromium', 'Z', 'Z', b.siteUrl);
+    const x = await start('chromium', 'X', 'X', a.siteUrl);
+    const y = await start('chromium', 'Y', 'Y', c.siteUrl);
+    const yId = await y.nodeId();
+    await waitFor(() => x.connectedTo(yId), 'X to connect directly to Y', 120_000);
+    // The connection was set up through federation: X and Y each stayed on
+    // their own site, and B saw them only as present on A and C.
+    const xId = await x.nodeId();
+    for (const [name, browser] of [['X', x], ['Y', y]]) {
+      const servers = await browser.evaluate("[...document.querySelectorAll('#server-list .peer-status')].filter((status) => /(^|· )connected$/u.test(status.textContent)).length");
+      if (servers !== 1) throw new Error(`${name} is connected to ${servers} servers instead of one.`);
+    }
+    const seen = (nodeId) => b.server.federation.presentOn(nodeId).join();
+    if (seen(xId) !== a.id || seen(yId) !== c.id) throw new Error('X and Y are not present on their own sites only.');
+    await x.publish('From A to C');
+    await y.waitForPost('From A to C');
+  });
+
   // Last, because it stops the only signaling server.
   await scenario('connected nodes keep working when the signaling server stops', async () => {
     const [a, b] = await Promise.all(['A3', 'B3'].map((name) => start('chromium', name)));
@@ -171,6 +259,7 @@ try {
 } finally {
   await Promise.all([...open].map((browser) => browser.close().catch(() => {})));
   await signaling?.close();
+  await Promise.all(sites.map(({ server }) => server.close()));
   web?.close();
   await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
 }

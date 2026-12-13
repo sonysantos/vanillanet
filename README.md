@@ -167,7 +167,9 @@ through one linked site. Each node also asks its servers for neighbor
 candidates: up to 32 nodes of the server and of linked sites, about half
 chosen by shared interests and the rest at random. The node verifies them
 and chooses with its own settings, so two nodes on different sites can
-meet without sharing a server.
+meet without sharing a server. Nodes also try nodes they learned about
+from their neighbors, so nodes of sites that are not linked can meet
+through a linked site in between.
 
 A node reads the list of its own site and learns other sites from its
 neighbors; the **Vanilla sites** panel lists them. It connects to the

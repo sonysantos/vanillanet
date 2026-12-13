@@ -772,7 +772,11 @@ connected: about half with the highest affinity to the requesting node's
 announced interests and the rest chosen at random, for exploration. The
 node verifies each announcement and chooses with its own policy
 (Section 8). The server only suggests; it cannot connect two nodes that
-do not choose each other.
+do not choose each other. A node also chooses among the nodes whose
+announcements it learned from its neighbors (Section 9.3), which may be on
+sites its servers reach only through a linked site; this is how nodes of
+sites that are not linked meet. A node of another site that cannot be
+reached is not tried again for 10 minutes, unless a server suggests it.
 
 **Who starts a connection.** Either node may start a connection to a
 candidate it chose. When two nodes start connections to each other at the
@@ -1288,7 +1292,8 @@ Implement Section 9.8 in steps:
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
 
-The first five steps are implemented. A simulation of random meshes with
+The first six steps are implemented. The test of step 6 is a scenario of
+`npm run test:browser`. A simulation of random meshes with
 256 links per site reached every pair of sites within two hops up to
 10,000 sites, and 89% of the pairs with 30,000 sites.
 

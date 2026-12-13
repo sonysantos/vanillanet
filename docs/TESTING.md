@@ -37,8 +37,12 @@ runs on `127.0.0.1` with plain HTTP.
 `browser-test/run.mjs` builds the app and runs nodes in installed
 headless browsers on one machine: three nodes spreading a post, a node
 that was away catching up, a Firefox node and a Chromium node exchanging
-posts, and connected nodes that keep working after the signaling server
-stops. They check browser WebRTC and app logic, not real networks.
+posts, connected nodes that keep working after the signaling server
+stops, and three sites where the first and the third are not linked: a
+node that uses only the first site connects directly to a node with the
+same interests that uses only the third, with signaling forwarded through
+the second site. They check browser WebRTC and app logic, not real
+networks.
 
 ### Manual checks during development
 

@@ -164,6 +164,10 @@ const peerErrors = new Map();
 const peerRetryAfter = new Map();
 // Node ID -> time until which a node suggested by a server stays a candidate.
 const suggestedNodes = new Map();
+// Node ID -> time until which a node of another site that could not be
+// reached is not tried again, unless a server suggests it again.
+const unreachableUntil = new Map();
+const UNREACHABLE_COOLDOWN_MS = 10 * 60 * 1000;
 let candidateTimer = null;
 const CANDIDATE_LIFETIME_MS = 10 * 60 * 1000;
 const CANDIDATE_REQUEST_INTERVAL_MS = 60 * 1000;
@@ -261,14 +265,28 @@ function knownInterests() {
   return (nodeId) => byNode.get(nodeId);
 }
 
-// Nodes this node may connect to: those on its servers and those its
-// servers suggested from other sites.
+// Nodes this node may connect to: those on its servers, those its servers
+// suggested, and those whose announcements it learned from other nodes,
+// which may be on sites its servers reach through federation.
 function reachableNodeIds() {
   const now = Date.now();
   for (const [nodeId, until] of suggestedNodes) {
     if (until <= now) suggestedNodes.delete(nodeId);
   }
-  return [...new Set([...(signaling?.nodes ?? []), ...suggestedNodes.keys()])];
+  for (const [nodeId, until] of unreachableUntil) {
+    if (until <= now) unreachableUntil.delete(nodeId);
+  }
+  const announced = (nodeDirectory?.list() ?? []).map(({ payload }) => payload.node_id)
+    .filter((nodeId) => !unreachableUntil.has(nodeId));
+  return [...new Set([...(signaling?.nodes ?? []), ...suggestedNodes.keys(), ...announced])];
+}
+
+// A node on none of this node's servers that could not be reached waits
+// before it is tried again.
+function markUnreachable(nodeId) {
+  if (signaling?.nodes.has(nodeId)) return;
+  suggestedNodes.delete(nodeId);
+  unreachableUntil.set(nodeId, Date.now() + UNREACHABLE_COOLDOWN_MS);
 }
 
 function renderNetworkNodes(nodeIds = reachableNodeIds()) {
@@ -333,6 +351,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   clearInterval(candidateTimer);
   candidateTimer = null;
   suggestedNodes.clear();
+  unreachableUntil.clear();
   announcementTimer = null;
   isolationTimer = null;
   ownAnnouncement = null;
@@ -445,7 +464,7 @@ function attachSignalingHandlers(activeSignaling) {
   });
   activeSignaling.addEventListener('unavailable', (event) => {
     if (signaling !== activeSignaling) return;
-    suggestedNodes.delete(event.detail);
+    markUnreachable(event.detail);
     elements.signalingStatus.textContent = 'The target node is no longer available.';
   });
   activeSignaling.addEventListener('candidates', (event) => {
@@ -590,6 +609,7 @@ async function receiveCandidates(announcements) {
       // Known announcements give the candidate's interests and servers.
       nodeDirectory.add(announcement);
       suggestedNodes.set(payload.node_id, Math.min(Date.parse(payload.expires_at), Date.now() + CANDIDATE_LIFETIME_MS));
+      unreachableUntil.delete(payload.node_id);
       added = true;
     } catch {
       // A server cannot vouch for a node: an invalid announcement is skipped.
@@ -614,6 +634,7 @@ async function receiveNodeList(nodeId, announcements) {
   renderKnownNodes();
   renderNetworkNodes();
   broadcastNodes(accepted, { excludeNodeId: nodeId });
+  maybeConnectToPeer();
 }
 
 function renderKnownNodes() {
@@ -1160,9 +1181,7 @@ function attachPeerHandlers(activePeerConnections) {
         }
       }
       offeredPostIds.delete(nodeId);
-      // A suggested node that could not be reached is not tried again until
-      // a server suggests it again.
-      if (state !== 'closed' && state !== 'stale' && !signaling?.nodes.has(nodeId)) suggestedNodes.delete(nodeId);
+      if (state !== 'closed' && state !== 'stale') markUnreachable(nodeId);
       peerStates.set(nodeId, 'retrying');
       // A stale connection belongs to a node that came back, so it is
       // replaced at once.
