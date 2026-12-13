@@ -222,13 +222,11 @@ const routeNodeId = (() => {
 const routeSearch = /^\/search\/?$/u.test(window.location.pathname);
 // Pages other than the feed show the composer only while replying.
 const isSubpage = routePostId !== null || routeNodeId !== null || routeSearch;
-const pendingPostLookups = new Map();
 // Progress of the search for the post of a /posts/{id} page: null when there
 // is nothing to report, 'searching', or 'missing'.
 let postSearch = null;
 // Deeper replies keep the indent of this level.
 const MAX_REPLY_INDENT = 3;
-const FIRST_PEER_WAIT_MS = 15_000;
 
 function shouldForwardGossip(id, hopCount) {
   const previousHopCount = seenGossipHops.get(id);
@@ -1130,38 +1128,21 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       throw new TypeError('Post author key does not match the signed post.');
     }
     const postId = message.payload.post.payload.post_id;
-    const isWanted = [...pendingPostLookups.values()].some((pending) => pending.postId === postId);
     rememberOffer(nodeId, postId);
-    if (evictedPostIds.has(postId) && !isWanted) return;
+    if (evictedPostIds.has(postId)) return;
     const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
     const alreadyStored = Boolean(await getPostRecord(database, postId));
-    // A post the owner asked for by its link is not limited.
-    if (!discarded && !alreadyStored && !isWanted &&
+    if (!discarded && !alreadyStored &&
       await exceedsAuthorRate(authorPublicKey, message.payload.post, message.payload.text)) return;
     if (!discarded) {
       await saveReceivedPost(database, authorPublicKey, message.payload.post, message.payload.text);
       if (!alreadyStored) authorRate.record(author);
       scheduleRetention();
     }
-    const lookupEntry = message.payload.request_id
-      ? [message.payload.request_id, pendingPostLookups.get(message.payload.request_id)]
-      : [...pendingPostLookups].find(([, pending]) => pending.postId === postId && pending.awaitingPeers.has(nodeId));
-    const [requestId, lookup] = lookupEntry ?? [];
-    if (lookup?.postId === postId && lookup.awaitingPeers.has(nodeId)) {
-      clearTimeout(lookup.timeout);
-      pendingPostLookups.delete(requestId);
-      lookup.resolve(!discarded);
-    }
     if (!discarded) await renderPosts();
   } else if (message.type === 'POST_NOT_FOUND') {
-    const { request_id: requestId, post_id: postId } = message.payload;
-    const lookup = pendingPostLookups.get(requestId);
-    if (!lookup || lookup.postId !== postId || !lookup.awaitingPeers.delete(nodeId)) return;
-    if (lookup.awaitingPeers.size === 0) {
-      clearTimeout(lookup.timeout);
-      pendingPostLookups.delete(requestId);
-      lookup.resolve(false);
-    }
+    // Requests for missing history need no answer when a post is missing;
+    // a post page searches other nodes instead (loadPostRoute).
   } else if (message.type === 'LIKE_EVENT' || message.type === 'FLAG_EVENT' ||
     message.type === 'SHARE_EVENT' || message.type === 'CLEAR_EVENT') {
     if (message.payload.event.payload?.author !== nodeId) throw new TypeError('Event author does not match the authenticated peer.');
@@ -1195,14 +1176,6 @@ function attachPeerHandlers(activePeerConnections) {
       peerErrors.delete(nodeId);
     }
     if (state === 'failed' || state === 'timeout' || state === 'closed' || state === 'stale') {
-      for (const [requestId, lookup] of pendingPostLookups) {
-        lookup.awaitingPeers.delete(nodeId);
-        if (lookup.awaitingPeers.size === 0) {
-          clearTimeout(lookup.timeout);
-          pendingPostLookups.delete(requestId);
-          lookup.resolve(false);
-        }
-      }
       offeredPostIds.delete(nodeId);
       if (state !== 'closed' && state !== 'stale') markUnreachable(nodeId);
       peerStates.set(nodeId, 'retrying');
@@ -1320,9 +1293,11 @@ async function renderPosts() {
   elements.postList.replaceChildren();
   elements.postCount.textContent = String(visiblePosts.length);
   elements.emptyPosts.hidden = visiblePosts.length > 0 || routePostId !== null;
-  if (postSearch && visiblePosts.length > 0) {
+  if (postSearch && visiblePosts.some((post) => post.payload.post_id === routePostId)) {
     // The post can arrive after the search ended, when another node connects.
     postSearch = null;
+    clearTimeout(networkSearch?.timer);
+    networkSearch = null;
     document.title = 'Post | Vanilla';
     report('Post found.');
   }
@@ -1487,18 +1462,20 @@ function showSearchRoute() {
   elements.composer.hidden = true;
 }
 
-// Search of other nodes (PROJECT.md, Section 11.5). The search page asks
-// neighbors in rings of 1, 2, … hops up to the search distance; the next ring
-// starts only while the search has fewer than 20 results.
+// Search of other nodes (PROJECT.md, Section 11.5). The search page, and a
+// post page whose post is not stored here, ask neighbors in rings of 1, 2, …
+// hops up to the search distance. The next ring starts only while the search
+// has fewer than 20 results, or while the post has not been found.
 const ENOUGH_SEARCH_RESULTS = 20;
 const SEARCH_RING_SPACING_MS = 5_000;
 const SEARCH_PEER_WAIT_MS = 15_000;
-// { query, terms, ring, limit, state, ids, accepted, timer, waitUntil } of
-// the search on this page, or null.
+// The search on this page, or null: { criterion ({ query } or { post_id }),
+// terms, ring, limit, state, ids, accepted, timer, waitUntil }.
 let networkSearch = null;
 let lastSearchRingAt = 0;
 
 const connectedPeerIds = () => [...peerStates].filter(([, state]) => state === 'connected').map(([nodeId]) => nodeId);
+const hopsLabel = (count) => `${count} ${count === 1 ? 'hop' : 'hops'}`;
 
 const searchRouter = new SearchRouter({
   send: (nodeId, type, payload) => peerConnections.sendMessage(nodeId, type, payload),
@@ -1508,20 +1485,36 @@ const searchRouter = new SearchRouter({
   onResults: receiveSearchResults,
 });
 
-// The newest stored posts that match a neighbor's query and that this node
-// would offer anyway.
-async function searchResultsToShare(query) {
-  const { terms } = parseQuery(query);
-  const [posts, contents, events] = await Promise.all([
-    listAllPosts(database), getAllPostContents(database), listInteractionEvents(database),
-  ]);
-  const counts = countInteractions(events, moderationSettings.blockedAuthors);
+async function shareableResult(post, text) {
+  const publicKey = await authorPublicKeyFor(post.payload.author);
+  return publicKey && typeof text === 'string' ? { post, text, public_key: publicKey } : null;
+}
+
+// What this node answers to a neighbor's search: the newest stored posts that
+// match a query and that it would offer anyway, or a post and its newest
+// replies, as it would answer a request for that post.
+async function searchResultsToShare({ query, post_id: postId }) {
+  const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
+  const textOf = (post) => contents.get(post.payload.content_id);
   const results = [];
-  for (const post of searchPosts(posts, (item) => contents.get(item.payload.content_id), terms)) {
+  if (postId) {
+    const record = await getPostRecord(database, postId);
+    const found = record?.post && await shareableResult(record.post, record.text);
+    if (!found) return [];
+    results.push(found);
+    for (const reply of posts.filter((post) => post.payload.answer_to === postId)) {
+      if (results.length >= MAX_SEARCH_RESULT_ITEMS) break;
+      const item = await shareableResult(reply, textOf(reply));
+      if (item) results.push(item);
+    }
+    return results;
+  }
+  const counts = countInteractions(await listInteractionEvents(database), moderationSettings.blockedAuthors);
+  for (const post of searchPosts(posts, textOf, parseQuery(query).terms)) {
     if (results.length >= MAX_SEARCH_RESULT_ITEMS) break;
     if (!shouldOffer(postPropagation(post, counts.get(post.payload.post_id)))) continue;
-    const publicKey = await authorPublicKeyFor(post.payload.author);
-    if (publicKey) results.push({ post, text: contents.get(post.payload.content_id), public_key: publicKey });
+    const item = await shareableResult(post, textOf(post));
+    if (item) results.push(item);
   }
   return results;
 }
@@ -1546,41 +1539,65 @@ async function receiveSearchResults(searchId, results) {
   await renderPosts();
 }
 
-async function countSearchMatches(terms) {
+// Whether the search has found enough to stop growing.
+async function searchSatisfied(session) {
+  if (session.criterion.post_id) {
+    const record = await getPostRecord(database, session.criterion.post_id);
+    return Boolean(record?.post && record.text !== null);
+  }
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
-  return searchPosts(posts, (post) => contents.get(post.payload.content_id), terms).length;
+  return searchPosts(posts, (post) => contents.get(post.payload.content_id), session.terms).length >= ENOUGH_SEARCH_RESULTS;
 }
 
 function renderNetworkSearch() {
   const session = networkSearch;
   elements.networkSearch.hidden = !session;
   if (!session) return;
-  const hops = (count) => `${count} ${count === 1 ? 'hop' : 'hops'}`;
   elements.networkSearchStatus.textContent = {
     waiting: 'Waiting for a connected node to search other nodes…',
-    searching: `Searching other nodes up to ${hops(session.ring)} away…`,
-    done: session.ring ? `Searched other nodes up to ${hops(session.ring)} away.` : 'No connected nodes to ask.',
+    searching: `Searching other nodes up to ${hopsLabel(session.ring)} away…`,
+    done: session.ring ? `Searched other nodes up to ${hopsLabel(session.ring)} away.` : 'No connected nodes to ask.',
   }[session.state];
   elements.searchFurther.hidden = session.state !== 'done' || session.ring >= MAX_SEARCH_HOPS;
   elements.searchFurther.textContent = session.ring ? 'Search further' : 'Search other nodes';
+  if (!session.criterion.post_id || postSearch === null) return;
+  // A post page reports the search in the status line, and a miss on its
+  // not-found page, which holds the search controls.
+  if (session.state === 'done') {
+    // The not-found message already says how far the search went.
+    elements.networkSearchStatus.textContent = '';
+    showPostNotFound(session.ring
+      ? `The post was not found on this device or on other nodes up to ${hopsLabel(session.ring)} away.`
+      : 'This post was not found on this device, and there are no connected nodes to ask.');
+  } else {
+    report(elements.networkSearchStatus.textContent);
+  }
 }
 
-function startNetworkSearch() {
+function beginNetworkSearch(criterion, terms = []) {
   clearTimeout(networkSearch?.timer);
-  networkSearch = null;
+  networkSearch = {
+    criterion, terms, ring: 0, limit: nodeSettings.searchHops, state: 'waiting', ids: new Set(), accepted: new Set(),
+    timer: null, waitUntil: Date.now() + (networkSettings.autoConnect ? SEARCH_PEER_WAIT_MS : 0),
+  };
+  runSearchRing(networkSearch);
+  renderNetworkSearch();
+}
+
+// Starts the search of the search page's address, if it has terms.
+function startNetworkSearch() {
   let parsed = null;
   try {
     parsed = parseQuery(queryFromHash(window.location.hash));
   } catch {
     // The page already reports an invalid query.
   }
-  if (routeSearch && parsed?.terms.length) {
-    networkSearch = {
-      ...parsed, ring: 0, limit: nodeSettings.searchHops, state: 'waiting', ids: new Set(), accepted: new Set(),
-      timer: null, waitUntil: Date.now() + (networkSettings.autoConnect ? SEARCH_PEER_WAIT_MS : 0),
-    };
-    runSearchRing(networkSearch);
+  if (parsed?.terms.length) {
+    beginNetworkSearch({ query: parsed.query }, parsed.terms);
+    return;
   }
+  clearTimeout(networkSearch?.timer);
+  networkSearch = null;
   renderNetworkSearch();
 }
 
@@ -1602,16 +1619,16 @@ function runSearchRing(session) {
   lastSearchRingAt = Date.now();
   const searchId = crypto.randomUUID();
   session.ids.add(searchId);
-  searchRouter.start(searchId, session.query, session.ring);
+  searchRouter.start(searchId, session.criterion, session.ring);
   renderNetworkSearch();
   session.timer = setTimeout(() => void finishSearchRing(session), Math.max(SEARCH_RING_SPACING_MS, 2_000 * session.ring));
 }
 
 async function finishSearchRing(session) {
   if (networkSearch !== session) return;
-  const found = await countSearchMatches(session.terms);
+  const satisfied = await searchSatisfied(session);
   if (networkSearch !== session) return;
-  if (found < ENOUGH_SEARCH_RESULTS && session.ring < session.limit) {
+  if (!satisfied && session.ring < session.limit) {
     runSearchRing(session);
     return;
   }
@@ -1625,6 +1642,10 @@ elements.searchFurther.addEventListener('click', () => {
   session.limit = Math.min(MAX_SEARCH_HOPS, session.ring + 1);
   session.waitUntil = Date.now() + SEARCH_PEER_WAIT_MS;
   session.state = 'waiting';
+  if (session.criterion.post_id) {
+    postSearch = 'searching';
+    elements.postNotFound.hidden = true;
+  }
   runSearchRing(session);
   renderNetworkSearch();
 });
@@ -1657,46 +1678,10 @@ async function loadPostRoute() {
     await renderPosts();
     return;
   }
+  // The post is searched on other nodes in rings, like a search by terms.
   postSearch = 'searching';
-  report('Searching connected nodes for this post…');
-  const isConnected = () => [...peerStates.values()].includes('connected');
-  const deadline = Date.now() + (networkSettings.autoConnect ? FIRST_PEER_WAIT_MS : 0);
-  while (postSearch && !isConnected() && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  if (!postSearch) return;
-  const peerIds = [...peerStates]
-    .filter(([, state]) => state === 'connected')
-    .map(([nodeId]) => nodeId);
-  if (!peerIds.length) {
-    showPostNotFound('This post was not found on this device, and there are no connected nodes to ask.');
-    return;
-  }
-
-  const requestId = crypto.randomUUID();
-  let resolveFound;
-  const found = new Promise((resolve) => { resolveFound = resolve; });
-  const lookup = { postId: routePostId, awaitingPeers: new Set(peerIds), resolve: resolveFound, timeout: null };
-  lookup.timeout = setTimeout(() => {
-    if (pendingPostLookups.get(requestId) === lookup) pendingPostLookups.delete(requestId);
-    resolveFound(false);
-  }, 8_000);
-  pendingPostLookups.set(requestId, lookup);
-  for (const nodeId of peerIds) {
-    try {
-      peerConnections.sendMessage(nodeId, 'POST_REQUEST', { ids: [routePostId], request_id: requestId });
-    } catch {
-      lookup.awaitingPeers.delete(nodeId);
-    }
-  }
-  if (lookup.awaitingPeers.size === 0) {
-    clearTimeout(lookup.timeout);
-    pendingPostLookups.delete(requestId);
-    resolveFound(false);
-  }
-  const wasFound = await found;
-  if (wasFound || !postSearch) return;
-  showPostNotFound('The post was not found on this device or among connected nodes.');
+  elements.postNotFound.insertBefore(elements.networkSearch, elements.postNotFound.lastElementChild);
+  beginNetworkSearch({ post_id: routePostId });
 }
 
 function showPostNotFound(message) {

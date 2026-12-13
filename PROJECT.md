@@ -945,11 +945,8 @@ before verifying the post signature. `POST_REQUEST` includes a random
 UUIDv4 `request_id`; `POST_DATA` echoes it and includes a `hop_count`,
 while `POST_NOT_FOUND`
 includes it together with the missing `post_id`. A requester ignores
-responses for unknown request IDs. It searches only currently connected
-peers; if none are connected, it waits up to 15 seconds for one, or
-reports a miss immediately when automatic connection is off. Otherwise,
-it reports a miss after every queried peer responds negatively or the
-lookup timeout expires.
+responses for unknown request IDs. A post page whose post is not stored
+searches other nodes for it in rings instead (Section 11.5).
 `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, and `SHARE_EVENT` carry an event signed by
 the sender. A node answers `EVENT_REQUEST` for another author's event with
 `GOSSIP_EVENT`, which includes the author's public key, at the maximum hop
@@ -1063,6 +1060,14 @@ searched. The results page shows the field with the terms, then the
 matching posts, newest first, as they arrive. Local results appear at
 once.
 
+**A post by its ID.** A post page, `/posts/{post_id}`, whose post is not
+stored on the node searches other nodes for that ID in the same rings,
+and stops growing them once the post is found. A node that holds the post
+answers with it and up to 9 of its newest stored replies. When the post is
+not found, the not-found page offers **Search further**. Before a peer is
+connected, the page waits up to 15 seconds for one, or does not wait when
+automatic connection is off.
+
 **Matching.** A query has at most 64 UTF-16 code units and 8 terms
 separated by spaces. Queries and post texts are compared after the
 normalization used for blocked words (Section 7): compatibility forms,
@@ -1111,7 +1116,8 @@ with the highest limit can guess that the sender started it. Search
 offers no anonymity, and the interface must say so. Hiding the origin
 (for example, by lowering the limit at random) is left for later.
 
-**Compatibility.** The new messages raise the peer protocol to version 4,
+**Compatibility.** A `SEARCH_REQUEST` carries either `query` or
+`post_id`. The new messages raise the peer protocol to version 4,
 incompatible with version 3, as before: nodes must update together.
 
 ## 12. Propagation and local moderation
@@ -1381,9 +1387,11 @@ Implement Section 11.5 in steps:
     further**, and the search distance in Node settings.
 4.  Tests, including a browser scenario with nodes in a chain, and the
     documentation.
+5.  Post pages search other nodes for a missing post by its ID, in rings.
 
-All four steps are implemented. The browser scenario also covers **Search
-further** and a relaying node in Firefox, when Firefox is installed.
+All five steps are implemented. The browser scenarios also cover **Search
+further**, a relaying node in Firefox, when Firefox is installed, and a
+post link that finds a post two hops away.
 
 ## 18. Initial version success criteria
 

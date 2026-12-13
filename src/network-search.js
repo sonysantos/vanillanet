@@ -24,7 +24,8 @@ export class SearchRouter {
     send,
     // The node IDs of the connected neighbors.
     neighbors,
-    // Resolves to up to 10 matching results { post, text, public_key }.
+    // Resolves to up to 10 results { post, text, public_key } for a
+    // criterion: { query } or { post_id }.
     localResults,
     // Resolves to whether a result's signature and content are valid.
     verify,
@@ -35,19 +36,21 @@ export class SearchRouter {
     Object.assign(this, { send, neighbors, localResults, verify, onResults, now });
   }
 
-  // Sends this node's query to its neighbors and returns the number asked.
-  start(searchId, query, hopLimit) {
+  // Sends this node's search, for { query } or { post_id }, to its neighbors
+  // and returns the number asked.
+  start(searchId, criterion, hopLimit) {
     if (!Number.isSafeInteger(hopLimit) || hopLimit < 1 || hopLimit > MAX_SEARCH_HOPS) {
       throw new RangeError(`A search may travel 1 to ${MAX_SEARCH_HOPS} hops.`);
     }
     this.#remember(searchId, { from: null, hopLimit, own: true, passed: 0 });
-    return this.#forward({ search_id: searchId, query, hop_limit: hopLimit }, null);
+    return this.#forward({ search_id: searchId, ...criterion, hop_limit: hopLimit }, null);
   }
 
   // A query from a neighbor: answered once, and forwarded while hops remain.
   async receiveRequest(fromNodeId, payload) {
     if (!this.#allowQuery(fromNodeId)) return;
-    const { search_id: searchId, query, hop_limit: hopLimit } = payload;
+    const { search_id: searchId, hop_limit: hopLimit } = payload;
+    const criterion = Object.hasOwn(payload, 'post_id') ? { post_id: payload.post_id } : { query: payload.query };
     const known = this.#route(searchId);
     if (known && (known.own || known.hopLimit >= hopLimit)) return;
     if (known) {
@@ -57,9 +60,9 @@ export class SearchRouter {
     } else {
       this.#remember(searchId, { from: fromNodeId, hopLimit, own: false, passed: 0 });
     }
-    if (hopLimit > 1) this.#forward({ search_id: searchId, query, hop_limit: hopLimit - 1 }, fromNodeId);
+    if (hopLimit > 1) this.#forward({ search_id: searchId, ...criterion, hop_limit: hopLimit - 1 }, fromNodeId);
     if (known) return;
-    const results = (await this.localResults(query)).slice(0, MAX_SEARCH_RESULT_ITEMS);
+    const results = (await this.localResults(criterion)).slice(0, MAX_SEARCH_RESULT_ITEMS);
     if (results.length) this.#trySend(fromNodeId, 'SEARCH_RESULT', { search_id: searchId, results });
   }
 

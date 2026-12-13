@@ -326,7 +326,7 @@ connection without one after 45 seconds is closed.
 | `GOSSIP_POST` | `post`, `text`, `public_key`, `hop_count` | spreads a new post |
 | `GOSSIP_EVENT` | `event`, `public_key`, `hop_count` | spreads an event, or answers a request for another author's event |
 | `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, `SHARE_EVENT` | `event` | answers a request for the sender's own event |
-| `SEARCH_REQUEST` | `search_id`, `query`, `hop_limit` (1–6) | asks for posts whose text contains every term |
+| `SEARCH_REQUEST` | `search_id`, `hop_limit` (1–6), and either `query` or `post_id` | asks for posts whose text contains every term, or for one post |
 | `SEARCH_RESULT` | `search_id`, `results`: 1–10 of `{post, text, public_key}` | posts that match a search |
 
 `text` is at most 2 KiB. `public_key` is the key of the record's author;
@@ -344,7 +344,9 @@ store, offer, and forward (`PROJECT.md`, sections 5 and 12), so two nodes
 may hold different sets of records.
 
 **Search.** `search_id` is a lowercase UUIDv4, new for each ring of a
-search. `query` must already be normalized: at most 64 UTF-16 code units
+search. A request has either `query` or `post_id`, a lowercase UUIDv4; a
+node that holds that post answers with it and up to 9 of its newest stored
+replies, whatever its catalog would offer, as it answers `POST_REQUEST`. `query` must already be normalized: at most 64 UTF-16 code units
 and 8 terms separated by single spaces, after NFKC normalization, lower
 case, removal of format characters (Unicode category Cf), and collapsed
 spacing, as for blocked words; a message whose query changes under that

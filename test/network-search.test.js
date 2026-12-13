@@ -27,7 +27,8 @@ function network(links, posts = {}, { now = () => 0 } = {}) {
     routers.set(name, new SearchRouter({
       send: (to, type, payload) => queue.push({ from: name, to, message: parsePeerMessage(JSON.stringify(peerEnvelope(type, payload))) }),
       neighbors: () => [...neighbors.get(name)],
-      localResults: async (query) => {
+      localResults: async ({ query, post_id: postId }) => {
+        if (postId) return (posts[name] ?? []).filter(({ post }) => post.payload.post_id === postId);
         const { terms } = parseQuery(query);
         return (posts[name] ?? []).filter(({ text }) => matchesTerms(text, terms));
       },
@@ -55,13 +56,13 @@ test('a query travels up to its hop limit and results return along its path', as
   const net = network([['A', 'B'], ['B', 'C'], ['C', 'D']], {
     C: [result(1, 'Coffee at C')], D: [result(2, 'Coffee at D')],
   });
-  net.routers.get('A').start(SEARCH_ID, 'coffee', 2);
+  net.routers.get('A').start(SEARCH_ID, { query: 'coffee' }, 2);
   await net.run();
   assert.deepEqual(net.received.A, ['Coffee at C']);
   assert.equal(net.counts.requests.D, undefined, 'D is three hops away');
 
   const deeper = network([['A', 'B'], ['B', 'C'], ['C', 'D']], { D: [result(2, 'Coffee at D')] });
-  deeper.routers.get('A').start(SEARCH_ID, 'coffee', 3);
+  deeper.routers.get('A').start(SEARCH_ID, { query: 'coffee' }, 3);
   await deeper.run();
   assert.deepEqual(deeper.received.A, ['Coffee at D']);
 });
@@ -69,7 +70,7 @@ test('a query travels up to its hop limit and results return along its path', as
 test('each node answers a query once, even when it arrives by several paths', async () => {
   // A square: B and D both reach C.
   const net = network([['A', 'B'], ['A', 'D'], ['B', 'C'], ['D', 'C']], { C: [result(1, 'coffee')] });
-  net.routers.get('A').start(SEARCH_ID, 'coffee', 3);
+  net.routers.get('A').start(SEARCH_ID, { query: 'coffee' }, 3);
   await net.run();
   assert.deepEqual(net.received.A, ['coffee']);
   // The query does not come back to A as a new search.
@@ -79,7 +80,7 @@ test('each node answers a query once, even when it arrives by several paths', as
 test('a query that arrives later by a shorter path travels further, without a second answer', async () => {
   const net = network([['B', 'C'], ['C', 'D'], ['C', 'E']], { C: [result(1, 'coffee at C')], E: [result(2, 'coffee at E')] });
   // B's query reaches C with no hops left, so C answers but goes no further.
-  net.routers.get('B').start(SEARCH_ID, 'coffee', 1);
+  net.routers.get('B').start(SEARCH_ID, { query: 'coffee' }, 1);
   await net.run();
   assert.deepEqual(net.received.B, ['coffee at C']);
   assert.equal(net.counts.requests.E, undefined);
@@ -95,19 +96,19 @@ test('a node passes on at most 50 results per search and rejects forged ones', a
   const links = Array.from({ length: 7 }, (_, index) => ['A', `N${index}`]);
   const posts = Object.fromEntries(links.map(([, name], index) => [name, many.map((item, at) => result(index * 10 + at, item.text))]));
   const net = network(links, posts);
-  net.routers.get('A').start(SEARCH_ID, 'coffee', 1);
+  net.routers.get('A').start(SEARCH_ID, { query: 'coffee' }, 1);
   await net.run();
   assert.equal(net.received.A.length, MAX_RESULTS_PER_SEARCH);
 
   const forged = network([['A', 'B']], { B: [result(1, 'forged')] });
-  forged.routers.get('A').start(SEARCH_ID, 'forged', 1);
+  forged.routers.get('A').start(SEARCH_ID, { query: 'forged' }, 1);
   await assert.rejects(forged.run(), /invalid signature/u);
 });
 
 test('results arriving after the route expired are ignored', async () => {
   let time = 0;
   const net = network([['A', 'B']], { B: [result(1, 'coffee')] }, { now: () => time });
-  net.routers.get('A').start(SEARCH_ID, 'coffee', 1);
+  net.routers.get('A').start(SEARCH_ID, { query: 'coffee' }, 1);
   time = SEARCH_ROUTE_MS;
   await net.run();
   assert.equal(net.received.A, undefined);
@@ -129,6 +130,13 @@ test('a neighbor may send at most 10 queries a minute', async () => {
   assert.equal(net.counts.results, 11);
 });
 
+test('a search for a post ID finds that post two hops away', async () => {
+  const net = network([['A', 'B'], ['B', 'C']], { B: [result(1, 'other')], C: [result(2, 'wanted')] });
+  net.routers.get('A').start(SEARCH_ID, { post_id: postId(2) }, 2);
+  await net.run();
+  assert.deepEqual(net.received.A, ['wanted']);
+});
+
 test('search messages are validated, including the hop ceiling and a normalized query', () => {
   const parse = (type, payload) => parsePeerMessage(JSON.stringify(peerEnvelope(type, payload)));
   assert.equal(parse('SEARCH_REQUEST', { search_id: SEARCH_ID, query: 'coffee tea', hop_limit: 6 }).payload.hop_limit, 6);
@@ -140,6 +148,15 @@ test('search messages are validated, including the hop ceiling and a normalized 
     { search_id: SEARCH_ID, query: 'x'.repeat(65), hop_limit: 1 },
     { search_id: 'aaaaaaaa-0000-4000-8000-000000000001'.toUpperCase(), query: 'coffee', hop_limit: 1 },
     { search_id: SEARCH_ID, query: 'coffee', hop_limit: 1, extra: true },
+  ]) {
+    assert.throws(() => parse('SEARCH_REQUEST', payload), /SEARCH_REQUEST is invalid/u, JSON.stringify(payload));
+  }
+  assert.equal(parse('SEARCH_REQUEST', { search_id: SEARCH_ID, post_id: postId(1), hop_limit: 3 }).payload.post_id, postId(1));
+  for (const payload of [
+    { search_id: SEARCH_ID, post_id: postId(1), query: 'coffee', hop_limit: 1 },
+    { search_id: SEARCH_ID, post_id: 'not-a-uuid', hop_limit: 1 },
+    { search_id: SEARCH_ID, post_id: 'aaaaaaaa-0000-4000-8000-000000000001'.toUpperCase(), hop_limit: 1 },
+    { search_id: SEARCH_ID, hop_limit: 1 },
   ]) {
     assert.throws(() => parse('SEARCH_REQUEST', payload), /SEARCH_REQUEST is invalid/u, JSON.stringify(payload));
   }

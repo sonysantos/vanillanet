@@ -80,15 +80,23 @@ export function parsePeerMessage(data) {
       throw new TypeError('GOSSIP_EVENT is invalid.');
     }
   } else if (type === 'SEARCH_REQUEST') {
-    let normalized = false;
-    try {
-      const { query, terms } = parseQuery(payload.query);
-      normalized = query === payload.query && terms.length > 0;
-    } catch {
-      // Reported below as an invalid query.
+    // A search is for posts whose text has every term of `query`, or for
+    // the post `post_id` and its replies.
+    const byPost = Object.hasOwn(payload, 'post_id');
+    let validCriterion = false;
+    if (byPost) {
+      validCriterion = typeof payload.post_id === 'string' && UUID_V4.test(payload.post_id) &&
+        payload.post_id === payload.post_id.toLowerCase();
+    } else {
+      try {
+        const { query, terms } = parseQuery(payload.query);
+        validCriterion = query === payload.query && terms.length > 0;
+      } catch {
+        // Reported below as an invalid query.
+      }
     }
-    if (!exactKeys(payload, ['search_id', 'query', 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
-      payload.search_id !== payload.search_id.toLowerCase() || !normalized ||
+    if (!exactKeys(payload, ['search_id', byPost ? 'post_id' : 'query', 'hop_limit']) || !UUID_V4.test(payload.search_id) ||
+      payload.search_id !== payload.search_id.toLowerCase() || !validCriterion ||
       !Number.isSafeInteger(payload.hop_limit) || payload.hop_limit < 1 || payload.hop_limit > MAX_SEARCH_HOPS) {
       throw new TypeError('SEARCH_REQUEST is invalid.');
     }
