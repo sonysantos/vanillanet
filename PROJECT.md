@@ -656,8 +656,9 @@ by the sites it approved. The initial settings are: only public unicast
 addresses, checked when connecting so that DNS cannot redirect the fetch
 afterwards; no redirects; a 10-second timeout and an 8-KiB response limit;
 at most 4 checks at a time; 5 registrations per client IP per hour; and
-at most 256 sites, one entry per server key and per address, kept in a
-file next to the server key. A site may approve sites on loopback only
+at most 10,000 sites (256 before federation), one entry per server key
+and per address, kept in a file next to the server key. `GET /api/sites`
+lists the site's own announcement and up to 256 random approved sites. A site may approve sites on loopback only
 when its operator enables that for development.
 
 When a site approves a new site, it introduces itself by registering its
@@ -713,10 +714,19 @@ with another random site. Both sides prove their server keys with signed
 challenges, as nodes and servers do (Section 9.2.1). Because a site's
 signaling endpoint is on the site's own host, a successful link also
 proves control of the site and counts as a successful check. A site may
-keep thousands of approved sites in its registry, instead of the 256 of
-Section 9.7; those without a link
-are checked by HTTP as before, and a site without a successful check or
-link for 7 days is dropped.
+keep thousands of approved sites in its registry (initially 10,000);
+those without a link are checked by HTTP as before, up to 64 per round,
+and a site without a successful check or link for 7 days is dropped.
+
+Links use a WebSocket at `/federation` on the site's address. Linking
+must finish within 10 seconds; a site accepts at most 4 pending links per
+IP address and dials at most 8 sites at a time, every 30 seconds while it
+has room. A site that cannot be linked is tried again after 10 minutes,
+doubling up to 6 hours; a lost link is replaced by another site, and the
+same site is dialed again only after 30 seconds. When two sites dial each
+other at the same time, both keep the link dialed by the lower server
+ID. A link may also refresh the stored announcement of the linked site.
+`VANILLA_FEDERATION_MAX_LINKS` can lower the limit of 256 links.
 
 **Link lists.** Each site tells its linked sites which sites it is
 linked to (at most 256 IDs) and updates them when links change. A site
@@ -1271,6 +1281,10 @@ Implement Section 9.8 in steps:
 6.  A test with three local sites where the first and third are not
     linked and their nodes meet by affinity.
 7.  The deployment guide of Phase 8.
+
+The first two steps are implemented. A simulation of random meshes with
+256 links per site reached every pair of sites within two hops up to
+10,000 sites, and 89% of the pairs with 30,000 sites.
 
 ## 18. Initial version success criteria
 

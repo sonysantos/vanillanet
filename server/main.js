@@ -54,14 +54,28 @@ if (siteUrl !== undefined) {
   siteRegistry.start();
 }
 
+// A site links to other sites of its registry (federation), at most 256.
+const maxLinks = process.env.VANILLA_FEDERATION_MAX_LINKS === undefined ? undefined : Number(process.env.VANILLA_FEDERATION_MAX_LINKS);
+if (maxLinks !== undefined && !(Number.isSafeInteger(maxLinks) && maxLinks >= 0 && maxLinks <= 256)) {
+  throw new RangeError('VANILLA_FEDERATION_MAX_LINKS must be an integer from 0 to 256.');
+}
+const federationOptions = {
+  allowLoopback: process.env.VANILLA_SITES_ALLOW_LOOPBACK === 'true',
+  ...(maxLinks === undefined ? {} : { maxLinks }),
+};
+
 const server = await createSignalingServer({
-  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, limits,
+  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, federationOptions, limits,
 });
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);
 process.stdout.write(`Server ID: ${server.serverId}\n`);
 process.stdout.write(`Announced endpoints: ${server.endpoints.join(', ')}\n`);
 if (server.siteUrl) process.stdout.write(`Site: ${server.siteUrl} (app files from ${siteDirectory})\n`);
+server.federation?.onChange(({ type, serverId }) => {
+  process.stdout.write(`${type === 'linked' ? 'Linked to' : 'Unlinked from'} site ${serverId}\n`);
+});
+server.federation?.start();
 
 async function shutdown() {
   await siteRegistry?.stop();

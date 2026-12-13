@@ -210,6 +210,32 @@ test('learns sites from the lists of other sites, but only those that prove thei
   assert.deepEqual(posts, [{ url: 'https://c.example.org/', body: { url: 'https://self.example.org/' } }]);
 });
 
+test('a link to a site counts as a check and may renew its announcement', async () => {
+  const a = await createIdentity();
+  let time = Date.parse('2026-12-10T00:00:00.000Z');
+  const network = { 'https://a.example.org/': await siteAnnouncement(a, 'a.example.org', { now: time }) };
+  const registry = createSiteRegistry({ requestJson: serve(network), now: () => time });
+  await registry.register('https://a.example.org/');
+  delete network['https://a.example.org/'];
+  time += RECHECK_AFTER_MS;
+  await registry.maintain();
+  assert.equal(registry.entries()[0].failures, 1);
+
+  const renewed = await siteAnnouncement(a, 'a.example.org', { now: time });
+  await registry.markLinked(a.nodeId, renewed);
+  assert.equal(registry.entries()[0].failures, 0);
+  assert.equal(registry.list()[0].payload.issued_at, renewed.payload.issued_at);
+  // An announcement for another address does not replace the stored one.
+  await registry.markLinked(a.nodeId, await siteAnnouncement(a, 'b.example.org', { now: time + 1000 }));
+  assert.equal(registry.list()[0].payload.site_url, 'https://a.example.org/');
+
+  // A linked site is not checked again by HTTP.
+  registry.useLinkCheck((serverId) => serverId === a.nodeId);
+  time += 2 * RECHECK_AFTER_MS;
+  await registry.maintain();
+  assert.equal(registry.entries()[0].failures, 0);
+});
+
 test('a full list makes room only by dropping a site that keeps failing', async () => {
   const [a, b, c] = await Promise.all([1, 2, 3].map(() => createIdentity()));
   let time = Date.parse('2026-12-10T00:00:00.000Z');

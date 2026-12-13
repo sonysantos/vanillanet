@@ -26,6 +26,7 @@ import {
   signalingEnvelope,
   validateSignalingPayload,
 } from '../src/signaling-protocol.js';
+import { FEDERATION_PATH, createFederation } from './federation.js';
 import { createSiteFiles } from './site-files.js';
 import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.js';
 
@@ -97,6 +98,9 @@ export async function createSignalingServer({
   siteUrl = undefined,
   siteDirectory = undefined,
   siteRegistry = undefined,
+  // Options of the links to other sites (server/federation.js). A site with
+  // a registry federates unless this is null.
+  federationOptions = {},
   trustProxyHeader = process.env.VANILLA_TRUST_PROXY === 'true',
   now = Date.now,
   getClientIp = (request) => {
@@ -163,6 +167,9 @@ export async function createSignalingServer({
   }
 
   const siteFile = siteDirectory === undefined ? null : createSiteFiles(siteDirectory);
+  const federation = siteUrl && siteRegistry && federationOptions !== null
+    ? createFederation({ identity: serverIdentity, registry: siteRegistry, announcement: currentAnnouncement, ...federationOptions })
+    : null;
 
   // Registrations per client IP, as a token bucket refilled over an hour.
   const registrationBuckets = new Map();
@@ -247,13 +254,13 @@ export async function createSignalingServer({
       return reply(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' }, 'Method not allowed');
     }
     if (pathname === SITES_PATH && siteRegistry) {
-      // This site first, then the sites it approved.
+      // This site first, then a sample of the sites it approved.
       const own = siteUrl ? [await currentAnnouncement()] : [];
       return reply(200, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-cache',
         'access-control-allow-origin': '*',
-      }, JSON.stringify({ sites: [...own, ...siteRegistry.list()] }));
+      }, JSON.stringify({ sites: [...own, ...siteRegistry.sample()] }));
     }
     if (pathname === ANNOUNCEMENT_PATH) {
       return reply(200, {
@@ -428,6 +435,11 @@ export async function createSignalingServer({
 
   webSocketServer.on('connection', (socket, request) => {
     const ip = getClientIp(request);
+    if (new URL(request.url, 'http://localhost').pathname === FEDERATION_PATH) {
+      if (federation) federation.accept(socket, ip);
+      else socket.close(1008, 'This server does not federate');
+      return;
+    }
     const unauthenticatedCount = unauthenticatedByIp.get(ip) ?? 0;
     if (unauthenticatedCount >= limits.unauthenticatedConnectionsPerIp) {
       socket.close(1013, 'Unauthenticated connection limit exceeded');
@@ -505,10 +517,12 @@ export async function createSignalingServer({
       return [...endpoints];
     },
     siteUrl: siteUrl ?? null,
+    federation,
     host,
     port: httpServer.address().port,
     webSocketServer,
     async close() {
+      federation?.stop();
       clearInterval(heartbeatTimer);
       for (const socket of webSocketServer.clients) socket.terminate();
       await new Promise((resolve) => webSocketServer.close(() => resolve()));

@@ -13,7 +13,10 @@ import { isRelayableAnnouncement, normalizeSiteUrl, verifyServerAnnouncement } f
 
 export const ANNOUNCEMENT_PATH = '/.well-known/vanilla-server.json';
 export const SITES_PATH = '/api/sites';
-export const MAX_SITES = 256;
+// A site may know thousands of sites but links to at most 256 of them
+// (server/federation.js), and lists a sample of them to others.
+export const MAX_SITES = 10_000;
+export const MAX_LISTED_SITES_SAMPLE = 256;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_ANNOUNCEMENT_FETCH_BYTES = 8 * 1024;
 const MAX_LIST_FETCH_BYTES = 1024 * 1024;
@@ -25,7 +28,8 @@ export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 const FIRST_MAINTENANCE_DELAY_MS = 60 * 1000;
 export const RECHECK_AFTER_MS = 12 * 60 * 60 * 1000;
 export const DROP_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-const RECHECKS_PER_ROUND = 16;
+const RECHECKS_PER_ROUND = 64;
+const RECHECKS_AT_ONCE = 8;
 const EXCHANGES_PER_ROUND = 4;
 const NEW_SITES_PER_ROUND = 16;
 // A full list makes room only by dropping a site that failed this many checks.
@@ -73,15 +77,15 @@ function reachError(error) {
 // are contacted, checked when connecting so that DNS cannot point elsewhere
 // afterwards; redirects are not followed. With allowLoopback, a site on
 // this machine is also accepted, for development.
-export function requestSiteJson(siteUrl, path, {
-  method = 'GET', body = undefined, maxBytes = MAX_ANNOUNCEMENT_FETCH_BYTES, allowLoopback = false, timeoutMs = FETCH_TIMEOUT_MS,
-} = {}) {
+// Returns a DNS lookup for outgoing connections to sites, or throws when
+// the URL itself is not allowed. The lookup refuses names that resolve to
+// non-public addresses, at connection time.
+export function siteConnectionLookup(url, allowLoopback = false) {
   const allowed = (address) => isPublicAddress(address) || (allowLoopback && isLoopbackAddress(address));
-  const url = new URL(path, siteUrl);
-  if (url.protocol === 'http:' && !allowLoopback) return Promise.reject(new SiteCheckError('The site must use https://.'));
+  if (['http:', 'ws:'].includes(url.protocol) && !allowLoopback) throw new SiteCheckError('The site must use https://.');
   const literal = url.hostname.replace(/^\[|\]$/gu, '');
-  if (isIP(literal) && !allowed(literal)) return Promise.reject(new SiteCheckError('The site address is not a public address.'));
-  const lookup = (hostname, options, callback) => {
+  if (isIP(literal) && !allowed(literal)) throw new SiteCheckError('The site address is not a public address.');
+  return (hostname, options, callback) => {
     dnsLookup(hostname, { ...options, all: true }, (error, addresses) => {
       if (error) return callback(error);
       if (addresses.length === 0 || !addresses.every(({ address }) => allowed(address))) {
@@ -91,6 +95,18 @@ export function requestSiteJson(siteUrl, path, {
       return callback(null, addresses[0].address, addresses[0].family);
     });
   };
+}
+
+export function requestSiteJson(siteUrl, path, {
+  method = 'GET', body = undefined, maxBytes = MAX_ANNOUNCEMENT_FETCH_BYTES, allowLoopback = false, timeoutMs = FETCH_TIMEOUT_MS,
+} = {}) {
+  const url = new URL(path, siteUrl);
+  let lookup;
+  try {
+    lookup = siteConnectionLookup(url, allowLoopback);
+  } catch (error) {
+    return Promise.reject(error);
+  }
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
@@ -157,6 +173,9 @@ export function createSiteRegistry({
   let saving = Promise.resolve();
   let maintaining = null;
   let timers = [];
+  // A linked site proves its key at its own address all the time, so it
+  // needs no other check. Set by the federation.
+  let isLinked = () => false;
 
   async function save() {
     if (!file) return;
@@ -272,10 +291,13 @@ export function createSiteRegistry({
   async function maintain() {
     const time = now();
     const stale = sites
+      .filter((site) => !isLinked(serverIdOf(site)))
       .filter((site) => time - Date.parse(site.checked_at) >= RECHECK_AFTER_MS || (site.failures ?? 0) > 0)
       .sort((left, right) => Date.parse(left.checked_at) - Date.parse(right.checked_at))
       .slice(0, RECHECKS_PER_ROUND);
-    for (const record of stale) await recheck(record);
+    for (let index = 0; index < stale.length; index += RECHECKS_AT_ONCE) {
+      await Promise.all(stale.slice(index, index + RECHECKS_AT_ONCE).map(recheck));
+    }
 
     const sources = shuffled(sites.filter(({ failures = 0 }) => failures === 0)).slice(0, EXCHANGES_PER_ROUND);
     const candidates = new Set();
@@ -316,6 +338,45 @@ export function createSiteRegistry({
     // Signed announcements of the approved sites.
     list() {
       return sites.map(({ announcement }) => structuredClone(announcement));
+    },
+
+    // Announcements of up to `count` random sites whose last check worked.
+    sample(count = MAX_LISTED_SITES_SAMPLE) {
+      return shuffled(sites.filter(({ failures = 0 }) => failures === 0)).slice(0, count)
+        .map(({ announcement }) => structuredClone(announcement));
+    },
+
+    // Server IDs and addresses of the approved sites.
+    entries() {
+      return sites.map((site) => ({ serverId: serverIdOf(site), siteUrl: siteUrlOf(site), failures: site.failures ?? 0 }));
+    },
+
+    has(serverId, siteUrl) {
+      return sites.some((site) => serverIdOf(site) === serverId && (siteUrl === undefined || siteUrlOf(site) === siteUrl));
+    },
+
+    useLinkCheck(check) {
+      isLinked = check;
+    },
+
+    // A link to a site proved its key at the site's address: that counts as
+    // a successful check, and a newer announcement from the link replaces
+    // the stored one when it names the same address.
+    async markLinked(serverId, announcement = null) {
+      const record = sites.find((site) => serverIdOf(site) === serverId);
+      if (!record) return;
+      let replacement = record.announcement;
+      if (announcement && isRelayableAnnouncement(announcement)) {
+        try {
+          const payload = await verifyServerAnnouncement(announcement, { now: now() });
+          if (payload.server_id === serverId && payload.site_url === siteUrlOf(record) &&
+            Date.parse(payload.issued_at) > Date.parse(record.announcement.payload.issued_at)) replacement = announcement;
+        } catch {
+          // The stored announcement stays.
+        }
+      }
+      sites = sites.map((site) => (site === record
+        ? { ...site, announcement: replacement, checked_at: new Date(now()).toISOString(), failures: 0 } : site));
     },
 
     // Checks a submitted site address and approves it. Throws SiteCheckError

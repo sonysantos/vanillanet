@@ -154,6 +154,12 @@ itself there in return, and every hour each site checks its sites again,
 drops those unreachable for a week, and reads the lists of a few others,
 verifying each new site at its own address.
 
+Sites also link to one another (federation): each keeps WebSocket links
+at `/federation` with up to 256 random sites of its list
+(`VANILLA_FEDERATION_MAX_LINKS` can lower this), proves its key to them,
+and tells them which sites it is linked to. Sharing nodes and forwarding
+signaling through these links are not implemented yet.
+
 A node reads the list of its own site and learns other sites from its
 neighbors; the **Vanilla sites** panel lists them. It connects to the
 signaling service of its own site and of other sites, up to the

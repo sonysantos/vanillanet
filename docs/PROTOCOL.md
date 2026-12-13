@@ -122,7 +122,7 @@ other sites:
   fails; `400`, `413`, or `415` for malformed requests; `429` when the
   client IP sent too many registrations.
 - `GET /api/sites` answers `{sites: [...]}`: the site's own announcement
-  first, then the announcements of the sites it approved, with
+  first, then the announcements of up to 256 random sites it approved, with
   `Access-Control-Allow-Origin: *`. A reader must verify each
   announcement itself.
 
@@ -190,7 +190,51 @@ ones, 4001 when authentication times out, and 4002 when the same node
 connects again (the newer connection stays). The server stores nothing
 about nodes after they disconnect.
 
-## 7. Peer protocol (WebRTC DataChannel, version 3)
+## 7. Federation between sites (WebSocket, version 1)
+
+Vanilla sites link to one another (`PROJECT.md`, Section 9.8) over a
+WebSocket at `/federation` on the site's own address (`wss://` for an
+`https://` site). Every message is a text frame of at most 64 KiB:
+
+```json
+{ "protocol": "vanilla-federation", "version": 1, "type": "…", "payload": { … } }
+```
+
+**Linking.** Both sites prove their keys:
+
+1. Dialing site → `LINK_INIT`: `announcement` (its current signed site
+   announcement, which must have a `site_url`) and `client_nonce` (32
+   random bytes in Base64url).
+2. The accepting site checks the announcement and that the site is in its
+   registry with that server ID and address; if not, it tries to approve
+   it now by fetching its `.well-known` announcement, and otherwise closes
+   with 4003. It answers `LINK_CHALLENGE`: `announcement` (its own) and
+   `envelope`, a `LINK_SERVER_AUTH` envelope signed by it with
+   `server_id`, `peer_server_id`, `client_nonce` (echoed), and `nonce`
+   (32 new random bytes).
+3. The dialing site checks that the announcement is the one it expects
+   for that address (same server ID and `site_url`) and the signature,
+   then answers `LINK_RESPONSE`: `envelope`, a `LINK_AUTH` envelope signed
+   by it with `server_id`, `peer_server_id`, and `nonce`.
+4. The accepting site checks the signature and answers `LINKED` with an
+   empty payload.
+
+Linking must finish within 10 seconds. A site accepts at most 4 pending
+links per IP address.
+
+**After linking:**
+
+| Type | Payload | Use |
+|---|---|---|
+| `LINKS` | `server_ids`: up to 256 server IDs | the sites the sender is linked to, sent when the link opens and after changes |
+
+**Closing codes.** 4003: the site is not approved; 4004: the two sites
+are already linked (when both dial each other, the link dialed by the
+lower server ID stays); 4005: the link limit is reached; 1008: an invalid
+message. A site processes at most 100 messages per second per link, with
+bursts of 400.
+
+## 8. Peer protocol (WebRTC DataChannel, version 3)
 
 Nodes connect with WebRTC using the signaling messages above, then open a
 reliable, ordered DataChannel labeled `vanilla-v1`. Only the node with the
@@ -249,7 +293,7 @@ connection, queues at most 400 frames or 512 KiB, and closes the
 connection when a frame is invalid or too large. The sender keeps its
 buffer under 256 KiB.
 
-## 8. Encrypted backups
+## 9. Encrypted backups
 
 A backup file is JSON with exactly these properties:
 
