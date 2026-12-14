@@ -131,7 +131,8 @@ export function openLocalDatabase({ indexedDB = globalThis.indexedDB, name = DAT
         database.createObjectStore('peer-identities', { keyPath: 'node_id' });
       }
       // When this node received each interaction with its own posts
-      // (src/notifications.js): { id, received_at }.
+      // (src/notifications.js): { id, received_at }, and `seen: true` once
+      // the owner saw it on the feed. Older records have no `seen`.
       if (!database.objectStoreNames.contains('interaction-arrivals')) {
         database.createObjectStore('interaction-arrivals', { keyPath: 'id' });
       }
@@ -466,6 +467,25 @@ export function addInteractionArrivals(database, arrivals) {
       const request = store.get(id);
       request.onsuccess = () => {
         if (!request.result) store.put({ id, received_at: receivedAt });
+      };
+    }
+  });
+}
+
+// The interactions the owner already saw on the feed, by ID.
+export async function listSeenInteractions(database) {
+  const records = await requestResult(database.transaction('interaction-arrivals').objectStore('interaction-arrivals').getAll());
+  return new Set(records.filter((record) => record.seen === true).map((record) => record.id));
+}
+
+// Marks recorded interactions as seen; IDs without a record are ignored.
+export function markInteractionsSeen(database, ids) {
+  return transactionResult(database, ['interaction-arrivals'], 'readwrite', (transaction) => {
+    const store = transaction.objectStore('interaction-arrivals');
+    for (const id of ids) {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result && request.result.seen !== true) store.put({ ...request.result, seen: true });
       };
     }
   });

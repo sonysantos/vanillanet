@@ -64,6 +64,24 @@ test('posts are ordered by the latest arrival and counted without blocked nodes'
   assert.ok(!flagOnly.some((item) => item.post.payload.post_id === liked.payload.post_id));
 });
 
+test('interactions already seen on the feed do not make a post new', async () => {
+  const { owner, other, posts, events, liked, answered, reply } = await scene();
+  const interactions = interactionsWithOwnPosts({ posts, events, nodeId: owner.nodeId });
+  const arrivals = new Map(interactions.map((interaction) => [interaction.id, '2026-03-02T00:00:00.000Z']));
+  const seenAt = '2026-03-01T00:00:00.000Z';
+  const isNew = (items, post) => items.find((item) => item.post.payload.post_id === post.payload.post_id).isNew;
+  // The reply was shown on the feed; its post has nothing else.
+  const seenIds = new Set([reply.payload.post_id]);
+  let items = summarizeNotifications({ posts, events, nodeId: owner.nodeId, arrivals, seenAt, seenIds });
+  assert.equal(isNew(items, answered), false);
+  assert.equal(isNew(items, liked), true);
+  // A like that was not seen keeps a post new beside a seen reply.
+  const like = await createInteractionEvent(other, answered.payload.post_id, 'like', 1);
+  arrivals.set(like.payload.event_id, '2026-03-02T00:00:00.000Z');
+  items = summarizeNotifications({ posts, events: [...events, like], nodeId: owner.nodeId, arrivals, seenAt, seenIds });
+  assert.equal(isNew(items, answered), true);
+});
+
 test('an interaction without a recorded arrival waits until it is recorded', async () => {
   const { owner, posts, events } = await scene();
   assert.deepEqual(summarizeNotifications({ posts, events, nodeId: owner.nodeId, arrivals: new Map() }), []);

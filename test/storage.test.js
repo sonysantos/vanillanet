@@ -37,6 +37,8 @@ import {
   addInteractionArrivals,
   getNotificationsSeenAt,
   listInteractionArrivals,
+  listSeenInteractions,
+  markInteractionsSeen,
   saveNotificationsSeenAt,
 } from '../src/storage.js';
 
@@ -421,6 +423,26 @@ test('records each interaction arrival once and remembers when notifications wer
     ]);
     await saveNotificationsSeenAt(database, '2026-03-01T00:00:00.000Z');
     assert.equal(await getNotificationsSeenAt(database), '2026-03-01T00:00:00.000Z');
+  } finally {
+    database.close();
+  }
+});
+
+test('marks recorded interactions as seen without changing their arrival', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    await addInteractionArrivals(database, [
+      { id: 'a', received_at: '2026-01-01T00:00:00.000Z' }, { id: 'b', received_at: '2026-01-02T00:00:00.000Z' },
+    ]);
+    assert.deepEqual([...await listSeenInteractions(database)], []);
+    await markInteractionsSeen(database, ['a', 'not-recorded']);
+    assert.deepEqual([...await listSeenInteractions(database)], ['a']);
+    // Recording an arrival again keeps the record as it was.
+    await addInteractionArrivals(database, [{ id: 'a', received_at: '2026-02-01T00:00:00.000Z' }]);
+    assert.deepEqual([...await listSeenInteractions(database)], ['a']);
+    assert.deepEqual([...await listInteractionArrivals(database)], [
+      ['a', '2026-01-01T00:00:00.000Z'], ['b', '2026-01-02T00:00:00.000Z'],
+    ]);
   } finally {
     database.close();
   }

@@ -73,6 +73,8 @@ import {
   addInteractionArrivals,
   getNotificationsSeenAt,
   listInteractionArrivals,
+  listSeenInteractions,
+  markInteractionsSeen,
   saveNotificationsSeenAt,
 } from './storage.js';
 import { backfilledArrival, interactionsWithOwnPosts, summarizeNotifications } from './notifications.js';
@@ -1319,7 +1321,9 @@ let notificationsOpenedAfter;
 // Records when interactions with the owner's posts arrived, then shows the
 // number of posts with new ones on the feed, or the list on /notifications.
 async function renderNotifications(posts, events, contents) {
-  let [seenAt, arrivals] = await Promise.all([getNotificationsSeenAt(database), listInteractionArrivals(database)]);
+  let [seenAt, arrivals, seenIds] = await Promise.all([
+    getNotificationsSeenAt(database), listInteractionArrivals(database), listSeenInteractions(database),
+  ]);
   const now = new Date();
   const missing = interactionsWithOwnPosts({ posts, events, nodeId: identity.nodeId })
     .filter((interaction) => !arrivals.has(interaction.id));
@@ -1340,7 +1344,7 @@ async function renderNotifications(posts, events, contents) {
   }
   const items = summarizeNotifications({
     posts, events, nodeId: identity.nodeId, arrivals, blockedAuthors: moderationSettings.blockedAuthors,
-    seenAt: routeNotifications ? notificationsOpenedAfter ?? seenAt : seenAt,
+    seenAt: routeNotifications ? notificationsOpenedAfter ?? seenAt : seenAt, seenIds,
   });
   if (isFeed) {
     const unread = items.filter((item) => item.isNew).length;
@@ -1831,6 +1835,12 @@ async function finishSearchRing(session) {
 }
 
 elements.newPosts.addEventListener('click', async () => {
+  // The replies to own posts that this shows are seen: they no longer count
+  // as notifications. Only posts that waited are marked, not the whole feed.
+  if (feedShownIds) {
+    const waiting = (await listAllPosts(database)).map((post) => post.payload.post_id).filter((id) => !feedShownIds.has(id));
+    await markInteractionsSeen(database, waiting);
+  }
   feedShownIds = null;
   feedFilling = false;
   await renderPosts();

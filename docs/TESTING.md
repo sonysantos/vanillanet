@@ -47,6 +47,8 @@ headless browsers on one machine. The scenarios are:
   its new posts button, while it shows the reader's own posts at once;
 - a like and a reply that become a notification on the feed's link, the
   tab title, and the notifications page, cleared once the page is opened;
+- a reply revealed with the new posts button that no longer counts as a
+  notification, also after a reload;
 - a reply written below its post that survives a redraw, is canceled with
   Esc, and keeps its draft apart from a new post's;
 - a node that was away catching up;

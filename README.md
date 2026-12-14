@@ -415,6 +415,7 @@ your own posts appear at once. An empty feed first fills with up to 10
 posts. `/notifications`, linked from the feed, lists your posts that other
 nodes liked, shared, flagged, or answered, latest interaction first; the
 link and the tab title show how many have news since you last looked.
+Replies that you reveal with **Show new posts** count as seen.
 Replies are written right below the post they answer; Esc cancels one
 and keeps its draft for later.
 

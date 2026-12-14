@@ -36,16 +36,18 @@ export function backfilledArrival(createdAt, now) {
 
 // The posts to list, newest interaction first: { post, likes, shares, flags,
 // replies, lastAt, isNew }. Interactions of blocked nodes are left out, and
-// a post is new when an interaction reached this node after `seenAt`.
-export function summarizeNotifications({ posts, events, nodeId, arrivals, blockedAuthors = [], seenAt = null }) {
+// a post is new when an interaction reached this node after `seenAt` and is
+// not in `seenIds`, the interactions the owner already saw on the feed.
+export function summarizeNotifications({ posts, events, nodeId, arrivals, blockedAuthors = [], seenAt = null, seenIds = new Set() }) {
   const blocked = new Set(blockedAuthors);
   const byPost = new Map();
   for (const interaction of interactionsWithOwnPosts({ posts, events, nodeId })) {
     if (blocked.has(interaction.author)) continue;
     const arrivedAt = arrivals.get(interaction.id);
     if (!arrivedAt) continue;
-    const entry = byPost.get(interaction.post_id) ?? { likes: 0, shares: 0, flags: 0, replies: 0, lastAt: '' };
+    const entry = byPost.get(interaction.post_id) ?? { likes: 0, shares: 0, flags: 0, replies: 0, lastAt: '', isNew: false };
     if (arrivedAt > entry.lastAt) entry.lastAt = arrivedAt;
+    if ((!seenAt || arrivedAt > seenAt) && !seenIds.has(interaction.id)) entry.isNew = true;
     byPost.set(interaction.post_id, entry);
   }
   const postsById = new Map(posts.map((post) => [post.payload.post_id, post]));
@@ -56,7 +58,7 @@ export function summarizeNotifications({ posts, events, nodeId, arrivals, blocke
     const entry = byPost.get(post.payload.answer_to);
     if (entry && post.payload.author !== nodeId && !blocked.has(post.payload.author)) entry.replies += 1;
   }
-  return [...byPost].map(([postId, entry]) => ({ post: postsById.get(postId), ...entry, isNew: !seenAt || entry.lastAt > seenAt }))
+  return [...byPost].map(([postId, entry]) => ({ post: postsById.get(postId), ...entry }))
     .filter((item) => item.post)
     .sort((left, right) => right.lastAt.localeCompare(left.lastAt));
 }

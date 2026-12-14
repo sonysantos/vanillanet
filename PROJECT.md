@@ -1327,8 +1327,11 @@ time, never later than the moment they are first seen, and count as
 already seen. Interactions of the owner, of blocked nodes, and likes or
 flags later withdrawn do not count. The main feed links to the page and,
 with the browser tab's title, shows the number of posts with interactions
-that arrived since the page was last opened, as in "Notifications (3)";
-opening the page clears it. Interactions spread from node to node, so
+that arrived since the page was last opened, in a count beside the
+link; opening the page clears it. Replies to the owner's posts that the
+owner reveals with the feed's new posts button are seen and no longer
+count; replies already on the feed when the page loads still do, since
+the owner may not have scrolled to them. Interactions spread from node to node, so
 some may never reach the owner's node. Arrival times are kept in
 IndexedDB, not in backups, and start over after a restore. There is no
 option to follow an author (Section 19.1).

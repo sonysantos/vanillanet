@@ -273,6 +273,34 @@ try {
     }, 'no new notifications after the page was opened');
   });
 
+  await scenario('replies shown with the new posts button no longer count as notifications', async () => {
+    const [a, b] = [await start('chromium', 'A9'), await start('chromium', 'B9')];
+    await a.waitForPeers(1);
+    await a.fillFeed();
+    await a.publish('A asks again');
+    await b.waitForPost('A asks again');
+    await b.evaluate(`(() => {
+      const card = [...document.querySelectorAll('#post-list .post-card')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A asks again');
+      card.querySelector('button[title="Reply"]').click();
+      document.querySelector('#post-text').value = 'B replies only';
+      document.querySelector('#post-form').requestSubmit();
+      return true;
+    })()`);
+    const count = () => a.evaluate(`(() => {
+      const pill = document.querySelector('#notifications-count');
+      return pill.hidden ? 'none' : pill.textContent;
+    })()`).catch(() => null);
+    await waitFor(async () => await count() === '1' && await a.waitingPosts() === 1, 'the reply waiting behind the button');
+    await a.evaluate("(() => { document.querySelector('#new-posts').click(); return true; })()");
+    await waitFor(async () => await count() === 'none', 'the shown reply no longer counted');
+    // It stays seen after the page reloads.
+    await a.evaluate("(() => { location.reload(); return true; })()");
+    await waitFor(async () => await a.evaluate(`[...document.querySelectorAll('#post-list .post-body')]
+      .some((body) => body.textContent === 'B replies only')`).catch(() => false), 'the feed after reloading');
+    await waitFor(async () => await count() === 'none', 'no notification after reloading');
+  });
+
   await scenario('a reply is written below its post, Esc cancels it, and drafts are kept', async () => {
     const a = await start('chromium', 'Replier');
     await a.publish('Original question');
