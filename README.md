@@ -24,7 +24,8 @@ Vanilla site.
 > temporary posts, encrypted backups, notifications, and search across
 > nodes are implemented. Vanilla sites serve the app, keep a list of one
 > another, and federate so that nodes of every site form one network.
-> Nothing has been tried yet on real networks or real servers; see
+> The first site runs at https://vanill.app/, but nodes on different
+> networks and federation between real sites have not been tried yet; see
 > [docs/TESTING.md](docs/TESTING.md).
 
 ## Vanilla is a proof of concept

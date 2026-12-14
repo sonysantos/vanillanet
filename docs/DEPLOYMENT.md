@@ -6,34 +6,71 @@ that nodes of every site form one network. A site stores no posts or
 identities: those stay in the browsers. This guide sets one up on a Linux
 server behind a TLS proxy.
 
-Vanilla is a proof of concept. Real deployments have not been tested yet
-(see [TESTING.md](TESTING.md)); please report what works and what does not.
+Vanilla is a proof of concept. The first site, `https://vanill.app/`, was
+set up with this guide on Ubuntu 24.04 with Caddy; other systems, nginx,
+and coturn have not been tried (see [TESTING.md](TESTING.md)). Please
+report what works and what does not.
 
 ## What you need
 
-- A server with a public IP address, reachable on ports 80 and 443.
-- A domain name pointing to it, for example `vanilla.example.org`.
-- Node.js (the project is tested with Node.js 24) and npm.
+- A server with a public IP address. The examples use Ubuntu 24.04.
+- A domain name, for example `vanilla.example.org`.
+- Node.js 24 or later, with npm.
 - A TLS proxy, such as Caddy or nginx.
 - Optionally, a TURN server for nodes that cannot connect directly (see
   the end of this guide).
 
-## 1. Install and build
+## 1. Prepare the server
 
-Run the site as its own unprivileged user:
+**DNS.** Point the domain at the server: an `A` record with its IPv4
+address and, optionally, an `AAAA` record with its IPv6 address. A
+provider may give the server a whole IPv6 range, such as
+`2a01:db8:1:2::/64`; the record takes one address, usually the first of
+the range (`2a01:db8:1:2::1`). Check it with `ip -6 addr show scope
+global`. If the DNS provider can also proxy traffic (as Cloudflare does),
+turn that off for these records ("DNS only"): such a proxy adds a second
+address to `X-Forwarded-For`, so the server would see every client with
+one IP address and share its per-IP limits among all of them; it may also
+insert scripts into the pages, which the site's content security policy
+blocks; and it would see all signaling traffic.
+
+**Firewall.** Allow incoming TCP 22 (SSH), 80, and 443, and optionally
+UDP 443 (HTTP/3) and ICMP. Port 80 is needed for the certificate and the
+redirect to HTTPS. Do not open 8787: the Vanilla server must only be
+reached through the proxy. When the firewall is in the hosting provider's
+panel, add the SSH rule before applying it, or the session is cut off.
+
+**Node.js.** Distribution packages are often older than Node.js 24. One
+way to install it is the NodeSource repository (read the script before
+running it):
+
+```sh
+sudo apt update
+sudo apt install -y git curl
+curl -fsSL https://deb.nodesource.com/setup_24.x -o nodesource_setup.sh
+sudo bash nodesource_setup.sh
+sudo apt install -y nodejs
+node --version   # v24 or later
+which node       # /usr/bin/node, the path used by the service below
+```
+
+## 2. Install and build
+
+Run the site as its own unprivileged user. Its home directory is closed
+to other users, so run the commands inside it as that user:
 
 ```sh
 sudo useradd --system --create-home --home-dir /opt/vanillanet vanilla
 sudo -u vanilla git clone https://github.com/sonysantos/vanillanet.git /opt/vanillanet/app
-cd /opt/vanillanet/app
-sudo -u vanilla npm ci
-sudo -u vanilla npm run build
+sudo -u vanilla bash -c 'cd /opt/vanillanet/app && npm ci && npm run build'
+sudo ls /opt/vanillanet/app/dist   # index.html, register.html, assets
 ```
 
+npm warns when Node.js is older than the version the project declares.
 The build in `dist/` uses the signaling service of the site it is served
 from, so it needs no settings.
 
-## 2. Run the server as a service
+## 3. Run the server as a service
 
 The server listens on `127.0.0.1:8787` and must only be reached through
 the proxy. A systemd unit, `/etc/systemd/system/vanilla.service`:
@@ -62,16 +99,19 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now vanilla
-journalctl -u vanilla -f
+sudo journalctl -u vanilla -n 30 --no-pager
+curl -s http://127.0.0.1:8787/.well-known/vanilla-server.json
 ```
 
-On first start the server creates its key and prints its server ID.
+On first start the server creates its key and prints its server ID, the
+announced endpoints, and the site address. The key file holds only the
+private seed: whoever has it can act as the site.
 **Keep the key file private and back it up.** The server ID is derived
 from it: with a new key, nodes that know the old one refuse the server
 until their owners press **Forget key**, and other sites treat it as a
 new site.
 
-## 3. Put a TLS proxy in front
+## 4. Put a TLS proxy in front
 
 The proxy must forward all paths, including WebSocket upgrades on `/`
 (nodes) and `/federation` (other sites). Because the server limits
@@ -80,7 +120,19 @@ registrations and connections per client IP, the proxy must **replace**
 server accepts only a single address there, and only with
 `VANILLA_TRUST_PROXY=true`.
 
-**Caddy** obtains certificates by itself and forwards WebSockets:
+**Caddy** obtains certificates by itself and forwards WebSockets. Install
+it from its official repository:
+
+```sh
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update
+sudo apt install -y caddy
+```
+
+Replace the whole content of `/etc/caddy/Caddyfile` with:
 
 ```caddyfile
 vanilla.example.org {
@@ -88,6 +140,20 @@ vanilla.example.org {
 }
 ```
 
+Then apply it and wait for the certificate, usually a few seconds:
+
+```sh
+sudo caddy fmt --overwrite /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo journalctl -u caddy --since "5 minutes ago" --no-pager | grep -iE "certificate obtained|error|fail"
+```
+
+The line `certificate obtained successfully` confirms it. On the first
+run, lines saying that an account is being created, with a "no such file
+or directory" error, are normal. If the certificate fails, check the DNS
+records and that ports 80 and 443 are open.
+
+With the DNS record set to "DNS only", clients reach Caddy directly, and
 Caddy sets `X-Forwarded-For` from the client address and ignores the
 value a client sent unless `trusted_proxies` is configured; check this in
 the documentation of your Caddy version.
@@ -118,7 +184,7 @@ server {
 }
 ```
 
-## 4. Check the site
+## 5. Check the site
 
 ```sh
 curl https://vanilla.example.org/.well-known/vanilla-server.json
@@ -127,7 +193,10 @@ curl https://vanilla.example.org/.well-known/vanilla-server.json
 The answer is the site's signed announcement: its `site_url` must be
 `https://vanilla.example.org/` and its endpoint `wss://vanilla.example.org/`.
 Then open the site in a browser: the node is created and the Network panel
-shows the site's signaling server as connected.
+shows the site's signaling server as connected. A second browser profile,
+or a private window, is a second node; the two should connect and
+exchange posts. For a test across real networks, use a device on another
+network, such as a phone on mobile data.
 
 The server sends its pages with a `Content-Security-Policy` header that
 lets them run only the site's own scripts and styles. Do not let the proxy
@@ -138,9 +207,10 @@ since the policy blocks them:
 curl -sI https://vanilla.example.org/ | grep -i content-security-policy
 ```
 
-## 5. Join the network
+## 6. Join the network
 
-A new site knows no other sites. Open `/register` on a site that is
+A new site knows no other sites. If yours is the first site, there is
+nothing to join: other sites register on yours instead. Open `/register` on a site that is
 already part of the network and submit your site address. That site
 fetches your announcement, approves your site when the signature is
 valid and names the same address, and registers itself on your site in
@@ -177,10 +247,7 @@ announces `wss://` at its own address.
 ## Updating
 
 ```sh
-cd /opt/vanillanet/app
-sudo -u vanilla git pull
-sudo -u vanilla npm ci
-sudo -u vanilla npm run build
+sudo -u vanilla bash -c 'cd /opt/vanillanet/app && git pull && npm ci && npm run build'
 sudo systemctl restart vanilla
 ```
 

@@ -1606,7 +1606,7 @@ and cannot be relaxed by an individual node.
     cannot disable protocol safety limits.
 -   Bootstrap/signaling server deployment, discovery, abuse handling,
     and operational guidance. A first guide is `docs/DEPLOYMENT.md`; it
-    has not been tried on real servers yet.
+    set up the first site, `https://vanill.app/`, on one server.
 -   TURN availability, volunteer operation, and relay costs. The client
     must support optional TURN configuration but must not depend on one
     central provider.

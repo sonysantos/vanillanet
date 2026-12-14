@@ -86,14 +86,24 @@ started local sites and headless Chrome nodes to check:
 
 All of them ran on one machine over loopback.
 
+### The first site
+
+On 13 December 2026 the first site, `https://vanill.app/`, was set up
+with `docs/DEPLOYMENT.md` on an Ubuntu 24.04 server with Node.js 24 and
+Caddy, behind a Let's Encrypt certificate obtained by Caddy, with DNS
+records that point directly to the server. Two browser nodes on one
+computer opened the site, connected to its signaling service, and
+exchanged posts.
+
 ## What has not been tested
 
 Each item gives the reason, and how it could be tested later.
 
 ### Networks
 
-- **Real networks and NAT.** Every connection so far used loopback, where
-  WebRTC always connects directly. Different NAT types, firewalls, and
+- **Real networks and NAT.** Every connection between nodes so far was
+  between browsers on one machine, where WebRTC always connects directly,
+  even through the first public site. Different NAT types, firewalls, and
   networks where only a TURN relay works were never tried. *Later:* nodes
   on two or more machines on different networks (home, mobile, corporate),
   with and without a TURN server.
@@ -102,11 +112,13 @@ Each item gives the reason, and how it could be tested later.
 
 ### Sites
 
-- **Real domains with TLS.** Sites were tested with plain HTTP and
-  `ws://` on `127.0.0.1`; a site behind a TLS proxy with `https://` and
-  `wss://` was never run, so the Caddy, nginx, systemd, and coturn
-  examples in `docs/DEPLOYMENT.md` are untested. *Later:* one or more test
-  sites with real domains and certificates, following that guide.
+- **Other systems and proxies.** One site ran on Ubuntu 24.04 with Caddy
+  (see above). The nginx and coturn examples in `docs/DEPLOYMENT.md`, and
+  other systems, were never tried. *Later:* more sites, following that
+  guide.
+- **Two real sites.** With one site, registration between sites over the
+  internet, federation links, and forwarding between real sites were not
+  tried. *Later:* a second site with its own domain.
 - **Registration of public sites.** The address checks that refuse
   private and local addresses were tested with fixed IP addresses, and
   registration itself only with loopback allowed.
