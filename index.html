@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f4f1e9" />
-    <title>Vanilla — local node</title>
+    <meta name="description" content="Write short posts that travel directly between browsers. No accounts, no central server stores your posts." />
+    <title>Vanilla — a peer-to-peer social network</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="false" aria-controls="technical-sidebar" aria-label="Open node menu" title="Open node menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" /></svg></button>
     <main class="page-shell">
-      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><form id="search-form" class="search-form" role="search" autocomplete="off"><label class="visually-hidden" for="search-input">Search posts</label><input id="search-input" type="search" maxlength="64" placeholder="Search posts" spellcheck="false" /><button class="button button-quiet button-small" type="submit">Search</button></form><span class="local-badge"><span class="status-dot"></span>Local node</span></header>
+      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><form id="search-form" class="search-form" role="search" autocomplete="off"><label class="visually-hidden" for="search-input">Search posts</label><input id="search-input" type="search" maxlength="64" placeholder="Search posts" spellcheck="false" /><button class="button button-quiet button-small" type="submit">Search</button></form></header>
       <section class="intro" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></div><div id="node-identicon" class="node-identicon"></div></section>
       <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
 

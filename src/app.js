@@ -1352,7 +1352,8 @@ async function renderNotifications(posts, events, contents) {
     elements.notificationsCount.hidden = unread === 0;
     elements.notificationsCount.textContent = String(unread);
     elements.notificationsLink.setAttribute('aria-label', unread ? `Notifications, ${unread} new` : 'Notifications');
-    document.title = unread ? `(${unread}) Vanilla — local node` : 'Vanilla — local node';
+    const title = 'Vanilla — a peer-to-peer social network';
+    document.title = unread ? `(${unread}) ${title}` : title;
   }
   if (!routeNotifications) return;
   elements.emptyNotifications.hidden = items.length > 0;

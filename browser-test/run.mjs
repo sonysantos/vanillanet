@@ -269,7 +269,7 @@ try {
     await a.evaluate("(() => { location.assign('/'); return true; })()");
     await waitFor(async () => {
       const { link, title } = await feed().catch(() => ({}));
-      return link === 'none' && title === 'Vanilla — local node';
+      return link === 'none' && title === 'Vanilla — a peer-to-peer social network';
     }, 'no new notifications after the page was opened');
   });
 
