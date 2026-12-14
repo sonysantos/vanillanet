@@ -273,6 +273,121 @@ Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
 so where people can read it.
 
+## Optional: a support node
+
+While the network has few nodes, most posts live only in browsers that
+close. A **support node** is an ordinary Vanilla node kept open around
+the clock: it stores posts and passes them to nodes that arrive later,
+connects nodes that do not see each other, and answers searches. It is
+the app itself, running in a headless Chrome, with its own identity; it
+publishes nothing and has no special role in the protocol. It keeps
+copies of other people's posts on your server, so you are responsible
+for them; its Moderation panel applies as on any node.
+
+A support node uses about 300–500 MB of memory. On a small server, add
+swap first:
+
+```sh
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+**Install Chrome** (x86_64 only; the Chromium package of Ubuntu is a
+snap, which does not suit a system service). The package also adds
+Google's repository, so `apt upgrade` updates Chrome:
+
+```sh
+cd /tmp
+wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt install -y ./google-chrome-stable_current_amd64.deb
+rm google-chrome-stable_current_amd64.deb
+google-chrome-stable --version
+```
+
+The download goes to `/tmp` because apt installs a local package as its
+own unprivileged user, which cannot read your home directory; from there
+it would warn that it read the file as root instead.
+
+**Fix the WebRTC ports.** Browsers start connections to the support node
+on a random UDP port, which the firewall would block. A Chrome policy
+limits WebRTC to a range, `/etc/opt/chrome/policies/managed/vanilla-node.json`:
+
+```json
+{ "WebRtcUdpPortRange": "50000-50099" }
+```
+
+Then allow incoming **UDP 50000–50099** in the firewall, besides the
+ports of step 1.
+
+**Run it as a service** with its own user, `/etc/systemd/system/vanilla-node.service`:
+
+```ini
+[Unit]
+Description=Vanilla support node
+After=network-online.target vanilla.service
+Wants=network-online.target
+
+[Service]
+User=vanilla-node
+StateDirectory=vanilla-node
+Environment=HOME=/var/lib/vanilla-node
+ExecStart=/usr/bin/google-chrome-stable --headless=new --no-first-run --no-default-browser-check --disable-gpu --user-data-dir=/var/lib/vanilla-node/profile --remote-debugging-port=9222 --disable-features=WebRtcHideLocalIpsWithMdns https://vanilla.example.org/
+Restart=always
+RestartSec=10
+RuntimeMaxSec=1d
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo useradd --system --no-create-home --home-dir /var/lib/vanilla-node vanilla-node
+sudo systemctl daemon-reload
+sudo systemctl enable --now vanilla-node
+sudo journalctl -u vanilla-node -n 30 --no-pager
+```
+
+- Errors about `dbus` in the log are harmless: a server has no desktop
+  message bus, and headless Chrome does not need it.
+- The profile in `/var/lib/vanilla-node/profile` holds the node's
+  identity, posts, and settings, and survives restarts. Back it up with
+  the app's encrypted backup, like any node.
+- `--disable-features=WebRtcHideLocalIpsWithMdns` lets the node announce
+  its server's real addresses instead of `.local` names, which only
+  resolve on a local network. Browsers then reach it directly. Use it
+  only on a server, whose address is public anyway.
+- `RuntimeMaxSec=1d` restarts Chrome once a day, in case its memory grows.
+  An update of Chrome also takes effect then.
+- The debugging port listens only on `127.0.0.1`. Do not open 9222 in the
+  firewall: whoever reaches it controls the node.
+
+**Configure it** through that port, from your own computer. Open a tunnel:
+
+```sh
+ssh -L 9222:127.0.0.1:9222 you@vanilla.example.org
+```
+
+Then open `chrome://inspect` in Chrome on your computer, choose
+**Configure…**, add `localhost:9222`, and press **inspect** under the
+support node's page: the page appears and can be used. Recent Chrome lists
+the page twice, once as the page and once as its tab; use the entry that
+offers **pause**. A warning that the remote browser is newer than yours
+can be ignored. To copy the node ID, type
+`copy(document.querySelector('#node-id').textContent)` in the console of
+that window. In **Node
+settings**, raise the maximum connections (up to 50) and the temporary
+storage (up to 100 MB); leave the interests empty. The settings are kept
+in the profile. Close the tunnel when done.
+
+Check that the ports are in the range while nodes are connected:
+
+```sh
+sudo ss -uanp | grep chrome
+```
+
 ## Optional: a TURN server with coturn
 
 Most nodes connect directly, but some networks block direct connections.

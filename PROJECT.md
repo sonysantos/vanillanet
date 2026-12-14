@@ -410,6 +410,19 @@ Keep a small list of neighbor candidates in addition to active
 connections. When a connection fails, try known candidates and request
 new announcements from remaining neighbors.
 
+**Support nodes.** While the network has few nodes, most posts live only
+in browsers that close. Anyone may keep a node open around the clock on a
+server so that posts stay available, nodes that are not connected to each
+other still meet, and searches find posts whose authors are offline. A
+support node is the ordinary app running in a headless browser
+(`docs/DEPLOYMENT.md`): it has its own identity, publishes nothing, has no
+interests, and uses the same limits and policies as any node. Its
+announcements do not mark it, and other nodes give it no privilege. Its
+operator keeps copies of other people's posts on a server and is
+responsible for them, through the node's own moderation. Early on, many
+nodes connect through the same support node, so it should never be the
+only path between them.
+
 ## 9. Discovery, bootstrap, and signaling
 
 ### 9.1 Bootstrap servers

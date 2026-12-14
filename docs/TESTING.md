@@ -95,6 +95,25 @@ records that point directly to the server. Two browser nodes on one
 computer opened the site, connected to its signaling service, and
 exchanged posts.
 
+### A support node
+
+A headless Chrome started with a persistent profile and the site's
+address, as `docs/DEPLOYMENT.md` describes, was checked on one Windows
+machine against a local site: an author published and left, and a node
+that arrived afterwards received the post from the support node alone;
+after a restart the support node kept its identity and posts; a WebRTC
+UDP port range set in the profile's preferences was used; and the flag
+that disables `.local` addresses made it announce its real addresses.
+
+On 14 December 2026 a support node ran on the first site's server, with
+Chrome 159, the policy file, and the systemd unit of the guide. Its UDP
+sockets stayed in the policy's port range, a restart opened a single page
+without restoring the previous session, and a browser node on a home
+network behind NAT connected to it over the internet through the
+hosting provider's firewall. This is the first WebRTC connection of
+Vanilla across real networks; two browser nodes on different networks
+have not connected to each other directly.
+
 ## What has not been tested
 
 Each item gives the reason, and how it could be tested later.
