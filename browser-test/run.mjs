@@ -250,10 +250,13 @@ try {
       document.querySelector('#post-form').requestSubmit();
       return true;
     })()`);
-    const feed = () => a.evaluate("({ link: document.querySelector('#notifications-link').textContent, title: document.title })");
+    const feed = () => a.evaluate(`(() => {
+      const count = document.querySelector('#notifications-count');
+      return { link: count.hidden ? 'none' : count.textContent, title: document.title };
+    })()`);
     await waitFor(async () => {
       const { link, title } = await feed();
-      return link === 'Notifications (1)' && title.startsWith('(1) ');
+      return link === '1' && title.startsWith('(1) ');
     }, 'one post with new interactions on the feed');
     await a.evaluate("(() => { location.assign('/notifications'); return true; })()");
     await waitFor(() => a.evaluate(`(() => {
@@ -266,7 +269,7 @@ try {
     await a.evaluate("(() => { location.assign('/'); return true; })()");
     await waitFor(async () => {
       const { link, title } = await feed().catch(() => ({}));
-      return link === 'Notifications' && title === 'Vanilla — local node';
+      return link === 'none' && title === 'Vanilla — local node';
     }, 'no new notifications after the page was opened');
   });
 

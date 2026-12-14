@@ -133,6 +133,7 @@ const elements = {
   publish: document.querySelector('#publish-post'),
   postsPanel: document.querySelector('#posts-panel'),
   notificationsLink: document.querySelector('#notifications-link'),
+  notificationsCount: document.querySelector('#notifications-count'),
   notificationsPanel: document.querySelector('#notifications-panel'),
   notificationList: document.querySelector('#notification-list'),
   emptyNotifications: document.querySelector('#empty-notifications'),
@@ -1344,7 +1345,9 @@ async function renderNotifications(posts, events, contents) {
   if (isFeed) {
     const unread = items.filter((item) => item.isNew).length;
     elements.notificationsLink.hidden = false;
-    elements.notificationsLink.textContent = unread ? `Notifications (${unread})` : 'Notifications';
+    elements.notificationsCount.hidden = unread === 0;
+    elements.notificationsCount.textContent = String(unread);
+    elements.notificationsLink.setAttribute('aria-label', unread ? `Notifications, ${unread} new` : 'Notifications');
     document.title = unread ? `(${unread}) Vanilla — local node` : 'Vanilla — local node';
   }
   if (!routeNotifications) return;

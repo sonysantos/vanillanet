@@ -118,6 +118,10 @@ textarea::placeholder { color: #a1a398; }
 .posts-section { padding: 18px 2px 0; }
 .section-heading { align-items: center; margin-bottom: 8px; }
 .notification-new { margin-left: 8px; }
+/* As visible as the Posts heading beside it. */
+.notifications-link { display: inline-flex; align-self: flex-end; align-items: center; gap: 10px; color: var(--green); font: 700 23px/1.2 'Segoe UI', Arial, sans-serif; letter-spacing: -.045em; text-decoration: none; }
+.notifications-link:hover, .notifications-link:focus-visible { text-decoration: underline; }
+.notifications-link .notifications-count { color: #fff; background: var(--green); }
 /* A reply is written inside the card of the post it answers. */
 .post-card .composer-panel { margin: 4px 0 10px; padding: 14px; box-shadow: none; }
 .post-card .composer-panel .panel-heading { display: none; }
