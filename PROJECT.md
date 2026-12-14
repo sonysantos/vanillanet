@@ -849,7 +849,8 @@ because every test ran on one machine; the first real site showed it
 requests (RFC 5389) on UDP port 3478 of its own host and announces the
 `stun` capability; a node uses the STUN servers of up to two connected
 sites that announce it, then any STUN/TURN entries its owner adds. No
-public STUN provider is built in, and the project runs no TURN for now:
+public STUN provider is built in, though an owner may add one, knowing
+that it sees the node's IP address; and the project runs no TURN for now:
 TURN relays all the traffic of a connection, and its credentials, which a
 browser app cannot keep secret, invite abuse. Support nodes (Section 8),
 which have public addresses, are the fallback for nodes that cannot

@@ -100,8 +100,11 @@ Each Vanilla site also answers STUN on UDP port 3478, and nodes use the
 STUN servers of the sites they are connected to, so that browsers on
 different networks learn their public addresses and can connect directly.
 The peers a node connects to then see its public IP address. The app uses
-no public STUN provider and no TURN; supply a JSON array of
-`RTCIceServer` entries in the Network panel to add your own. TURN is a
+no public STUN provider and no TURN by default. You can add your own, or
+a public one, as a JSON array of `RTCIceServer` entries in the Network
+panel, for example `[{"urls":"stun:stun.example.net:3478"}]`; this
+setting stays in your browser and is not part of backups. The provider of
+a STUN server sees the IP address of every node that asks it. TURN is a
 relay fallback and may expose traffic metadata to its operator.
 
 The identity and posts remain in each browser's IndexedDB. Signed posts
