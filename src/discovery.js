@@ -21,11 +21,31 @@ const MAX_NODE_SERVERS = 8;
 const MAX_INTERESTS = 10;
 const MAX_INTEREST_LENGTH = 64;
 export const SERVER_CAPABILITIES = Object.freeze(['signaling']);
+// A site that also answers STUN Binding requests on UDP STUN_PORT at its own
+// host says so with this capability. Older nodes ignore it.
+export const STUN_CAPABILITY = 'stun';
+export const STUN_PORT = 3478;
+const MAX_SITE_STUN_SERVERS = 2;
 
 const SERVER_ID = /^sha256:[0-9a-f]{64}$/u;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const NODE_PAYLOAD_KEYS = ['expires_at', 'interests', 'issued_at', 'node_id', 'protocol_version', 'public_key', 'server_ids'];
 const PAYLOAD_KEYS = ['capabilities', 'endpoints', 'expires_at', 'issued_at', 'public_key', 'server_id', 'signaling_version', 'site_url'];
+
+// STUN servers for WebRTC from verified server announcements: the host of
+// each site that announces the STUN capability, at most two. These sites
+// already see the node's IP address through signaling.
+export function siteStunServers(announcements) {
+  const urls = [];
+  for (const announcement of announcements) {
+    const payload = announcement?.payload;
+    if (!payload?.site_url || !payload.capabilities?.includes(STUN_CAPABILITY)) continue;
+    const url = `stun:${new URL(payload.site_url).hostname}:${STUN_PORT}`;
+    if (!urls.includes(url)) urls.push(url);
+    if (urls.length === MAX_SITE_STUN_SERVERS) break;
+  }
+  return urls.map((url) => ({ urls: url }));
+}
 
 export function isServerId(value) {
   return typeof value === 'string' && SERVER_ID.test(value);
@@ -166,6 +186,7 @@ export async function createServerAnnouncement(identity, {
   endpoints,
   signalingVersion,
   siteUrl = null,
+  capabilities = SERVER_CAPABILITIES,
   now = Date.now(),
   lifetimeMs = SERVER_ANNOUNCEMENT_LIFETIME_MS,
 }) {
@@ -188,7 +209,7 @@ export async function createServerAnnouncement(identity, {
       public_key: identity.publicKey,
       endpoints: normalized,
       signaling_version: signalingVersion,
-      capabilities: [...SERVER_CAPABILITIES],
+      capabilities: [...capabilities],
       site_url: site,
       issued_at: new Date(now).toISOString(),
       expires_at: new Date(now + lifetimeMs).toISOString(),

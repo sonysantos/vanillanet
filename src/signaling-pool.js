@@ -131,6 +131,11 @@ export class SignalingPool extends EventTarget {
     return this.#connected().map(({ client }) => client.serverId);
   }
 
+  // The verified announcements of the servers this node is connected to.
+  get connectedAnnouncements() {
+    return this.#connected().map(({ client }) => client.serverAnnouncement).filter(Boolean);
+  }
+
   get authenticated() {
     return this.#connected().length > 0;
   }

@@ -96,8 +96,12 @@ burst, unauthenticated per-IP count, inactivity timeout, heartbeat,
 active-node count, and outbound buffer ceiling. The protocol safety
 ceilings documented in `PROJECT.md` cannot be raised.
 
-The app uses no public STUN/TURN provider by default. Supply a JSON array
-of `RTCIceServer` entries in the Network panel when needed. TURN is a
+Each Vanilla site also answers STUN on UDP port 3478, and nodes use the
+STUN servers of the sites they are connected to, so that browsers on
+different networks learn their public addresses and can connect directly.
+The peers a node connects to then see its public IP address. The app uses
+no public STUN provider and no TURN; supply a JSON array of
+`RTCIceServer` entries in the Network panel to add your own. TURN is a
 relay fallback and may expose traffic metadata to its operator.
 
 The identity and posts remain in each browser's IndexedDB. Signed posts

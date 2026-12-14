@@ -9,13 +9,14 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 import { createSignalingServer } from '../server/signaling-server.js';
 import { SITES_PATH, createSiteRegistry } from '../server/site-registry.js';
+import { createStunServer } from '../server/stun.js';
 import { createIdentity } from '../src/identity.js';
 import { findBrowser, launchBrowser } from './browsers.js';
 
@@ -551,6 +552,29 @@ try {
     if ((await a.posts()).filter((text) => text.startsWith('Orchard log')).length !== 11) throw new Error('A lost a newer post of C.');
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
   });
+
+  // Browsers do not send STUN to loopback, so the server is asked at this
+  // machine's network address; the answer then equals that address.
+  const lanAddress = Object.values(networkInterfaces()).flat().find((entry) => entry.family === 'IPv4' && !entry.internal)?.address;
+  await scenario("a site's STUN server gives a browser its address", async () => {
+    const stun = await createStunServer({ host: '0.0.0.0', port: 0 });
+    try {
+      const browser = await start('chromium', 'Stun');
+      const types = await browser.evaluate(`(async () => {
+        const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:${lanAddress}:${stun.port}' }] });
+        peer.createDataChannel('stun');
+        const found = [];
+        peer.onicecandidate = (event) => { if (event.candidate) found.push(event.candidate.type + ' ' + event.candidate.address); };
+        await peer.setLocalDescription(await peer.createOffer());
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        peer.close();
+        return found;
+      })()`);
+      if (!types.includes(`srflx ${lanAddress}`)) throw new Error(`No reflexive candidate from the STUN server: ${JSON.stringify(types)}`);
+    } finally {
+      await stun.close();
+    }
+  }, lanAddress ? null : 'no network address on this machine');
 
   await scenario('Firefox and Chromium nodes exchange posts', async () => {
     const [a, b] = await Promise.all([start('chromium', 'Chromium'), start('firefox', 'Firefox')]);

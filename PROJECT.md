@@ -575,7 +575,8 @@ capabilities; issue and expiration dates; and a digital signature.
 The initial `bootstrap_announce` record is a signed envelope whose
 payload contains exactly `server_id`, `public_key`, `endpoints` (1 to 8
 unique `wss://` URLs, or `ws://` on loopback only), `signaling_version`,
-`capabilities` (initially `["signaling"]`), `site_url` (the address of
+`capabilities` (`["signaling"]`, plus `"stun"` for a site that answers
+STUN; Section 10), `site_url` (the address of
 the server's Vanilla site, or `null` for a signaling-only server; Section
 9.7), `issued_at`, and `expires_at`. The server issues a 24-hour announcement and renews it
 halfway through; receivers reject lifetimes over 7 days, records issued
@@ -838,6 +839,24 @@ fallback.
 
 Direct connections will not always be possible. TURN relays traffic and
 consumes resources; do not promise direct connectivity on every network.
+
+**STUN on every site.** Browsers hide their local addresses behind
+`.local` names, so without STUN two nodes on different networks offer no
+address the other can reach. The Phase 2 client nevertheless shipped
+with no STUN server, to avoid a public provider, and this went unnoticed
+because every test ran on one machine; the first real site showed it
+(December 2026). The approved decision: each site answers STUN Binding
+requests (RFC 5389) on UDP port 3478 of its own host and announces the
+`stun` capability; a node uses the STUN servers of up to two connected
+sites that announce it, then any STUN/TURN entries its owner adds. No
+public STUN provider is built in, and the project runs no TURN for now:
+TURN relays all the traffic of a connection, and its credentials, which a
+browser app cannot keep secret, invite abuse. Support nodes (Section 8),
+which have public addresses, are the fallback for nodes that cannot
+connect directly. A site's STUN server sees only the IP addresses that
+the site already sees through signaling. With STUN, a node offers its
+public IP address to the peers it negotiates with, as any direct
+connection requires.
 
 Browsers may suspend tabs, close processes, or remove local data. The
 network must not depend on any node always being online.
@@ -1275,7 +1294,8 @@ identities). Do not assume a signature represents one unique person.
 -   Do not unnecessarily publish observed IP addresses in catalogs.
 -   Inform users that WebRTC/STUN may reveal connectivity information to
     participants and/or involved servers, depending on browser and
-    network configuration.
+    network configuration. With the sites' STUN servers, the peers a node
+    negotiates with learn its public IP address (Section 10).
 -   Published interests are public on the network; personal filters may
     remain private.
 -   Do not send private keys to servers.
@@ -1572,6 +1592,10 @@ through protocol versioning.
     queue of 400 messages and 512 KiB; outbound buffer cap of 256 KiB;
     gossip hop limit of 5; in-memory deduplication window of 20,000
     record IDs.
+-   **STUN and TURN:** every site answers STUN on UDP 3478 and announces
+    the `stun` capability; nodes use the STUN servers of up to two
+    connected sites, then the owner's own entries. No public STUN
+    provider and no TURN (Section 10).
 -   **No following of authors:** there is no option to follow an
     author, at least for now. Following would also call for
     notifications about the followed authors' posts and would complicate

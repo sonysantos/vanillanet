@@ -33,6 +33,7 @@ import {
   mergeDiscoveredServer,
   normalizeSignalingEndpoint,
   relayableAnnouncements,
+  siteStunServers,
   verifyNodeAnnouncement,
   verifyServerAnnouncement,
 } from './discovery.js';
@@ -509,6 +510,7 @@ function attachSignalingHandlers(activeSignaling) {
   });
   activeSignaling.addEventListener('status', () => {
     if (signaling !== activeSignaling) return;
+    if (peerConnections) peerConnections.iceServers = currentIceServers();
     renderServers();
     renderSignalingSummary();
     void announceSelf();
@@ -538,6 +540,13 @@ function attachSignalingHandlers(activeSignaling) {
     if (signaling !== activeSignaling) return;
     void changeServer(event.detail.url, (server) => ({ ...server, failures: Math.min(server.failures + 1, 1000) }));
   });
+}
+
+// The STUN servers of the connected sites that offer one (PROJECT.md,
+// Section 10), then the owner's own STUN/TURN entries. New connections use
+// the list as it is when they start.
+function currentIceServers() {
+  return [...siteStunServers(signaling?.connectedAnnouncements ?? []), ...networkSettings.iceServers];
 }
 
 async function changeNetworkSettings(update) {
@@ -1280,7 +1289,7 @@ function startNetworkNow() {
     publicKey: identity.publicKey,
     sign: (envelope) => signEnvelope(identity, envelope),
     signaling,
-    iceServers: networkSettings.iceServers,
+    iceServers: currentIceServers(),
     maxConnections: nodeSettings.maxConnections,
   });
   attachPeerHandlers(peerConnections);

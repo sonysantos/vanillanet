@@ -49,6 +49,21 @@ test('publishes the current signed announcement at a well-known address', async 
   assert.equal(payload.site_url, null);
 });
 
+test('a site that answers STUN lists it among its capabilities', async () => {
+  const stunSite = await createSignalingServer({
+    host: '127.0.0.1', port: 0, siteUrl: 'http://127.0.0.1:8799/', siteDirectory: join(folder, 'dist'), stun: true, federationOptions: null,
+  });
+  try {
+    const payload = await verifyServerAnnouncement(JSON.parse((await get(stunSite, ANNOUNCEMENT_PATH)).body));
+    assert.deepEqual(payload.capabilities, ['signaling', 'stun']);
+    assert.equal(payload.site_url, 'http://127.0.0.1:8799/');
+  } finally {
+    await stunSite.close();
+  }
+  const plain = await verifyServerAnnouncement(JSON.parse((await get(site, ANNOUNCEMENT_PATH)).body));
+  assert.deepEqual(plain.capabilities, ['signaling']);
+});
+
 test('serves the app files, and the app page for app routes', async () => {
   const index = await get(site, '/');
   assert.equal(index.status, 200);

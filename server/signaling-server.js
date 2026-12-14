@@ -6,6 +6,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 
 import {
   SERVER_ANNOUNCEMENT_LIFETIME_MS,
+  SERVER_CAPABILITIES,
+  STUN_CAPABILITY,
   createServerAnnouncement,
   isRelayableAnnouncement,
   normalizeSignalingEndpoint,
@@ -102,6 +104,9 @@ export async function createSignalingServer({
   siteUrl = undefined,
   siteDirectory = undefined,
   siteRegistry = undefined,
+  // Whether the site also answers STUN on its own host (server/stun.js); its
+  // announcement then lists the STUN capability.
+  stun = false,
   // Options of the links to other sites (server/federation.js). A site with
   // a registry federates unless this is null.
   federationOptions = {},
@@ -163,6 +168,7 @@ export async function createSignalingServer({
         endpoints,
         signalingVersion: SIGNALING_VERSION,
         siteUrl: siteUrl ?? null,
+        capabilities: stun && siteUrl ? [...SERVER_CAPABILITIES, STUN_CAPABILITY] : SERVER_CAPABILITIES,
         now: time,
       });
       announcement = { promise, refreshAt: time + SERVER_ANNOUNCEMENT_LIFETIME_MS / 2 };

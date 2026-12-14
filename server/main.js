@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
 import { createSiteRegistry } from './site-registry.js';
+import { createStunServer } from './stun.js';
 import { normalizeSiteUrl } from '../src/discovery.js';
 
 const environmentLimits = {
@@ -64,14 +65,27 @@ const federationOptions = {
   ...(maxLinks === undefined ? {} : { maxLinks }),
 };
 
+// A site answers STUN on UDP 3478 of its host, so that its nodes learn their
+// public addresses without a public STUN provider. VANILLA_STUN_PORT=0 turns
+// it off. Unlike signaling, it is reached directly, not through the proxy.
+const stunPort = Number(process.env.VANILLA_STUN_PORT ?? 3478);
+if (!(Number.isSafeInteger(stunPort) && stunPort >= 0 && stunPort <= 65_535)) {
+  throw new RangeError('VANILLA_STUN_PORT must be a port number, or 0 to turn STUN off.');
+}
+const stun = siteUrl !== undefined && stunPort !== 0
+  ? await createStunServer({ host: process.env.VANILLA_STUN_HOST ?? '::', port: stunPort })
+  : null;
+
 const server = await createSignalingServer({
   identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, federationOptions, limits,
+  stun: stun !== null,
 });
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);
 process.stdout.write(`Server ID: ${server.serverId}\n`);
 process.stdout.write(`Announced endpoints: ${server.endpoints.join(', ')}\n`);
 if (server.siteUrl) process.stdout.write(`Site: ${server.siteUrl} (app files from ${siteDirectory})\n`);
+if (stun) process.stdout.write(`STUN listening on udp ${stun.host.includes(':') ? `[${stun.host}]` : stun.host}:${stun.port}\n`);
 server.federation?.onChange(({ type, serverId }) => {
   process.stdout.write(`${type === 'linked' ? 'Linked to' : 'Unlinked from'} site ${serverId}\n`);
 });
@@ -79,6 +93,7 @@ server.federation?.start();
 
 async function shutdown() {
   await siteRegistry?.stop();
+  await stun?.close();
   await server.close();
   process.exit(0);
 }

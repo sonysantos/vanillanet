@@ -11,6 +11,7 @@ import {
   makeServerRoom,
   mergeDiscoveredServer,
   relayableAnnouncements,
+  siteStunServers,
   verifyNodeAnnouncement,
   normalizeSignalingEndpoint,
   normalizeSiteUrl,
@@ -267,4 +268,25 @@ test('the node directory is bounded', () => {
   for (let index = 0; index < MAX_KNOWN_NODES; index += 1) assert.equal(directory.add(entry(`n${index}`), now), true);
   assert.equal(directory.add(entry('extra'), now), false);
   assert.equal(directory.add(entry('extra'), now + hour), true, 'expired nodes make room');
+});
+
+test('uses the STUN servers of at most two sites that announce one', async () => {
+  const site = async (url, capabilities) => (await announcement({
+    endpoints: [url.replace('https', 'wss')], siteUrl: url, capabilities,
+  })).envelope;
+  const withStun = await site('https://one.example.org/', ['signaling', 'stun']);
+  const payload = await verifyServerAnnouncement(withStun, { now });
+  assert.deepEqual(payload.capabilities, ['signaling', 'stun']);
+  const plain = await site('https://plain.example.org/', ['signaling']);
+  const signalingOnly = (await announcement({ capabilities: ['signaling', 'stun'] })).envelope;
+  const announcements = [
+    plain, signalingOnly, withStun, withStun,
+    await site('https://two.example.org/', ['signaling', 'stun']),
+    await site('https://three.example.org/', ['signaling', 'stun']),
+  ];
+  assert.deepEqual(siteStunServers(announcements), [
+    { urls: 'stun:one.example.org:3478' },
+    { urls: 'stun:two.example.org:3478' },
+  ]);
+  assert.deepEqual(siteStunServers([null, {}]), []);
 });

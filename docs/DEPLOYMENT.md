@@ -34,10 +34,12 @@ one IP address and share its per-IP limits among all of them; it may also
 insert scripts into the pages, which the site's content security policy
 blocks; and it would see all signaling traffic.
 
-**Firewall.** Allow incoming TCP 22 (SSH), 80, and 443, and optionally
-UDP 443 (HTTP/3) and ICMP. Port 80 is needed for the certificate and the
-redirect to HTTPS. Do not open 8787: the Vanilla server must only be
-reached through the proxy. When the firewall is in the hosting provider's
+**Firewall.** Allow incoming TCP 22 (SSH), 80, and 443, and **UDP 3478**
+(STUN), and optionally UDP 443 (HTTP/3) and ICMP. Port 80 is needed for
+the certificate and the redirect to HTTPS. The site answers STUN on UDP
+3478 directly, not through the proxy, so that browsers learn their public
+addresses and can connect to each other. Do not open 8787: the Vanilla
+server must only be reached through the proxy. When the firewall is in the hosting provider's
 panel, add the SSH rule before applying it, or the session is cut off.
 
 **Node.js.** Distribution packages are often older than Node.js 24. One
@@ -104,7 +106,7 @@ curl -s http://127.0.0.1:8787/.well-known/vanilla-server.json
 ```
 
 On first start the server creates its key and prints its server ID, the
-announced endpoints, and the site address. The key file holds only the
+announced endpoints, the site address, and the STUN port. The key file holds only the
 private seed: whoever has it can act as the site.
 **Keep the key file private and back it up.** The server ID is derived
 from it: with a new key, nodes that know the old one refuse the server
@@ -239,6 +241,8 @@ to 5 registrations per client IP per hour.
 | `VANILLA_FEDERATION_MAX_LINKS` | `256` | Links to other sites, from 0 to 256 |
 | `VANILLA_SITE_REGISTRATIONS_PER_HOUR` | `5` | Site registrations per client IP per hour |
 | `VANILLA_SIGNAL_*` | see `PROJECT.md` | Lower limits for nodes: timeouts, message sizes and rates, connections per IP, and node count |
+| `VANILLA_STUN_PORT` | `3478` | UDP port of the site's STUN server; `0` turns it off. Nodes look for STUN on 3478 only |
+| `VANILLA_STUN_HOST` | `::` | Address the STUN server listens on; `::` also takes IPv4 where the system allows it. Use `0.0.0.0` where IPv6 is off |
 | `VANILLA_SITES_ALLOW_LOOPBACK` | `false` | Development only: accept sites on this machine. **Never set it on a public site** |
 
 `VANILLA_SERVER_PUBLIC_URLS` is for signaling-only servers; a site

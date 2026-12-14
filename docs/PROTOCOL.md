@@ -97,7 +97,8 @@ prove who signed them, not that the server or node can be reached.
 
 **Server announcement** (`bootstrap_announce`): `server_id`, `public_key`,
 `endpoints` (1 to 8 unique `wss://` URLs; `ws://` only on loopback hosts),
-`signaling_version`, `capabilities` (currently `["signaling"]`),
+`signaling_version`, `capabilities` (`["signaling"]`, or
+`["signaling", "stun"]` for a site that answers STUN; see below),
 `site_url`, `issued_at`, and `expires_at`. It lasts 24 hours by default
 and at most 7 days. `site_url` is `null` for a signaling-only server. For
 a Vanilla site it is the address people open: an `https://` origin
@@ -131,8 +132,17 @@ site registers its own address there, and sites periodically read each
 other's lists. A site learned from a list is stored only after its own
 address serves a valid announcement naming that address.
 
+**STUN.** A site whose announcement lists `"stun"` answers STUN Binding
+requests (RFC 5389) on UDP port 3478 of the host of its `site_url`, with
+a success response that holds only `XOR-MAPPED-ADDRESS`. It answers
+nothing else: no authentication and no TURN. Requests longer than 512
+bytes are ignored, and each source address gets a limited number of
+answers per window. A node adds `stun:<host>:3478` for up to two of its
+connected sites that announce it. Nodes that do not know the capability
+ignore it, so it needs no new version.
+
 **Node announcement** (`node_announce`): `node_id`, `public_key`,
-`protocol_version` (the peer protocol, currently 3), `interests` (at most
+`protocol_version` (the peer protocol, currently 4), `interests` (at most
 10 strings of 1 to 64 UTF-16 code units), `server_ids` (1 to 8 servers the
 node is connected to), `issued_at`, and `expires_at`. It lasts one hour and
 at most two.

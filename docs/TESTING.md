@@ -17,11 +17,14 @@ local machine:
   the fixed examples in `docs/protocol-vectors.json`.
 - **Node logic:** storage, retention, moderation, interests and affinity,
   conversations, notifications, local search and the routing of searches
-  between nodes, the peer protocol, and WebRTC negotiation against a fake
+  between nodes, the choice of the sites' STUN servers, the peer protocol, and WebRTC negotiation against a fake
   `RTCPeerConnection`, including both nodes starting a connection at once.
 - **Signaling:** the signaling server and client over real WebSockets on
   `127.0.0.1`, authentication, limits, and the pool of up to several
   servers per node.
+- **STUN:** the site's STUN server over real UDP on `127.0.0.1`, its
+  answers checked against the sample messages of RFC 5769, malformed and
+  unrelated datagrams ignored, and the limit per address.
 - **Sites:** static app serving with the content security policy on
   pages, the site announcement, registration with
   address checks, the registry file, list exchange, re-checks, and
@@ -49,6 +52,8 @@ headless browsers on one machine. The scenarios are:
 - a node that was away catching up;
 - a Firefox node and a Chromium node exchanging posts;
 - connected nodes that keep working after the signaling server stops;
+- a STUN server of `server/stun.js` giving a Chromium page a
+  server-reflexive candidate, asked at this machine's network address;
 - a search from the field at the top that lists the matching stored
   posts, never sends the query to the static server, and finds a whole
   hashtag from a link in a post;
@@ -120,6 +125,10 @@ Each item gives the reason, and how it could be tested later.
 
 ### Networks
 
+- **STUN across real networks.** The STUN server was checked only on one
+  machine. Two browser nodes on different networks, connecting directly
+  thanks to the site's STUN server, were not tried. *Later:* a node at
+  home and a phone on mobile data, with the support node stopped.
 - **Real networks and NAT.** Every connection between nodes so far was
   between browsers on one machine, where WebRTC always connects directly,
   even through the first public site. Different NAT types, firewalls, and
