@@ -8,6 +8,12 @@ import {
 
 const nodeIdPattern = /^sha256:[0-9a-f]{64}$/u;
 
+// A server closes a connection that sends faster than it allows (by default
+// 10 messages per second, in bursts of 20; docs/PROTOCOL.md). Starting
+// connections to several nodes at once produces more than that, so messages
+// wait in a queue and leave below those limits.
+export const OUTGOING_LIMITS = Object.freeze({ messagesPerSecond: 8, messageBurst: 16, maxQueued: 256 });
+
 function exactKeys(value, expected, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} is invalid.`);
   const actual = Object.keys(value).sort();
@@ -18,7 +24,12 @@ function exactKeys(value, expected, label) {
 }
 
 export class SignalingClient extends EventTarget {
-  constructor({ url, serverId, identity, WebSocketClass = globalThis.WebSocket }) {
+  #queue = [];
+  #tokens = 0;
+  #tokensAt = 0;
+  #drainTimer = null;
+
+  constructor({ url, serverId, identity, WebSocketClass = globalThis.WebSocket, now = () => Date.now() }) {
     super();
     if (!WebSocketClass) throw new Error('WebSocket is unavailable in this browser.');
     const parsedUrl = new URL(url);
@@ -46,6 +57,40 @@ export class SignalingClient extends EventTarget {
     this.challengeReceived = false;
     this.authResponseSent = false;
     this.socket = null;
+    this.now = now;
+  }
+
+  // Sends now when the rate allows it, otherwise later, always in order.
+  #send(message) {
+    if (this.#queue.length >= OUTGOING_LIMITS.maxQueued) throw new Error('Too many signaling messages are waiting to be sent.');
+    this.#queue.push(JSON.stringify(message));
+    this.#drain();
+  }
+
+  #drain() {
+    clearTimeout(this.#drainTimer);
+    this.#drainTimer = null;
+    const socket = this.socket;
+    if (!socket || socket.readyState !== this.WebSocketClass.OPEN) return;
+    const time = this.now();
+    const { messagesPerSecond, messageBurst } = OUTGOING_LIMITS;
+    this.#tokens = Math.min(messageBurst, this.#tokens + Math.max(0, time - this.#tokensAt) / 1000 * messagesPerSecond);
+    this.#tokensAt = time;
+    while (this.#queue.length > 0 && this.#tokens >= 1) {
+      socket.send(this.#queue.shift());
+      this.#tokens -= 1;
+    }
+    if (this.#queue.length > 0) {
+      this.#drainTimer = setTimeout(() => this.#drain(), Math.ceil((1 - this.#tokens) / messagesPerSecond * 1000));
+    }
+  }
+
+  #resetQueue() {
+    clearTimeout(this.#drainTimer);
+    this.#drainTimer = null;
+    this.#queue = [];
+    this.#tokens = OUTGOING_LIMITS.messageBurst;
+    this.#tokensAt = this.now();
   }
 
   connect() {
@@ -54,13 +99,14 @@ export class SignalingClient extends EventTarget {
       const socket = new this.WebSocketClass(this.url);
       this.socket = socket;
       let settled = false;
+      this.#resetQueue();
       socket.addEventListener('open', () => {
         this.clientNonce = encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
-        socket.send(JSON.stringify(signalingEnvelope('AUTH_INIT', {
+        this.#send(signalingEnvelope('AUTH_INIT', {
           node_id: this.identity.nodeId,
           public_key: this.identity.publicKey,
           client_nonce: this.clientNonce,
-        })));
+        }));
       }, { once: true });
       // Messages are handled in arrival order; authentication steps await
       // signature checks, and later messages depend on their outcome.
@@ -95,6 +141,7 @@ export class SignalingClient extends EventTarget {
         const wasAuthenticated = this.authenticated;
         this.authenticated = false;
         this.socket = null;
+        this.#resetQueue();
         this.nodes.clear();
         this.dispatchEvent(new CustomEvent('disconnected', { detail: { wasAuthenticated, code } }));
         if (!settled) {
@@ -113,28 +160,37 @@ export class SignalingClient extends EventTarget {
     if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) {
       throw new Error('Signaling connection is not authenticated.');
     }
-    this.socket.send(JSON.stringify(message));
+    this.#send(message);
   }
 
   // Gives the server this node's signed announcement, which the server shares
   // with linked sites as presence. The announcement must list this server.
   announce(announcement) {
     if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) return false;
-    this.socket.send(JSON.stringify(signalingEnvelope('ANNOUNCE', { announcement })));
-    return true;
+    return this.#trySend(signalingEnvelope('ANNOUNCE', { announcement }));
   }
 
   // Asks the server for neighbor candidates; they arrive as 'candidates'.
   requestCandidates(excludeNodeIds = []) {
     if (!this.authenticated || this.socket?.readyState !== this.WebSocketClass.OPEN) return false;
-    this.socket.send(JSON.stringify(signalingEnvelope('CANDIDATES_REQUEST', { exclude_node_ids: excludeNodeIds.slice(0, 64) })));
-    return true;
+    return this.#trySend(signalingEnvelope('CANDIDATES_REQUEST', { exclude_node_ids: excludeNodeIds.slice(0, 64) }));
+  }
+
+  #trySend(message) {
+    try {
+      this.#send(message);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   disconnect() {
     if (!this.socket) return;
     if (this.authenticated && this.socket.readyState === this.WebSocketClass.OPEN) {
-      this.socket.send(JSON.stringify(signalingEnvelope('GOODBYE', {})));
+      // GOODBYE leaves after the messages still waiting; without room for it,
+      // the connection simply closes.
+      if (!this.#trySend(signalingEnvelope('GOODBYE', {}))) this.socket.close();
     } else {
       this.socket.close();
     }
@@ -173,7 +229,7 @@ export class SignalingClient extends EventTarget {
           nonce: proof.payload.nonce,
         },
       });
-      this.socket.send(JSON.stringify(signalingEnvelope('AUTH_RESPONSE', { envelope })));
+      this.#send(signalingEnvelope('AUTH_RESPONSE', { envelope }));
       this.authResponseSent = true;
       return;
     }

@@ -361,6 +361,30 @@ function signalingClient(server, identity, serverId = server.serverId) {
   });
 }
 
+test('a client paces a burst of signals below the server rate limit', async () => {
+  // Starting connections to several nodes at once sends many offers and ICE
+  // candidates; the server closes a connection that sends them all at once.
+  const server = await startServer();
+  const sender = signalingClient(server, await createIdentity());
+  const receiver = signalingClient(server, await createIdentity());
+  await receiver.connect();
+  await sender.connect();
+  const count = 40;
+  const received = [];
+  const all = new Promise((resolve) => receiver.addEventListener('signal', ({ detail }) => {
+    received.push(detail.data.candidate);
+    if (received.length === count) resolve();
+  }));
+  const closed = new Promise((resolve) => sender.addEventListener('disconnected', () => resolve('closed')));
+  for (let index = 0; index < count; index += 1) {
+    sender.sendSignal(receiver.identity.nodeId, 'ice', { candidate: `candidate:${index}`, sdpMid: '0', sdpMLineIndex: 0 });
+  }
+  assert.equal(await Promise.race([all.then(() => 'delivered'), closed]), 'delivered', 'the server closed the sender');
+  assert.deepEqual(received, Array.from({ length: count }, (_, index) => `candidate:${index}`));
+  sender.disconnect();
+  receiver.disconnect();
+});
+
 test('a client without a configured server ID learns the proven server ID', async () => {
   const server = await startServer();
   const client = signalingClient(server, await createIdentity(), '');

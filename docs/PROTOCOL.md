@@ -218,7 +218,9 @@ second with bursts of 20, 5 unauthenticated connections per IP address,
 inactivity. It closes with 1008 for invalid messages, 1009 for oversized
 ones, 4001 when authentication times out, and 4002 when the same node
 connects again (the newer connection stays). The server stores nothing
-about nodes after they disconnect.
+about nodes after they disconnect. Starting connections to several nodes at once
+produces more messages than that, so the browser client queues its
+messages and sends at most 8 per second, in bursts of 16.
 
 ## 7. Federation between sites (WebSocket, version 1)
 
