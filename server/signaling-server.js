@@ -496,6 +496,8 @@ export async function createSignalingServer({
   webSocketServer.on('connection', (socket, request) => {
     const ip = getClientIp(request);
     if (new URL(request.url, 'http://localhost').pathname === FEDERATION_PATH) {
+      // Links to other sites have their own heartbeat (server/federation.js).
+      socket.isFederationLink = true;
       if (federation) federation.accept(socket, ip);
       else socket.close(1008, 'This server does not federate');
       return;
@@ -542,7 +544,7 @@ export async function createSignalingServer({
   const heartbeatTimer = setInterval(() => {
     const time = now();
     for (const socket of webSocketServer.clients) {
-      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (socket.readyState !== WebSocket.OPEN || socket.isFederationLink) continue;
       if (time - socket.lastActivityAt >= limits.inactivityTimeoutMs) {
         socket.terminate();
       } else if (!socket.isAlive) {

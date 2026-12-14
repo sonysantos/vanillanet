@@ -27,13 +27,13 @@ async function freePort() {
 }
 
 // A local Vanilla site with a registry and federation, not yet started.
-async function startSite({ maxLinks = 256, port, identity, federation = {} } = {}) {
+async function startSite({ maxLinks = 256, port, identity, federation = {}, limits = {} } = {}) {
   port ??= await freePort();
   identity ??= await createIdentity();
   const siteUrl = `http://127.0.0.1:${port}/`;
   const registry = createSiteRegistry({ ownServerId: identity.nodeId, ownSiteUrl: siteUrl, allowLoopback: true });
   const server = await createSignalingServer({
-    host: '127.0.0.1', port, identity, siteUrl, siteRegistry: registry, federationOptions: { allowLoopback: true, maxLinks, ...federation },
+    host: '127.0.0.1', port, identity, siteUrl, siteRegistry: registry, federationOptions: { allowLoopback: true, maxLinks, ...federation }, limits,
   });
   servers.push(server);
   return { server, registry, siteUrl, port, identity, federation: server.federation, id: identity.nodeId };
@@ -82,6 +82,20 @@ test('two approved sites link, and the link counts as a check', async () => {
   b.federation.start();
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(b.federation.linkedServerIds, [a.id]);
+});
+
+test("a link survives the heartbeat of the signaling service that accepted it", async () => {
+  // The signaling service checks its node sockets often here; a link to
+  // another site is not a node socket and must not be closed by that check.
+  const limits = { heartbeatIntervalMs: 50 };
+  const a = await startSite({ limits });
+  const b = await startSite({ limits });
+  await register(a, b);
+  await waitFor(() => b.registry.has(a.id), 'B to learn A');
+  a.federation.start();
+  await waitFor(() => linked(a, b) && linked(b, a), 'the link');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.ok(linked(a, b) && linked(b, a), 'the link was closed');
 });
 
 test('linked sites share their links, so a site reaches another through a neighbor', async () => {
