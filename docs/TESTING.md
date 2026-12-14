@@ -115,9 +115,30 @@ Chrome 159, the policy file, and the systemd unit of the guide. Its UDP
 sockets stayed in the policy's port range, a restart opened a single page
 without restoring the previous session, and a browser node on a home
 network behind NAT connected to it over the internet through the
-hosting provider's firewall. This is the first WebRTC connection of
-Vanilla across real networks; two browser nodes on different networks
-have not connected to each other directly.
+hosting provider's firewall. This was the first WebRTC connection of
+Vanilla across real networks.
+
+### Two sites and direct connections
+
+On 14 December 2026, after the first site began answering STUN, a phone
+on mobile data connected directly to a browser node on a home network,
+with the support node stopped: the first direct connection between two
+browser nodes on different networks.
+
+The same day a second site, with its own domain at another hosting
+provider, ran on Ubuntu behind Apache with the configuration of
+`docs/DEPLOYMENT.md`. It was registered through the first site's
+`/register` page, and the two sites linked. A node on each site, each
+using only its own site's signaling server ("Simultaneous servers" set to
+1), connected directly to the other and received its posts, in both
+directions.
+
+This test found two bugs that the local tests had missed, both fixed with
+a test: the signaling heartbeat closed every accepted federation link at
+its next tick, which local links never lasted long enough to reach; and a
+node with one signaling server sent offers and ICE candidates faster than
+the server's rate limit when it started several connections at once, so
+the server disconnected it.
 
 ## What has not been tested
 
@@ -125,28 +146,23 @@ Each item gives the reason, and how it could be tested later.
 
 ### Networks
 
-- **STUN across real networks.** The STUN server was checked only on one
-  machine. Two browser nodes on different networks, connecting directly
-  thanks to the site's STUN server, were not tried. *Later:* a node at
-  home and a phone on mobile data, with the support node stopped.
-- **Real networks and NAT.** Every connection between nodes so far was
-  between browsers on one machine, where WebRTC always connects directly,
-  even through the first public site. Different NAT types, firewalls, and
-  networks where only a TURN relay works were never tried. *Later:* nodes
-  on two or more machines on different networks (home, mobile, corporate),
-  with and without a TURN server.
+- **Real networks and NAT.** Connections across real networks were made
+  only between one home network, one mobile network, and two hosting
+  providers (see above). Other NAT types, corporate firewalls, and
+  networks where only a TURN relay works were never tried. *Later:*
+  nodes on more networks, with and without a TURN server.
 - **Latency, loss, and unstable connections.** Loopback has none.
   *Later:* real networks, or a network emulator that adds delay and loss.
 
 ### Sites
 
-- **Other systems and proxies.** One site ran on Ubuntu 24.04 with Caddy
-  (see above). The nginx and coturn examples in `docs/DEPLOYMENT.md`, and
-  other systems, were never tried. *Later:* more sites, following that
-  guide.
-- **Two real sites.** With one site, registration between sites over the
-  internet, federation links, and forwarding between real sites were not
-  tried. *Later:* a second site with its own domain.
+- **Other systems and proxies.** Sites ran on Ubuntu with Caddy and with
+  Apache (see above). The nginx and coturn examples in
+  `docs/DEPLOYMENT.md`, and other systems, were never tried. *Later:*
+  more sites, following that guide.
+- **More than two real sites.** Forwarding through a third site, when
+  two sites are not linked to each other, was tested only on one
+  machine. *Later:* a third real site.
 - **Registration of public sites.** The address checks that refuse
   private and local addresses were tested with fixed IP addresses, and
   registration itself only with loopback allowed.
@@ -184,12 +200,13 @@ Each item gives the reason, and how it could be tested later.
 
 ### Browsers and devices
 
-- **Firefox with sites and search.** Firefox was tested only in the
-  browser scenarios, not served by a site or connecting between sites, so
-  not under the content security policy either; in search it only
-  relayed, and never searched itself.
-- **Safari and mobile browsers.** Never tested; no test runner drives
-  them yet.
+- **Firefox with search.** Firefox opened the real sites in the manual
+  tests above, under the content security policy. In search it was tested
+  only in the browser scenarios, where it relayed and never searched
+  itself.
+- **Safari and mobile browsers.** One phone browser connected in the
+  manual test above; mobile browsers were not checked one by one, and no
+  test runner drives them yet.
 - **Background tabs and sleeping devices.** Browsers slow down or suspend
   pages in the background, which affects timers, heartbeats, and
   announcements. *Later:* manual tests on phones and laptops.

@@ -7,16 +7,17 @@ identities: those stay in the browsers. This guide sets one up on a Linux
 server behind a TLS proxy.
 
 Vanilla is a proof of concept. The first site, `https://vanill.app/`, was
-set up with this guide on Ubuntu 24.04 with Caddy; other systems, nginx,
-and coturn have not been tried (see [TESTING.md](TESTING.md)). Please
-report what works and what does not.
+set up with this guide on Ubuntu 24.04 with Caddy, and a second site on
+Ubuntu with Apache; other systems, nginx, and coturn have not been tried
+(see [TESTING.md](TESTING.md)). Please report what works and what does
+not.
 
 ## What you need
 
 - A server with a public IP address. The examples use Ubuntu 24.04.
 - A domain name, for example `vanilla.example.org`.
 - Node.js 24 or later, with npm.
-- A TLS proxy, such as Caddy or nginx.
+- A TLS proxy, such as Caddy, Apache, or nginx.
 - Optionally, a TURN server for nodes that cannot connect directly (see
   the end of this guide).
 
@@ -101,12 +102,15 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now vanilla
+sleep 3
 sudo journalctl -u vanilla -n 30 --no-pager
 curl -s http://127.0.0.1:8787/.well-known/vanilla-server.json
 ```
 
 On first start the server creates its key and prints its server ID, the
-announced endpoints, the site address, and the STUN port. The key file holds only the
+announced endpoints, the site address, and the STUN port. Starting takes
+a few seconds, and the STUN line comes last: without the `sleep`, the log
+may not show it yet. The key file holds only the
 private seed: whoever has it can act as the site.
 **Keep the key file private and back it up.** The server ID is derived
 from it: with a new key, nodes that know the old one refuse the server
@@ -186,6 +190,54 @@ server {
 }
 ```
 
+**Apache** 2.4.47 or later, with a certificate from Certbot. Enable the
+modules:
+
+```sh
+sudo a2enmod ssl proxy proxy_http proxy_wstunnel headers
+```
+
+Create `/etc/apache2/sites-available/000-vanilla.example.org.conf`:
+
+```apache
+<VirtualHost *:80>
+    ServerName vanilla.example.org
+    Redirect permanent / https://vanilla.example.org/
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName vanilla.example.org
+    ProxyPreserveHost On
+    # The Vanilla server accepts a single address here; mod_proxy then adds the client's.
+    RequestHeader unset X-Forwarded-For early
+    ProxyPass / http://127.0.0.1:8787/ upgrade=websocket
+    ProxyPassReverse / http://127.0.0.1:8787/
+    ProxyTimeout 120
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/vanilla.example.org/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/vanilla.example.org/privkey.pem
+    Include /etc/letsencrypt/options-ssl-apache.conf
+</VirtualHost>
+```
+
+Get the certificate first with `certonly`, which changes no site, then
+enable the site:
+
+```sh
+sudo certbot certonly --apache -d vanilla.example.org
+sudo a2ensite 000-vanilla.example.org
+sudo apache2ctl configtest && sudo systemctl reload apache2
+sudo apache2ctl -S 2>/dev/null | grep -i vanilla
+```
+
+The last command must list `vanilla.example.org` on ports 80 and 443 in
+the `000-` file. Apache uses the first site whose name matches, so a
+site that already answers for `*.example.org` takes the address unless
+the Vanilla site is loaded before it; the `000-` prefix does that. Do not
+let `certbot --apache` install the certificate: on a server with such a
+wildcard site it may install it into that other site and break its
+certificate.
+
 ## 5. Check the site
 
 ```sh
@@ -240,7 +292,7 @@ to 5 registrations per client IP per hour.
 | `VANILLA_SERVER_PORT` | `8787` | Listening port |
 | `VANILLA_FEDERATION_MAX_LINKS` | `256` | Links to other sites, from 0 to 256 |
 | `VANILLA_SITE_REGISTRATIONS_PER_HOUR` | `5` | Site registrations per client IP per hour |
-| `VANILLA_SIGNAL_*` | see `PROJECT.md` | Lower limits for nodes: timeouts, message sizes and rates, connections per IP, and node count |
+| `VANILLA_SIGNAL_*` | see `PROJECT.md` | Lower limits for nodes: timeouts, message sizes and rates, connections per IP, and node count. Browsers send up to 8 messages per second in bursts of 16, so a lower message rate disconnects them |
 | `VANILLA_STUN_PORT` | `3478` | UDP port of the site's STUN server; `0` turns it off. Nodes look for STUN on 3478 only |
 | `VANILLA_STUN_HOST` | `::` | Address the STUN server listens on; `::` also takes IPv4 where the system allows it. Use `0.0.0.0` where IPv6 is off |
 | `VANILLA_SITES_ALLOW_LOOPBACK` | `false` | Development only: accept sites on this machine. **Never set it on a public site** |
