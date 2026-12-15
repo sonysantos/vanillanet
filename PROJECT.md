@@ -1313,7 +1313,9 @@ identities). Do not assume a signature represents one unique person.
     the GDPR), so the notice shows the operator's details from the site's
     settings (`VANILLA_OPERATOR_*`, served as JSON at `/api/operator`);
     they are shown as given, not verified. The feed shows a short version
-    to each node until the owner dismisses it.
+    to each node until the owner dismisses it, and a node does not
+    connect to signaling servers or other nodes before that, because
+    they would learn its IP address.
 -   The owner can delete everything the app keeps in the browser for the
     site (the whole local database) from Backup and restore. It does not
     reach copies held by other nodes.

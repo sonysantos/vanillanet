@@ -217,6 +217,8 @@ const offeredPostIds = new Map();
 const MAX_OFFERED_POSTS_PER_PEER = 10_000;
 const RETENTION_DELAY_MS = 2_000;
 let retentionTimer = null;
+// Whether the owner dismissed the privacy notice; the node connects only then.
+let privacyNoticeSeen = false;
 let retentionChain = Promise.resolve();
 const routePostId = (() => {
   const match = window.location.pathname.match(/^\/posts\/([^/]+)\/?$/u);
@@ -2088,14 +2090,20 @@ async function initialize() {
     elements.autoConnect.checked = networkSettings.autoConnect;
     automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
-    elements.privacyNotice.hidden = await getPrivacyNoticeSeen(database);
+    privacyNoticeSeen = await getPrivacyNoticeSeen(database);
+    elements.privacyNotice.hidden = privacyNoticeSeen;
     showNodeRoute();
     showSearchRoute();
     await renderPosts();
     void loadPostRoute();
     if (routeSearch) startNetworkSearch();
     startAuthorSearch();
-    if (networkSettings.autoConnect) {
+    if (!privacyNoticeSeen) {
+      // Other nodes learn this node's IP address once it connects, so it
+      // waits until the owner has read the privacy notice.
+      report('Your local node is ready. Read the note above and press Got it to connect.');
+      elements.signalingStatus.textContent = 'Waiting for the privacy notice to be read.';
+    } else if (networkSettings.autoConnect) {
       report('Your local node is ready. Connecting to signaling servers…');
       startNetwork();
     } else {
@@ -2243,7 +2251,7 @@ elements.createIdentity.addEventListener('click', async () => {
     networkSettings ??= await getNetworkSettings(database);
     automaticConnectionEnabled = networkSettings.autoConnect;
     report('Identity created and stored in this browser.');
-    if (networkSettings.autoConnect) startNetwork();
+    if (networkSettings.autoConnect && privacyNoticeSeen) startNetwork();
   } catch (error) {
     report(error.message || 'Could not create the local identity.', true);
     elements.createIdentity.disabled = false;
@@ -2498,6 +2506,13 @@ elements.signalingDisconnect.addEventListener('click', async () => {
 
 elements.dismissPrivacyNotice.addEventListener('click', async () => {
   elements.privacyNotice.hidden = true;
+  // The network starts at once, before anything else can change the
+  // network settings, as it would have when the page loaded.
+  if (!privacyNoticeSeen && networkSettings?.autoConnect && !networkWanted) {
+    report('Connecting to signaling servers…');
+    startNetwork();
+  }
+  privacyNoticeSeen = true;
   try {
     await savePrivacyNoticeSeen(database);
   } catch (error) {

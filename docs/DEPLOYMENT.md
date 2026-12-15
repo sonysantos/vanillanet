@@ -351,7 +351,7 @@ left to you.
 
 **The privacy notice.** Every site serves `/privacy`, linked from the
 footer of the app and from a short notice that each new node sees on the
-feed until it is dismissed. The text is the same on every site; set the
+feed; a new node connects only after it is dismissed. The text is the same on every site; set the
 `VANILLA_OPERATOR_*` settings so that it names you, says how to reach you,
 where the server is, how long the proxy keeps access logs, and whether
 you run a support node. Without a contact, the page tells people to ask
@@ -514,7 +514,9 @@ Then open `chrome://inspect` in Chrome on your computer, choose
 **Configure…**, add `localhost:9222`, and press **inspect** under the
 support node's page: the page appears and can be used. Recent Chrome lists
 the page twice, once as the page and once as its tab; use the entry that
-offers **pause**. A warning that the remote browser is newer than yours
+offers **pause**. A new support node, like any new node, connects only
+after its privacy notice is dismissed: press **Got it** on the feed once;
+the profile remembers it. A warning that the remote browser is newer than yours
 can be ignored. To copy the node ID, type
 `copy(document.querySelector('#node-id').textContent)` in the console of
 that window. In **Node

@@ -49,7 +49,8 @@ headless browsers on one machine. The scenarios are:
   tab title, and the notifications page, cleared once the page is opened;
 - a reply revealed with the new posts button that no longer counts as a
   notification, also after a reload;
-- the short privacy notice, shown until dismissed, and **Delete all data
+- the short privacy notice, shown until dismissed, with no connection
+  before that, and **Delete all data
   in this browser**, which leads to `/privacy` with the site operator's
   details and leaves a new node on the next visit;
 - a reply written below its post that survives a redraw, is canceled with

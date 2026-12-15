@@ -123,7 +123,9 @@ let sitesDir;
 const sites = [];
 const results = [];
 
-async function start(family, name, profileName = name, url = `http://127.0.0.1:${web.address().port}/`) {
+// A new node connects only once its owner has read the privacy notice, which
+// start presses unless told not to.
+async function start(family, name, profileName = name, url = `http://127.0.0.1:${web.address().port}/`, { acceptPrivacy = true } = {}) {
   const executable = family === 'firefox' ? firefox : chromium;
   const browser = node(await launchBrowser(family, executable, join(workspace, profileName), name));
   open.push(browser);
@@ -135,6 +137,15 @@ async function start(family, name, profileName = name, url = `http://127.0.0.1:$
       const status = await browser.evaluate("document.querySelector('#app-status')?.textContent ?? ''").catch((e) => e.message);
       throw new Error(`${error.message} Status: ${status}. ${lastError?.message ?? ''}`);
     });
+  if (acceptPrivacy) {
+    await waitFor(() => browser.evaluate(`(() => {
+      if (document.querySelector('#privacy-notice').hidden === false) {
+        document.querySelector('#dismiss-privacy-notice').click();
+        return true;
+      }
+      return /ready|connect/iu.test(document.querySelector('#app-status').textContent);
+    })()`).catch(() => false), `${name} to start its network`);
+  }
   return browser;
 }
 
@@ -303,11 +314,15 @@ try {
 
   await scenario('the privacy notice is shown once, and deleting the data starts a new node', async () => {
     const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0 } });
-    const a = await start('chromium', 'Privacy', 'Privacy', site.siteUrl);
+    const a = await start('chromium', 'Privacy', 'Privacy', site.siteUrl, { acceptPrivacy: false });
     const ask = (expression) => () => a.evaluate(expression).catch(() => false);
     const noticeShown = "document.querySelector('#privacy-notice')?.hidden === false";
+    const waiting = "document.querySelector('#signaling-status').textContent.startsWith('Waiting for the privacy notice')";
     await waitFor(ask(noticeShown), 'the privacy notice');
+    await sleep(1000);
+    if (!(await a.evaluate(waiting))) throw new Error('The node connected before the privacy notice was read.');
     await a.evaluate("(() => { document.querySelector('#dismiss-privacy-notice').click(); return true; })()");
+    await waitFor(ask(`!(${waiting})`), 'the node to connect after the notice was read');
     await sleep(300);
     const first = await a.nodeId();
     await a.navigate(site.siteUrl);
@@ -325,6 +340,7 @@ try {
     await waitFor(ask(`/^sha256:/u.test(document.querySelector('#node-id')?.textContent ?? '') &&
       document.querySelector('#node-id').textContent !== ${JSON.stringify(first)}`), 'a new node');
     await waitFor(ask(noticeShown), 'the privacy notice for the new node');
+    await waitFor(ask(waiting), 'the new node to wait for the notice');
   });
 
   await scenario('a reply is written below its post, Esc cancels it, and drafts are kept', async () => {
@@ -501,13 +517,21 @@ try {
 
   await scenario('a post link finds the post two hops away', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
-    const [b, c] = [await start('chromium', 'B5'), await start('chromium', 'C5')];
-    const stopConnecting = (browser) => browser.evaluate(`(() => {
-      window.confirm = () => true;
-      document.querySelector('#auto-connect').checked = false;
-      document.querySelector('#signaling-form').requestSubmit();
-      return true;
-    })()`);
+    // These nodes connect only when told to: automatic connection goes off
+    // before the privacy notice is read, so it never starts.
+    const manual = { acceptPrivacy: false };
+    const [b, c] = [await start('chromium', 'B5', 'B5', undefined, manual), await start('chromium', 'C5', 'C5', undefined, manual)];
+    const stopConnecting = async (browser) => {
+      await waitFor(() => browser.evaluate("document.querySelector('#privacy-notice').hidden === false").catch(() => false), 'the privacy notice');
+      await browser.evaluate(`(async () => {
+        window.confirm = () => true;
+        document.querySelector('#auto-connect').checked = false;
+        document.querySelector('#signaling-form').requestSubmit();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        document.querySelector('#dismiss-privacy-notice').click();
+        return true;
+      })()`);
+    };
     for (const browser of [b, c]) await stopConnecting(browser);
     await b.evaluate(`(() => {
       document.querySelector('#temporary-storage-limit').value = '0';
@@ -521,7 +545,7 @@ try {
     await c.publish('Tide tables for the harbour');
     await c.waitForPost('Tide tables for the harbour');
     const postPath = await c.evaluate("document.querySelector('#post-list a[href^=\"/posts/\"]').getAttribute('href')");
-    const a = await start('chromium', 'A5', 'A5', `${page}${postPath}`);
+    const a = await start('chromium', 'A5', 'A5', `${page}${postPath}`, manual);
     await stopConnecting(a);
     const [bId, cId] = [await b.nodeId(), await c.nodeId()];
     const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
