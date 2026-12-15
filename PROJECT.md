@@ -423,6 +423,28 @@ responsible for them, through the node's own moderation. Early on, many
 nodes connect through the same support node, so it should never be the
 only path between them.
 
+**Relay only.** Any node may turn on **Relay only** in Node settings,
+which suits support nodes. It then checks what it receives as any node
+does (signatures, blocked words and authors, the rate of new posts per
+author, deletions it knows) and passes new posts, interactions,
+deletions, and searches on to its other neighbors, but keeps nothing from
+other nodes: it requests no history, ignores catalogs, history
+responses, and direct interactions, answers searches only with its own
+posts, and keeps the results of its own searches only in memory, which
+it does not show. Turning it on deletes, after a confirmation, every
+post, text, event, deletion, public key, and notification arrival of
+other nodes that the node keeps; a backup restored while it is on keeps
+none of them either. Only bounded in-memory sets of recently seen IDs
+and of search paths remain, as on every node. The node keeps its
+connectivity role: nodes that reach each other only through it still
+exchange new posts, interactions, deletions, and searches. It no longer
+keeps posts available while their authors are offline, history does
+not cross it, and searches through it reach only nodes that are online.
+Its operator then holds no copies of other people's posts, which removes
+most of a host's legal duties (`docs/DEPLOYMENT.md`); it still processes
+what passes through it. Forwarding a request for history between two
+neighbors without storing the records is left for later.
+
 ## 9. Discovery, bootstrap, and signaling
 
 ### 9.1 Bootstrap servers

@@ -5,7 +5,10 @@ import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
 import { announcesNewerProtocol, checkForNewerApp } from './app-version.js';
 import { SIGNALING_VERSION } from './signaling-protocol.js';
-import { activeInteractions, createDeleteEvent, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
+import {
+  activeInteractions, createDeleteEvent, createInteractionEvent, createShareEvent, nextInteractionKind,
+  validateDeleteEvent, validateInteractionEvent,
+} from './events.js';
 import {
   AuthorRateLimit,
   MAX_NEW_POSTS_PER_AUTHOR,
@@ -81,6 +84,7 @@ import {
   getPrivacyNoticeSeen,
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
+  deleteOthersData,
   saveDeletion,
   getDeletion,
   listDeletions,
@@ -126,6 +130,7 @@ const elements = {
   saveNodeSettings: document.querySelector('#save-node-settings'),
   temporaryUsage: document.querySelector('#temporary-usage'),
   nodeSettingsStatus: document.querySelector('#node-settings-status'),
+  relayOnly: document.querySelector('#relay-only'),
   iceServers: document.querySelector('#ice-servers'),
   signalingStatus: document.querySelector('#signaling-status'),
   moderationForm: document.querySelector('#moderation-form'),
@@ -282,6 +287,10 @@ function shouldForwardGossip(id, hopCount) {
   if (seenGossipHops.size > 20_000) seenGossipHops.delete(seenGossipHops.keys().next().value);
   return true;
 }
+
+// A relay-only node checks what it receives and passes it on, but keeps
+// nothing from other nodes (PROJECT.md, Section 8).
+const relayOnly = () => nodeSettings?.relayOnly === true;
 
 function connectedPeerCount() {
   return [...peerStates.values()].filter((state) => state === 'connected').length;
@@ -1037,6 +1046,7 @@ function rememberOffer(nodeId, postId) {
 
 // Asks connected peers again for posts they offered that this node lacks.
 async function requestOfferedPosts() {
+  if (relayOnly()) return;
   for (const [nodeId, ids] of offeredPostIds) {
     if (peerStates.get(nodeId) !== 'connected') continue;
     const missing = [];
@@ -1137,6 +1147,13 @@ async function deletedByAuthor(post) {
 // Keeps a deletion from another node and passes it on. A deletion that names
 // a post stored here by someone else is dropped, and not passed on.
 async function receiveDeletion(fromNodeId, event, hopCount, authorPublicKey) {
+  if (relayOnly()) {
+    if (!(await validateDeleteEvent(authorPublicKey, event))) throw new TypeError('Delete event signature or schema is invalid.');
+    if (shouldForwardGossip(event.payload.event_id, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
+      broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: hopCount + 1, public_key: authorPublicKey }, { excludeNodeId: fromNodeId });
+    }
+    return;
+  }
   let added;
   try {
     added = await saveDeletion(database, authorPublicKey, event);
@@ -1182,14 +1199,26 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     const postId = post.payload?.post_id;
     if (await deletedByAuthor(post)) return;
     if (await discardIfBlocked(authorPublicKey, post, text)) return;
-    const alreadyStored = Boolean(await getPostRecord(database, postId));
-    rememberOffer(nodeId, postId);
-    if (!alreadyStored && evictedPostIds.has(postId)) return;
-    if (!alreadyStored && await exceedsAuthorRate(authorPublicKey, post, text)) return;
-    await saveReceivedPost(database, authorPublicKey, post, text);
-    if (!alreadyStored) authorRate.record(post.payload.author);
-    scheduleRetention();
-    if (!alreadyStored) await renderPosts();
+    if (relayOnly()) {
+      // Seen before: already counted, and already forwarded by a path at
+      // least as short.
+      const previousHops = seenGossipHops.get(postId);
+      if (previousHops !== undefined && previousHops <= hopCount) return;
+      if (previousHops === undefined) {
+        if (await exceedsAuthorRate(authorPublicKey, post, text)) return;
+        if (!(await validatePost(authorPublicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
+        authorRate.record(post.payload.author);
+      }
+    } else {
+      const alreadyStored = Boolean(await getPostRecord(database, postId));
+      rememberOffer(nodeId, postId);
+      if (!alreadyStored && evictedPostIds.has(postId)) return;
+      if (!alreadyStored && await exceedsAuthorRate(authorPublicKey, post, text)) return;
+      await saveReceivedPost(database, authorPublicKey, post, text);
+      if (!alreadyStored) authorRate.record(post.payload.author);
+      scheduleRetention();
+      if (!alreadyStored) await renderPosts();
+    }
     if (shouldForwardGossip(postId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
       const counts = countInteractions(await listEventsForPost(database, postId), moderationSettings.blockedAuthors);
       const level = postPropagation(post, counts.get(postId));
@@ -1209,9 +1238,13 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
       return;
     }
     const eventId = event.payload?.event_id;
-    const alreadyStored = Boolean(await getInteractionEvent(database, eventId));
-    await saveInteractionEvent(database, authorPublicKey, event);
-    if (!alreadyStored) await renderPosts();
+    if (relayOnly()) {
+      if (!(await validateInteractionEvent(authorPublicKey, event))) throw new TypeError('Interaction event signature or schema is invalid.');
+    } else {
+      const alreadyStored = Boolean(await getInteractionEvent(database, eventId));
+      await saveInteractionEvent(database, authorPublicKey, event);
+      if (!alreadyStored) await renderPosts();
+    }
     if (shouldForwardGossip(eventId, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
       broadcastPeerMessage('GOSSIP_EVENT', {
         event,
@@ -1229,6 +1262,8 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     await searchRouter.receiveResult(nodeId, message.payload);
     return;
   }
+  // A relay-only node asks for no history and keeps no records of others.
+  if (relayOnly() && ['POST_CATALOG', 'EVENT_CATALOG', 'POST_DATA', 'LIKE_EVENT', 'FLAG_EVENT', 'SHARE_EVENT', 'CLEAR_EVENT'].includes(message.type)) return;
   const { ids } = message.payload;
   if (message.type === 'POST_CATALOG') {
     for (const id of ids) rememberOffer(nodeId, id);
@@ -1830,7 +1865,7 @@ async function searchResultsToShare({ query, post_id: postId, author, before }) 
 // this node's moderation and are kept as temporary received posts.
 async function receiveSearchResults(searchId, results) {
   const session = networkSearch;
-  if (!session?.ids.has(searchId)) return;
+  if (!session?.ids.has(searchId) || relayOnly()) return;
   let added = false;
   for (const { post, text, public_key: publicKey } of results) {
     const postId = post.payload.post_id;
@@ -2319,6 +2354,7 @@ function applyNodeSettings(settings) {
       if (key === 'affinityShare') document.querySelector('#exploration-share-value').value = `${100 - value}%`;
     };
   }
+  elements.relayOnly.checked = settings.relayOnly;
   retentionPercents = Object.fromEntries(RETENTION_WEIGHT_KEYS.map((key) => [key, sliderValue(key, settings[key])]));
   document.querySelector('#exploration-share-value').value = `${Math.round((1 - settings.affinityShare) * 100)}%`;
 }
@@ -2348,7 +2384,17 @@ elements.saveNodeSettings.addEventListener('click', async () => {
     const values = Object.fromEntries(Object.entries(nodeSettingControls).map(([key, [inputId]]) => {
       return [key, settingValue(key, Number(document.querySelector(`#${inputId}`).value))];
     }));
-    const { length } = (await planLocalRetention(values)).deleteIds;
+    values.relayOnly = elements.relayOnly.checked;
+    const startsRelaying = values.relayOnly && !nodeSettings.relayOnly;
+    if (startsRelaying) {
+      const others = (await listAllPosts(database)).filter((post) => post.payload.author !== identity.nodeId).length;
+      if (!window.confirm(`Relay only deletes everything this node keeps from other nodes${others ? `, including ${others} ${others === 1 ? 'post' : 'posts'}` : ''}, and keeps nothing from them from now on. Continue?`)) {
+        elements.relayOnly.checked = false;
+        elements.nodeSettingsStatus.textContent = 'Nothing was changed.';
+        return;
+      }
+    }
+    const { length } = startsRelaying ? { length: 0 } : (await planLocalRetention(values)).deleteIds;
     if (length > 0 && !window.confirm(`${length} temporary ${length === 1 ? 'post exceeds' : 'posts exceed'} the storage limit and will be permanently deleted from this device. Continue?`)) {
       elements.nodeSettingsStatus.textContent = 'Nothing was changed.';
       return;
@@ -2360,6 +2406,12 @@ elements.saveNodeSettings.addEventListener('click', async () => {
       await requestOfferedPosts();
     }
     nodeSettings = await saveNodeSettings(database, values);
+    if (startsRelaying) {
+      await deleteOthersData(database);
+      offeredPostIds.clear();
+      feedShownIds = null;
+      await renderPosts();
+    }
     void applyRetention();
     applyNodeSettings(nodeSettings);
     peerConnections?.setMaxConnections(nodeSettings.maxConnections);
@@ -2562,6 +2614,7 @@ elements.importForm.addEventListener('submit', async (event) => {
     resumeConnection = Boolean(signaling) || Boolean(networkSettings?.autoConnect);
     stopNetwork({ disableAuto: true });
     await replaceLocalData(database, backup);
+    if (relayOnly()) await deleteOthersData(database);
     cancelReply();
     replyDrafts.clear();
     seenGossipHops.clear();

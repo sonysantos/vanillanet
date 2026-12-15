@@ -39,6 +39,7 @@ import {
   getPrivacyNoticeSeen,
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
+  deleteOthersData,
   MAX_STORED_DELETIONS,
   saveDeletion,
   getDeletion,
@@ -202,6 +203,58 @@ test('the search distance defaults to 3 hops, also for settings saved before it 
     const { searchHops: _searchHops, ...older } = defaults;
     await new Promise((resolve) => { database.transaction('settings', 'readwrite').objectStore('settings').put({ key: 'node', ...older }).onsuccess = resolve; });
     assert.equal((await getNodeSettings(database)).searchHops, 3);
+  } finally {
+    database.close();
+  }
+});
+
+test('relay only is off by default, also for settings saved before it existed, and must be a boolean', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const defaults = await getNodeSettings(database);
+    assert.equal(defaults.relayOnly, false);
+    await assert.rejects(saveNodeSettings(database, { ...defaults, relayOnly: 'yes' }), /relayOnly/u);
+    assert.equal((await saveNodeSettings(database, { ...defaults, relayOnly: true })).relayOnly, true);
+    const { relayOnly: _relayOnly, ...older } = defaults;
+    await new Promise((resolve) => { database.transaction('settings', 'readwrite').objectStore('settings').put({ key: 'node', ...older }).onsuccess = resolve; });
+    assert.equal((await getNodeSettings(database)).relayOnly, false);
+  } finally {
+    database.close();
+  }
+});
+
+test("deleting other nodes' data keeps the owner's posts, events, and deletions", async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const other = await identityFromSeed(otherSeed);
+    const own = await createPost(owner, 'mine');
+    const kept = await createPost(owner, 'mine, deleted later');
+    const theirs = await createPost(other, 'theirs');
+    const gone = await createPost(other, 'theirs, deleted');
+    await saveOwnPost(database, own, 'mine');
+    await saveOwnPost(database, kept, 'mine, deleted later');
+    await saveReceivedPost(database, other.publicKey, theirs, 'theirs');
+    await saveReceivedPost(database, other.publicKey, gone, 'theirs, deleted');
+    const ownLike = await createInteractionEvent(owner, theirs.payload.post_id, 'like', 1);
+    const theirLike = await createInteractionEvent(other, own.payload.post_id, 'like', 1);
+    await saveInteractionEvent(database, owner.publicKey, ownLike);
+    await saveInteractionEvent(database, other.publicKey, theirLike);
+    const ownDeletion = await createDeleteEvent(owner, kept.payload.post_id);
+    const theirDeletion = await createDeleteEvent(other, gone.payload.post_id);
+    await saveDeletion(database, owner.publicKey, ownDeletion);
+    await saveDeletion(database, other.publicKey, theirDeletion);
+    await addInteractionArrivals(database, [{ id: theirLike.payload.event_id, received_at: '2026-01-01T00:00:00.000Z' }]);
+
+    assert.equal(await deleteOthersData(database), 1);
+    assert.deepEqual((await listAllPosts(database)).map(({ payload }) => payload.post_id), [own.payload.post_id]);
+    assert.equal(await getPostText(database, theirs.payload.content_id), null);
+    assert.equal(await getPostText(database, own.payload.content_id), 'mine');
+    assert.deepEqual((await listInteractionEvents(database)).map(({ payload }) => payload.event_id), [ownLike.payload.event_id]);
+    assert.deepEqual((await listDeletions(database)).map(({ event_id: id }) => id), [ownDeletion.payload.event_id]);
+    assert.equal(await getPeerIdentity(database, other.nodeId), undefined);
+    assert.equal((await listInteractionArrivals(database)).size, 0);
+    assert.equal(await getLocalIdentity(database).then((identity) => identity.nodeId), owner.nodeId);
   } finally {
     database.close();
   }

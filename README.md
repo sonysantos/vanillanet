@@ -65,7 +65,9 @@ servers; it lists signaling-only servers as discovered and uses them
 only when every other server is unreachable or the node has had no
 neighbors for 30 seconds.
 Nodes also announce to the network which signaling servers they use. Nodes exchange catalogs and relay new posts and events up to
-five hops. Both should show each other's posts and interaction counts
+five hops. A node with **Relay only** checked in Node settings passes
+them on without keeping anything from other nodes, as a support node
+may (`docs/DEPLOYMENT.md`). Both should show each other's posts and interaction counts
 after connection and history sync complete. Replies, likes, shares, and flags
 are signed and sent peer to peer. Click an active Like or Flag again to
 remove it. Share copies the post link and records that action in the

@@ -53,6 +53,8 @@
           <details class="sidebar-group"><summary>Node settings</summary><div class="sidebar-content">
             <p class="quiet-note">Preferences of this browser. They are not included in backups.</p>
             <label class="range-setting" for="max-connections">Maximum connections <output id="max-connections-value">10</output><input id="max-connections" type="range" min="1" max="50" step="1" value="10" /></label>
+            <label class="network-auto-option" for="relay-only"><input id="relay-only" type="checkbox" />Relay only</label>
+            <p class="quiet-note">Pass posts, reactions, deletions, and searches on to other nodes without keeping anything from them, as a support node may. This node then shows no posts of others and answers searches only with its own posts.</p>
             <label class="range-setting" for="search-hops">Search distance (hops) <output id="search-hops-value">3</output><input id="search-hops" type="range" min="1" max="6" step="1" value="3" /></label>
             <label class="range-setting" for="affinity-share">Affinity share <output id="affinity-share-value">70%</output><input id="affinity-share" type="range" min="0" max="100" step="1" value="70" /><span>Exploration share <output id="exploration-share-value">30%</output></span></label>
             <h3>Retention score weights</h3>

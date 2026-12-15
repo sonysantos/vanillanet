@@ -6,7 +6,8 @@ const OPERATOR_PATH = '/api/operator';
 const details = document.querySelector('#operator-details');
 const missing = document.querySelector('#operator-missing');
 const accessLogNote = document.querySelector('#access-log-note');
-const supportNodeNote = document.querySelector('#support-node-note');
+const supportNodeStorageNote = document.querySelector('#support-node-storage-note');
+const supportNodeRelayNote = document.querySelector('#support-node-relay-note');
 
 document.querySelector('#deleted-notice').hidden = window.location.hash !== '#deleted';
 
@@ -53,7 +54,8 @@ function showOperator(operator) {
       ? 'The operator states that the web server in front of it keeps no access logs.'
       : `The web server in front of it keeps access logs, which include IP addresses, for up to ${days} ${days === 1 ? 'day' : 'days'}.`;
   }
-  supportNodeNote.hidden = operator.support_node !== true;
+  supportNodeStorageNote.hidden = operator.support_node !== 'storage';
+  supportNodeRelayNote.hidden = operator.support_node !== 'relay';
 }
 
 async function loadOperator() {

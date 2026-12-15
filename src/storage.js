@@ -62,6 +62,9 @@ export const DEFAULT_NODE_SETTINGS = Object.freeze({
   suppressRatio: 2,
   // Hops a search of other nodes may travel (PROJECT.md, Section 11.5).
   searchHops: 3,
+  // A relay-only node passes other nodes' posts and events on without
+  // storing them (PROJECT.md, Section 8).
+  relayOnly: false,
 });
 
 function requestResult(request) {
@@ -371,6 +374,7 @@ function validateNodeSettings(settings) {
     }
   }
   if (!Number.isSafeInteger(settings.searchHops)) throw new RangeError('searchHops must be a whole number.');
+  if (typeof settings.relayOnly !== 'boolean') throw new TypeError('relayOnly must be true or false.');
   if (Math.abs(weightTotal(settings) - 1) > 0.005) {
     throw new RangeError('Retention score weights must add up to 100%.');
   }
@@ -751,6 +755,34 @@ function evictOldDeletions(deletions, localNodeId) {
     others.sort((left, right) => left.received_at.localeCompare(right.received_at) || left.event_id.localeCompare(right.event_id));
     for (const { event_id: id } of others.slice(0, others.length - MAX_STORED_DELETIONS)) deletions.delete(id);
   };
+}
+
+// Deletes everything this node keeps from other nodes: their posts and
+// texts, events, deletions, public keys, and notification arrivals. The
+// owner's identity, posts, events, deletions, and settings stay. Returns the
+// number of posts deleted.
+export async function deleteOthersData(database) {
+  const localIdentity = await getLocalIdentity(database);
+  let deletedPosts = 0;
+  const stores = ['received-posts', 'received-contents', 'events', 'deletions', 'peer-identities', 'interaction-arrivals'];
+  await transactionResult(database, stores, 'readwrite', (transaction) => {
+    const posts = transaction.objectStore('received-posts');
+    const count = posts.count();
+    count.onsuccess = () => { deletedPosts = count.result; };
+    posts.clear();
+    for (const name of ['received-contents', 'peer-identities', 'interaction-arrivals']) transaction.objectStore(name).clear();
+    const events = transaction.objectStore('events');
+    const allEvents = events.getAll();
+    allEvents.onsuccess = () => {
+      for (const { payload } of allEvents.result) if (payload.author !== localIdentity?.nodeId) events.delete(payload.event_id);
+    };
+    const deletions = transaction.objectStore('deletions');
+    const allDeletions = deletions.getAll();
+    allDeletions.onsuccess = () => {
+      for (const { event_id: id, author } of allDeletions.result) if (author !== localIdentity?.nodeId) deletions.delete(id);
+    };
+  });
+  return deletedPosts;
 }
 
 export async function getDeletion(database, eventId) {

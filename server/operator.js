@@ -44,10 +44,14 @@ function readLogDays(value) {
   return days;
 }
 
-function readFlag(value, name) {
+// Whether the operator also runs a support node, and whether it keeps posts
+// (storage) or only passes them on (relay).
+const SUPPORT_NODE_MODES = new Set(['none', 'relay', 'storage']);
+
+function readSupportNode(value) {
   if (value === undefined || value.trim() === '') return undefined;
-  if (value !== 'true' && value !== 'false') throw new RangeError(`${name} must be true or false.`);
-  return value === 'true';
+  if (!SUPPORT_NODE_MODES.has(value)) throw new RangeError('VANILLA_OPERATOR_SUPPORT_NODE must be none, relay, or storage.');
+  return value;
 }
 
 // Returns the operator details set in the environment, or null when none
@@ -59,7 +63,7 @@ export function readOperatorSettings(env = process.env) {
     contact: readContact(env.VANILLA_OPERATOR_CONTACT),
     hosting: readText(env.VANILLA_OPERATOR_HOSTING, 'VANILLA_OPERATOR_HOSTING'),
     access_log_days: readLogDays(env.VANILLA_OPERATOR_LOG_DAYS),
-    support_node: readFlag(env.VANILLA_OPERATOR_SUPPORT_NODE, 'VANILLA_OPERATOR_SUPPORT_NODE'),
+    support_node: readSupportNode(env.VANILLA_OPERATOR_SUPPORT_NODE),
   };
   const present = Object.entries(operator).filter(([, value]) => value !== undefined);
   return present.length ? Object.fromEntries(present) : null;

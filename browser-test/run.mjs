@@ -315,7 +315,7 @@ try {
   });
 
   await scenario('the privacy notice is shown once, and deleting the data starts a new node', async () => {
-    const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0 } });
+    const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0, support_node: 'relay' } });
     const a = await start('chromium', 'Privacy', 'Privacy', site.siteUrl, { acceptPrivacy: false });
     const ask = (expression) => () => a.evaluate(expression).catch(() => false);
     const noticeShown = "document.querySelector('#privacy-notice')?.hidden === false";
@@ -337,6 +337,8 @@ try {
     await waitFor(ask("document.querySelector('#operator-details').textContent.includes('privacy@example.org')"), "the operator's details");
     const page = await a.evaluate("document.querySelector('main').textContent");
     if (!page.includes('Test operator') || !page.includes('keeps no access logs')) throw new Error("The privacy page does not show the operator's settings.");
+    const supportNotes = await a.evaluate("[document.querySelector('#support-node-relay-note').hidden, document.querySelector('#support-node-storage-note').hidden]");
+    if (supportNotes[0] !== false || supportNotes[1] !== true) throw new Error(`The privacy page shows the wrong support node note: ${JSON.stringify(supportNotes)}`);
 
     await a.navigate(site.siteUrl);
     await waitFor(ask(`/^sha256:/u.test(document.querySelector('#node-id')?.textContent ?? '') &&
@@ -559,6 +561,94 @@ try {
     if (await a.connectedTo(cId)) throw new Error('A connected to C directly.');
     const { status } = await searchState();
     if (!/2 hops/u.test(status)) throw new Error(`Unexpected search status: ${status}`);
+  });
+
+  await scenario('a relay-only node passes posts, likes, deletions, and searches on but keeps none of them', async () => {
+    const page = `http://127.0.0.1:${web.address().port}`;
+    // Connections are made by hand, so that A and B meet only through R:
+    // automatic connection goes off before the privacy notice is read.
+    const manual = { acceptPrivacy: false };
+    const [a, r, b] = [
+      await start('chromium', 'Relay A', 'Relay A', undefined, manual), await start('chromium', 'Relay R', 'Relay R', undefined, manual),
+      await start('chromium', 'Relay B', 'Relay B', undefined, manual),
+    ];
+    for (const browser of [a, r, b]) {
+      await waitFor(() => browser.evaluate("document.querySelector('#privacy-notice').hidden === false").catch(() => false), 'the privacy notice');
+      await browser.evaluate(`(async () => {
+        window.confirm = () => true;
+        document.querySelector('#auto-connect').checked = false;
+        document.querySelector('#signaling-form').requestSubmit();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        document.querySelector('#dismiss-privacy-notice').click();
+        return true;
+      })()`);
+    }
+    const [rId, bId] = [await r.nodeId(), await b.nodeId()];
+    await r.evaluate(`(() => {
+      document.querySelector('#relay-only').checked = true;
+      document.querySelector('#save-node-settings').click();
+      return true;
+    })()`);
+    await waitFor(() => r.evaluate("document.querySelector('#node-settings-status').textContent === 'Node settings saved on this device.'"), 'R to save relay only');
+    // B wrote this before it met anyone: history does not cross the relay.
+    await b.publish('Harbor tide notes');
+    await b.waitForPost('Harbor tide notes');
+    const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
+      const item = [...document.querySelectorAll('#available-nodes li')].find((entry) => entry.querySelector('code')?.title === ${JSON.stringify(nodeId)});
+      const button = item?.querySelector('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`), `a Connect button for ${nodeId.slice(0, 15)}`);
+    await connect(a, rId);
+    await connect(b, rId);
+    await waitFor(() => a.connectedTo(rId), 'A to connect to R');
+    await waitFor(() => b.connectedTo(rId), 'B to connect to R');
+
+    await a.publish('A posts through the relay');
+    await b.waitForPost('A posts through the relay');
+    await b.evaluate(`(() => {
+      const card = [...document.querySelectorAll('#post-list .post-card')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A posts through the relay');
+      card.querySelector('button[title="Like"]').click();
+      return true;
+    })()`);
+    await waitFor(() => a.evaluate("document.querySelector('#notifications-count').textContent === '1'"), 'the like of B to reach A');
+    if (await a.connectedTo(bId)) throw new Error('A connected to B directly.');
+    if ((await a.posts()).includes('Harbor tide notes')) throw new Error('History crossed the relay.');
+    await a.evaluate(`(() => {
+      const card = [...document.querySelectorAll('#post-list article')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A posts through the relay');
+      card.querySelector('button[title="Delete this post"]').click();
+      return true;
+    })()`);
+    await waitFor(async () => !(await b.posts()).includes('A posts through the relay'), 'the deletion to reach B');
+
+    // A search of A finds the post of B two hops away; R has nothing to answer.
+    await a.navigate(`${page}/search#q=harbor`);
+    await waitFor(() => a.evaluate("/^sha256:/u.test(document.querySelector('#node-id')?.textContent ?? '')"), 'A to load the search page');
+    // Without automatic connection, the reloaded page joins signaling only
+    // when told to.
+    await a.evaluate("(() => { document.querySelector('#signaling-form').requestSubmit(); return true; })()");
+    await connect(a, rId);
+    await waitFor(() => a.connectedTo(rId), 'A to connect to R again');
+    await a.evaluate("(() => { window.location.hash = '#q=harbor%20tide'; return true; })()");
+    await a.waitForPost('Harbor tide notes', 30_000);
+
+    const stored = await r.evaluate(`new Promise((resolve, reject) => {
+      const request = indexedDB.open('vanilla-local');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const names = ['received-posts', 'received-contents', 'events', 'deletions', 'peer-identities'];
+        const transaction = database.transaction(names);
+        const counts = {};
+        for (const name of names) transaction.objectStore(name).count().onsuccess = (event) => { counts[name] = event.target.result; };
+        transaction.oncomplete = () => { database.close(); resolve(counts); };
+      };
+    })`);
+    if (Object.values(stored).some((count) => count !== 0)) throw new Error(`R kept records of others: ${JSON.stringify(stored)}`);
+    if ((await r.posts()).length) throw new Error('R shows posts of others.');
   });
 
   await scenario('a post link finds the post two hops away', async () => {

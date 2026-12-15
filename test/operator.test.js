@@ -14,20 +14,21 @@ test('reads the operator details of a site', () => {
     VANILLA_OPERATOR_CONTACT: 'privacy@example.org',
     VANILLA_OPERATOR_HOSTING: 'Germany (Hetzner)',
     VANILLA_OPERATOR_LOG_DAYS: '14',
-    VANILLA_OPERATOR_SUPPORT_NODE: 'true',
+    VANILLA_OPERATOR_SUPPORT_NODE: 'relay',
   }), {
     name: 'Ana Example',
     contact: 'mailto:privacy@example.org',
     hosting: 'Germany (Hetzner)',
     access_log_days: 14,
-    support_node: true,
+    support_node: 'relay',
   });
   assert.deepEqual(readOperatorSettings({ VANILLA_OPERATOR_CONTACT: 'https://example.org/contact' }), {
     contact: 'https://example.org/contact',
   });
-  assert.deepEqual(readOperatorSettings({ VANILLA_OPERATOR_LOG_DAYS: '0', VANILLA_OPERATOR_SUPPORT_NODE: 'false' }), {
-    access_log_days: 0, support_node: false,
+  assert.deepEqual(readOperatorSettings({ VANILLA_OPERATOR_LOG_DAYS: '0', VANILLA_OPERATOR_SUPPORT_NODE: 'none' }), {
+    access_log_days: 0, support_node: 'none',
   });
+  assert.equal(readOperatorSettings({ VANILLA_OPERATOR_SUPPORT_NODE: 'storage' }).support_node, 'storage');
 });
 
 test('refuses operator settings that the notice could not show as intended', () => {
@@ -43,6 +44,7 @@ test('refuses operator settings that the notice could not show as intended', () 
     ['VANILLA_OPERATOR_LOG_DAYS', '3651'],
     ['VANILLA_OPERATOR_LOG_DAYS', 'forever'],
     ['VANILLA_OPERATOR_SUPPORT_NODE', 'yes'],
+    ['VANILLA_OPERATOR_SUPPORT_NODE', 'true'],
   ]) {
     assert.throws(() => readOperatorSettings({ [name]: value }), RangeError, `${name}=${value}`);
   }

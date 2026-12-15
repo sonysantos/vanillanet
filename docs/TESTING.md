@@ -78,6 +78,10 @@ headless browsers on one machine. The scenarios are:
 - the same chain, where the first node opens the link of a post that only
   the third holds, or the page of the third node and then its older
   posts;
+- a chain whose middle node is relay only: a new post, a like, and a
+  deletion cross it, a search finds a post two hops away through it, a
+  post written before the nodes connected does not cross it, and it ends
+  with nothing of the other nodes in its database;
 - three sites where the first and the third are not linked: a node that
   uses only the first site connects directly to a node with the same
   interests that uses only the third, with signaling forwarded through
@@ -115,6 +119,9 @@ computer opened the site, connected to its signaling service, and
 exchanged posts.
 
 ### A support node
+
+A relay-only support node has not run on a real server yet; the browser
+suite checks relay only on one machine.
 
 A headless Chrome started with a persistent profile and the site's
 address, as `docs/DEPLOYMENT.md` describes, was checked on one Windows

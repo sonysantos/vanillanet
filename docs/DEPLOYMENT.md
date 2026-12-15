@@ -304,7 +304,7 @@ to 5 registrations per client IP per hour.
 | `VANILLA_OPERATOR_CONTACT` | none | An email address or an `https://` address where people can reach the operator |
 | `VANILLA_OPERATOR_HOSTING` | none | Where the server is, such as `Germany (Hetzner)` |
 | `VANILLA_OPERATOR_LOG_DAYS` | none | How many days the proxy keeps access logs; `0` if it keeps none |
-| `VANILLA_OPERATOR_SUPPORT_NODE` | none | `true` if the site runs a support node, which keeps copies of posts |
+| `VANILLA_OPERATOR_SUPPORT_NODE` | none | `relay` or `storage` if you also run a support node (see "Optional: a support node"), `none` if you do not |
 
 The server refuses to start when one of the `VANILLA_OPERATOR_*`
 settings is malformed, so the privacy notice never shows something else
@@ -334,7 +334,8 @@ they update as well; nodes update when their pages reload.
   servers, which are public anyway.
 - **Not** posts, interactions, or private keys: those travel directly
   between browsers over encrypted connections. A support node, if you run
-  one, is the exception: it keeps copies of posts like any other node.
+  one, is the exception: it sees what passes through it, and in storage
+  mode it keeps copies of posts like any other node.
 
 The server logs only its own start, its server ID, and links to other
 sites. If the proxy keeps access logs, they contain client IP addresses;
@@ -394,10 +395,11 @@ to delete it:
 
 - Access logs: you usually cannot tell whose address is whose. Say what
   you keep and for how long, and delete the logs if asked to.
-- Posts on your support node: block the node that wrote them, from the
-  support node's own page (see "Configure it" below). Blocking deletes
-  the node's stored posts and refuses new ones. Copies on other nodes are
-  out of your reach; say so.
+- Posts on your support node: a relay-only support node keeps none. In
+  storage mode, block the node that wrote them, from the support node's
+  own page (see "Configure it" below). Blocking deletes the node's stored
+  posts and refuses new ones. Copies on other nodes are out of your
+  reach; say so.
 - Data in people's browsers is theirs: the app's **Delete all data in
   this browser** removes it.
 
@@ -417,12 +419,31 @@ so where people can read it.
 
 While the network has few nodes, most posts live only in browsers that
 close. A **support node** is an ordinary Vanilla node kept open around
-the clock: it stores posts and passes them to nodes that arrive later,
-connects nodes that do not see each other, and answers searches. It is
-the app itself, running in a headless Chrome, with its own identity; it
-publishes nothing and has no special role in the protocol. It keeps
-copies of other people's posts on your server, so you are responsible
-for them; its Moderation panel applies as on any node.
+the clock, on a server that most browsers can reach. It is the app
+itself, running in a headless Chrome, with its own identity; it
+publishes nothing and has no special role in the protocol. It does not
+need a site on the same server. It runs in one of two modes:
+
+- **Relay only** (recommended): it connects nodes that do not reach each
+  other and passes new posts, interactions, deletions, and searches
+  between them, but keeps nothing from them. Nodes that arrive later do
+  not get from it what was published before, and searches through it
+  find only posts of nodes that are online.
+- **Storage**: it also keeps the posts and interactions that reach it,
+  passes them to nodes that arrive later, and answers searches with
+  them, so posts stay available while their authors are offline.
+
+The mode matters for the law. A relay-only node transmits without
+storing: under the European Union's Digital Services Act it is a "mere
+conduit", and under the United States' DMCA a "transitory
+communication", which carry no duty to take down content on notice. In
+storage mode you host other people's posts on your server: you are
+responsible for them as a host, which can mean acting on notices about
+illegal content, data protection requests about stored posts and, for
+the protection of the DMCA, registering a designated agent with the US
+Copyright Office. Its Moderation panel applies as on any node. Either
+way the node processes the IP addresses and the data that pass through
+it. This is not legal advice.
 
 A support node uses about 300–500 MB of memory. On a small server, add
 swap first:
@@ -520,8 +541,12 @@ the profile remembers it. A warning that the remote browser is newer than yours
 can be ignored. To copy the node ID, type
 `copy(document.querySelector('#node-id').textContent)` in the console of
 that window. In **Node
-settings**, raise the maximum connections (up to 50) and the temporary
-storage (up to 100 MB); leave the interests empty. The settings are kept
+settings**, raise the maximum connections (up to 50), check **Relay
+only** for a relay-only node or raise the temporary storage (up to
+100 MB) for storage, and press **Save node settings**; leave the
+interests empty. Turning on Relay only deletes, after a confirmation,
+what the node had kept from other nodes. If your site runs on the same
+server, set `VANILLA_OPERATOR_SUPPORT_NODE` to the mode. The settings are kept
 in the profile. Close the tunnel when done.
 
 Check that the ports are in the range while nodes are connected:
