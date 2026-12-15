@@ -1788,6 +1788,31 @@ and cannot be relaxed by an individual node.
     hops.
 -   Interoperability and compatibility policy for future protocol
     versions.
+-   Container images, a suggestion for later: one for a site and one for
+    a support node, with a Compose file, as an alternative to the
+    systemd units of `docs/DEPLOYMENT.md`. An evaluation found it
+    feasible, with these points to settle first:
+    -   The site image is a two-stage Node 24 build that keeps only
+        production dependencies, `server/`, `src/` (which the server
+        imports), and the built app, with the server key and site list
+        on a volume. Moving an existing site must keep its key file, or
+        the site gets a new server ID.
+    -   Both containers should use the host's network. The STUN server
+        must see each client's real address, which Docker's published
+        ports may replace for IPv6, and the support node's WebRTC must
+        announce the server's addresses and keep its UDP port range;
+        bridged networking would announce the container's internal
+        address and may change ports.
+    -   The support node needs a decision on Chrome's sandbox inside a
+        container: a seccomp profile that allows it (preferred),
+        `--no-sandbox`, or a broad capability; a larger shared memory;
+        and a replacement for the daily restart of its systemd unit.
+    -   Debian's Chromium runs on x86_64 and ARM but may not open the
+        current Chrome profile; a relay-only support node loses little
+        with a new identity. Google Chrome keeps the profile but is
+        x86_64 only.
+    -   Configuration stays in the console of `chrome://inspect`, and
+        the debugging port must stay on `127.0.0.1`.
 
 Do not delay the first prototype for questions that can be answered
 through controlled implementation experiments. Record any change to

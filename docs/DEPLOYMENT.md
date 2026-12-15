@@ -325,6 +325,9 @@ The key and the site list are kept. When the signaling or federation
 version changes, older nodes and sites cannot talk to the new one until
 they update as well; nodes update when their pages reload.
 
+Container images for a site and a support node are a possible later
+addition; `PROJECT.md` (Section 19.3) lists what an evaluation found.
+
 ## What a site operator sees
 
 - **IP addresses.** The site sees the IP address of every node that
