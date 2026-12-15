@@ -412,6 +412,18 @@ and the GDPR ask you to tell people when their data leaves the country.
 you to tell the data protection authority and the people affected. Keep
 the server updated, and its key and logs readable only by their services.
 
+**Illegal content.** A site carries no posts, but a support node does.
+In the European Union, the Digital Services Act may apply even to a
+volunteer: a relay-only node is a "mere conduit", with no duty to act on
+notices, while a storage node is a host, which needs a point of contact
+(`VANILLA_OPERATOR_CONTACT`), a legal representative in the EU if you
+are outside it, a way to receive notices of illegal content and to
+explain each decision, and, for terrorist content, removal within one
+hour of an order. In the United States, a provider that learns of child
+sexual abuse material on its service must report it to the NCMEC
+(CyberTipline), whatever the mode; do not copy or keep the material.
+`docs/LEGAL.md` sums up these laws and the known gaps.
+
 Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
 so where people can read it.

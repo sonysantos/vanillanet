@@ -323,6 +323,11 @@ try {
     await waitFor(ask(noticeShown), 'the privacy notice');
     await sleep(1000);
     if (!(await a.evaluate(waiting))) throw new Error('The node connected before the privacy notice was read.');
+    // Connect by hand waits for the notice too.
+    await a.evaluate("(() => { document.querySelector('#signaling-form').requestSubmit(); return true; })()");
+    await sleep(1000);
+    const early = await a.evaluate(`({ waiting: ${waiting}, signaling: document.querySelector('#server-list')?.textContent ?? '' })`);
+    if (!early.waiting || /(^|· )connected/u.test(early.signaling)) throw new Error('Connect connected the node before the privacy notice was read.');
     await a.evaluate("(() => { document.querySelector('#dismiss-privacy-notice').click(); return true; })()");
     await waitFor(ask(`!(${waiting})`), 'the node to connect after the notice was read');
     await sleep(300);

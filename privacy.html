@@ -33,7 +33,7 @@
         <p>The Vanilla server does not record IP addresses. <span id="access-log-note">The web server in front of it may keep access logs, which include IP addresses; ask the operator for how long.</span></p>
         <p id="support-node-storage-note" hidden>This site also runs a <strong>support node</strong>: an ordinary node, kept open on the site's server, that stores copies of the posts and interactions that reach it, like any other node.</p>
         <p id="support-node-relay-note" hidden>This site also runs a <strong>relay-only support node</strong>: an ordinary node, kept open on the site's server, that passes posts, interactions, and searches between other nodes without keeping them. Like any node, it sees what passes through it. While your node is connected to it, it also knows which posts and interactions your node holds and asks for, to pass requests on, and forgets that when your node disconnects.</p>
-        <p>The site uses this data to deliver the app, to connect nodes, and to protect the service from abuse. The Vanilla software has no analytics, advertising, or tracking.</p>
+        <p>The site uses this data to deliver the app, to connect nodes, and to protect the service from abuse. Its legal basis is providing the service you ask for when you open the site, and the operator's legitimate interest in keeping it working and safe. The Vanilla software has no analytics, advertising, or tracking.</p>
       </section>
 
       <section class="panel privacy-panel" aria-labelledby="nodes-title">
@@ -43,6 +43,7 @@
           <li><strong>Everything you publish</strong>: posts, replies, likes, shares, and flags are public, signed with your node's key, and copied from node to node. Anyone can keep a copy.</li>
           <li><strong>Your searches</strong> on the network: every node a search reaches sees what you looked for.</li>
         </ul>
+        <p>Nodes and sites can be <strong>in any country</strong>. Connecting to them sends your IP address, and publishing sends your posts, to other countries, whose law may protect them less than yours. This is how a peer-to-peer network works: it happens when you connect and publish.</p>
         <p>Do not publish anything about yourself or about other people that should not be public.</p>
       </section>
 
@@ -55,7 +56,13 @@
       <section class="panel privacy-panel" aria-labelledby="rights-title">
         <h2 id="rights-title">Your rights</h2>
         <p>Data protection laws give you rights over your personal data, such as to know what is kept, to correct it, and to have it deleted. For data that reaches this site, such as access logs or posts kept by a support node it runs, contact its operator. The data in your browser is under your control.</p>
-        <p>Once a post has spread, no one can delete every copy: each node keeps its own, under the control of whoever runs it.</p>
+        <p>To delete a post you wrote, press the trash button on it (<strong>Delete this post</strong>). Every node that receives the deletion removes the post, but no one can make sure every copy is gone: a node that never receives it keeps its copy, under the control of whoever runs it.</p>
+        <p>You may also complain to the data protection authority of your country, such as the ANPD in Brazil or the supervisory authority of your country in the European Union.</p>
+      </section>
+
+      <section class="panel privacy-panel" aria-labelledby="children-title">
+        <h2 id="children-title">Children</h2>
+        <p>Vanilla is not meant for children. Do not use it if you are under 13, or under the age at which the law of your country lets you use online services without a parent's consent.</p>
       </section>
       <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><a href="https://github.com/sonysantos/vanillanet" target="_blank" rel="noopener noreferrer">Source code</a><a href="/">Back to the posts</a></footer>
     </main>

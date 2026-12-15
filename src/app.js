@@ -1512,7 +1512,22 @@ let networkWanted = false;
 // Whether this tab told the owner that it waits for another tab.
 let waitingReported = false;
 
+// Set when the owner asked to connect before reading the privacy notice:
+// Got it then connects.
+let connectAfterNotice = false;
+
 function startNetwork() {
+  if (!privacyNoticeSeen) {
+    // Other nodes and servers learn this node's IP address once it
+    // connects, so nothing connects before the notice is read.
+    connectAfterNotice = true;
+    elements.privacyNotice.hidden = false;
+    elements.dismissPrivacyNotice.focus();
+    report('Read the note above and press Got it to connect.');
+    elements.signalingStatus.textContent = 'Waiting for the privacy notice to be read.';
+    elements.signalingConnect.disabled = false;
+    return;
+  }
   networkWanted = true;
   if (!navigator.locks || networkLock === 'held') {
     startNetworkNow();
@@ -2824,21 +2839,20 @@ elements.reloadPage.addEventListener('click', () => window.location.reload());
 
 elements.dismissPrivacyNotice.addEventListener('click', async () => {
   elements.privacyNotice.hidden = true;
+  const firstRead = !privacyNoticeSeen;
+  privacyNoticeSeen = true;
+  const connect = connectAfterNotice;
+  connectAfterNotice = false;
   // The network starts at once, before anything else can change the
   // network settings, as it would have when the page loaded.
-  if (!privacyNoticeSeen && networkSettings?.autoConnect && !networkWanted) {
+  if (firstRead && (networkSettings?.autoConnect || connect) && !networkWanted) {
     report('Connecting to signaling servers…');
     startNetwork();
-  } else if (!privacyNoticeSeen) {
+  } else if (firstRead && !networkWanted) {
     // The status still asks to read the notice; say what happens instead.
-    if (networkWanted) {
-      report('Your local node is ready.');
-    } else {
-      report('Your local node is ready. Automatic connection is paused.');
-      elements.signalingStatus.textContent = 'Automatic connection is paused. Press Connect to resume.';
-    }
+    report('Your local node is ready. Automatic connection is paused.');
+    elements.signalingStatus.textContent = 'Automatic connection is paused. Press Connect to resume.';
   }
-  privacyNoticeSeen = true;
   try {
     await savePrivacyNoticeSeen(database);
   } catch (error) {

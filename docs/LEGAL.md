@@ -28,15 +28,18 @@ on their own duties.
 
 - **A privacy notice** at `/privacy` on every site (`privacy.html`,
   `src/privacy.js`): what the site, other nodes, and the browser see and
-  keep; that published content is public and its copies cannot all be
-  deleted; how to delete local data; and the operator's name, contact,
+  keep; the legal basis; that records and IP addresses reach nodes in
+  other countries; that published content is public, how authors delete
+  a post, and that its copies cannot all be deleted; how to delete local
+  data; the right to complain to a data protection authority; that the
+  service is not meant for children; and the operator's name, contact,
   server location, access log retention, and support node mode, from the
   `VANILLA_OPERATOR_*` settings (`server/operator.js`), served as JSON at
   `/api/operator`. A malformed setting stops the server instead of
   showing something else.
 - **Notice before connection.** A new node shows a short notice and does
-  not connect automatically until it is dismissed, since peers and
-  servers would learn its IP address.
+  not connect, automatically or by **Connect**, until it is dismissed,
+  since peers and servers would learn its IP address.
 - **No tracking.** No analytics, advertising, or third-party requests;
   the server logs no IP addresses (a proxy in front of it may: see
   `docs/DEPLOYMENT.md`).
@@ -63,13 +66,14 @@ on their own duties.
 **LGPD (Lei 13.709/2018).** Applies to processing in Brazil or of people
 in Brazil. IP addresses and pseudonymous node IDs are personal data.
 
-- Covered: transparency (the privacy notice and the operator's details),
-  minimization (the server logs no IPs, no tracking), deletion of local
-  data and of one's own posts, the notice before connection.
-- Left to the operator: the legal basis (normally legitimate interest or
-  providing the service asked for), access log retention, answering
-  requests, security, and reporting incidents to the ANPD.
-- Gaps: see the list at the end.
+- Covered: transparency (the privacy notice, with the legal basis, data
+  reaching other countries, the right to complain, and the operator's
+  details), minimization (the server logs no IPs, no tracking), deletion
+  of local data and of one's own posts, the notice before connection.
+- Left to the operator: confirming the legal basis stated in the notice
+  (providing the service asked for and legitimate interest), access log
+  retention, answering requests, security, and reporting incidents to
+  the ANPD.
 
 **Marco Civil da Internet (Lei 12.965/2014).** Article 15 requires
 application providers that are legal entities acting professionally and
@@ -92,9 +96,10 @@ offer the service to people in the EU.
   that serve people there, possibly naming a representative in the EU
   (Article 27); answering requests; reporting breaches within 72 hours.
 - Peer-to-peer connections send IP addresses and published records to
-  nodes in any country, and linked sites exchange node announcements;
-  this is inherent to the design and stated in the notice, but the notice
-  does not yet name it as an international transfer.
+  nodes in any country, and linked sites exchange node announcements.
+  This is inherent to the design; the notice says that data reaches
+  other countries whose law may protect it less. Whether that suffices
+  for the rules on international transfers is not settled.
 
 **ePrivacy Directive.** The browser storage used is strictly necessary
 for the service asked for, so no consent banner is needed; the notice is
@@ -123,7 +128,7 @@ needs the removal of one specific post (a gap).
   volunteers.
 - **COPPA** applies to commercial services directed to children under 13,
   or that knowingly collect their data. Vanilla is not directed to
-  children; the notice does not say so yet.
+  children, and the notice says it is not meant for anyone under 13.
 - **State laws on minors and social media** (Utah, Texas, Florida, and
   others) assume accounts and size thresholds, and several are suspended
   in court. Not applicable now; to be watched.
@@ -136,7 +141,7 @@ needs the removal of one specific post (a gap).
   repeat infringers. `docs/DEPLOYMENT.md` mentions the agent.
 - **18 U.S.C. §2258A.** Providers that learn of child sexual abuse
   material must report it to the NCMEC. Text only lowers the risk; the
-  duty stays.
+  duty stays, and `docs/DEPLOYMENT.md` says so.
 - **FTC Act §5** forbids deceptive privacy statements. The claims of the
   notice were checked against the code: the server logs no IPs, peer
   connections are encrypted (DTLS), and there is no tracking.
@@ -145,19 +150,12 @@ needs the removal of one specific post (a gap).
 
 To do in the code or documentation:
 
-1. The privacy notice does not state the legal basis, the right to
-   complain to a data protection authority, that records and IP
-   addresses reach nodes in other countries, that authors can delete
-   their posts, or that the service is not directed to children under 13.
-2. A storage support node cannot remove one specific post; it can only
+1. A storage support node cannot remove one specific post; it can only
    block its author or words in it. This matters for erasure requests
    about third parties, Digital Services Act notices, and terrorist
-   content orders.
-3. No setting for a representative in the EU.
-4. `docs/DEPLOYMENT.md` does not mention the NCMEC duty, nor the Digital
-   Services Act in detail.
-5. The **Connect** button of the Network panel connects a node before its
-   privacy notice is dismissed; only automatic connection waits for it.
+   content orders. A relay-only node does not need it.
+2. No setting for a representative in the EU, which operators outside
+   the EU that serve people there may need.
 
 Accepted limits of the design:
 
