@@ -397,9 +397,10 @@ to delete it:
 - Access logs: you usually cannot tell whose address is whose. Say what
   you keep and for how long, and delete the logs if asked to.
 - Posts on your support node: a relay-only support node keeps none. In
-  storage mode, block the node that wrote them, from the support node's
-  own page (see "Configure it" below). Blocking deletes the node's stored
-  posts and refuses new ones. Copies on other nodes are out of your
+  storage mode, open the post on the support node's own page (see
+  "Configure it" below) and press **Remove from this node**: the node
+  deletes it and refuses it from then on. To refuse everything a node
+  writes, block that node instead. Copies on other nodes are out of your
   reach; say so.
 - Data in people's browsers is theirs: the app's **Delete all data in
   this browser** removes it.

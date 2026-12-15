@@ -40,6 +40,9 @@ import {
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
   deleteOthersData,
+  MAX_REMOVED_POSTS,
+  addRemovedPostIds,
+  getRemovedPostIds,
   MAX_STORED_DELETIONS,
   saveDeletion,
   getDeletion,
@@ -468,6 +471,26 @@ test('a full event store deletes the oldest events of other nodes', async () => 
     assert.equal(ids.length, MAX_STORED_EVENTS - 1000 + 1);
     assert.ok(['e00000', 'e00004', 'e01005', fresh.payload.event_id].every((id) => ids.includes(id)));
     assert.equal(ids.includes('e00005') || ids.includes('e01004'), false);
+  } finally {
+    database.close();
+  }
+});
+
+test('remembers a bounded list of posts removed from this node', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.deepEqual(await getRemovedPostIds(database), []);
+    const ids = Array.from({ length: MAX_REMOVED_POSTS + 1 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    await addRemovedPostIds(database, ids.slice(0, 2));
+    await addRemovedPostIds(database, ids.slice(1, 3));
+    assert.deepEqual(await getRemovedPostIds(database), ids.slice(0, 3));
+    await addRemovedPostIds(database, ids);
+    const kept = await getRemovedPostIds(database);
+    assert.equal(kept.length, MAX_REMOVED_POSTS);
+    assert.equal(kept.at(-1), ids.at(-1));
+    assert.ok(!kept.includes(ids[0]), 'the oldest removal goes first');
+    await assert.rejects(addRemovedPostIds(database, ['not-a-uuid']), /UUIDv4/u);
+    await assert.rejects(addRemovedPostIds(database, ['ABCDEF00-0000-4000-8000-000000000000']), /UUIDv4/u);
   } finally {
     database.close();
   }

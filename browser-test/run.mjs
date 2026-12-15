@@ -465,6 +465,43 @@ try {
     if (!(await c.posts()).includes('B answers A')) throw new Error('The reply of B left C.');
   });
 
+  await scenario('a post of another node removed here stays removed here and nowhere else', async () => {
+    const [a, b] = [await start('chromium', 'Remover A'), await start('chromium', 'Remover B')];
+    await a.waitForPeers(1);
+    await a.publish('A writes something B does not want');
+    await b.publish('B writes its own post');
+    await b.waitForPost('A writes something B does not want');
+    await a.waitForPost('B writes its own post');
+    const buttons = await b.evaluate(`[...document.querySelectorAll('#post-list article')].map((card) => ({
+      text: card.querySelector('.post-body')?.textContent,
+      remove: card.querySelector('button[title="Remove from this node"]') !== null,
+      delete: card.querySelector('button[title="Delete this post"]') !== null,
+    }))`);
+    const own = buttons.find(({ text }) => text === 'B writes its own post');
+    const other = buttons.find(({ text }) => text === 'A writes something B does not want');
+    if (!own?.delete || own.remove || !other?.remove || other.delete) throw new Error(`Unexpected buttons: ${JSON.stringify(buttons)}`);
+    const question = await b.evaluate(`(() => {
+      let asked = '';
+      window.confirm = (text) => { asked = text; return true; };
+      const card = [...document.querySelectorAll('#post-list article')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A writes something B does not want');
+      card.querySelector('button[title="Remove from this node"]').click();
+      return asked;
+    })()`);
+    if (!/from this node only/u.test(question) || !/Other nodes keep their copies/u.test(question)) throw new Error(`Unexpected question: ${question}`);
+    await waitFor(async () => !(await b.posts()).includes('A writes something B does not want'), 'the post to leave B');
+    // A keeps it, and a reload of B, which exchanges catalogs with A again,
+    // does not bring it back.
+    await sleep(1000);
+    if (!(await a.posts()).includes('A writes something B does not want')) throw new Error('The removal reached A.');
+    await stop(b);
+    const again = await start('chromium', 'Remover B again', 'Remover B');
+    await again.waitForPeers(1);
+    await sleep(3000);
+    if ((await again.posts()).includes('A writes something B does not want')) throw new Error('The removed post came back to B.');
+    if (!(await again.posts()).includes('B writes its own post')) throw new Error('B lost its own post.');
+  });
+
   await scenario('the search field finds stored posts without telling the site the query', async () => {
     const a = await start('chromium', 'Searcher');
     for (const text of ['Reading about #artificial gardens', 'Morning coffee notes #art', 'Coffee and poetry tonight', 'Nothing to see']) {

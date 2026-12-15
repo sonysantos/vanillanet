@@ -8,6 +8,7 @@ import { validateDeleteEvent, validateInteractionEvent } from './events.js';
 import { MAX_BLOCKED_AUTHORS, normalizeBlockedWords } from './moderation.js';
 import { normalizeInterests } from './affinity.js';
 
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const DATABASE_NAME = 'vanilla-local';
 const DATABASE_VERSION = 6;
 // A build may set its built-in signaling server, for example a deployment or
@@ -40,6 +41,8 @@ export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
   autoConnect: true,
 });
 export const MAX_EVICTED_POSTS = 10_000;
+// Posts of others that the owner removed from this node only, newest kept.
+export const MAX_REMOVED_POSTS = 10_000;
 export const MAX_STORED_EVENTS = 10_000;
 // Deletions by other nodes kept to refuse their deleted posts; the oldest
 // received go first. The owner's own deletions are always kept.
@@ -464,6 +467,28 @@ export function addEvictedPostIds(database, ids) {
     request.onsuccess = () => {
       const all = [...new Set([...request.result?.ids ?? [], ...ids])];
       store.put({ key: 'evicted-posts', ids: all.slice(-MAX_EVICTED_POSTS) });
+    };
+  });
+}
+
+// IDs of posts of others that the owner removed from this node, oldest first.
+// They are never stored, shown, or passed on again. The list stays out of
+// backups, whose format has no place for it, and a restore keeps it.
+export async function getRemovedPostIds(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('removed-posts'));
+  return record?.ids ?? [];
+}
+
+export function addRemovedPostIds(database, ids) {
+  if (!ids.every((id) => typeof id === 'string' && UUID_V4.test(id) && id === id.toLowerCase())) {
+    return Promise.reject(new TypeError('Removed post IDs must be lowercase UUIDv4 values.'));
+  }
+  return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    const store = transaction.objectStore('settings');
+    const request = store.get('removed-posts');
+    request.onsuccess = () => {
+      const all = [...new Set([...request.result?.ids ?? [], ...ids])];
+      store.put({ key: 'removed-posts', ids: all.slice(-MAX_REMOVED_POSTS) });
     };
   });
 }

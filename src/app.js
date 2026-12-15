@@ -86,6 +86,8 @@ import {
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
   deleteOthersData,
+  addRemovedPostIds,
+  getRemovedPostIds,
   saveDeletion,
   getDeletion,
   listDeletions,
@@ -229,6 +231,8 @@ let evictedPostIds = new Set();
 // Posts named by a stored delete_event. Only a deletion by the post's own
 // author applies (deletedByAuthor); this set only saves a lookup.
 let deletedPostIds = new Set();
+// Posts of others that the owner removed from this node only.
+let removedPostIds = new Set();
 // Post IDs that each connected peer offered or sent, so that posts skipped by the
 // storage cleanup can be requested again if the owner raises the limit.
 const offeredPostIds = new Map();
@@ -997,7 +1001,7 @@ async function exceedsAuthorRate(publicKey, post, text) {
 // Returns true when the owner's policy discards a received post. Only posts
 // with a valid signature are remembered as discarded.
 async function discardIfBlocked(publicKey, post, text) {
-  if (!post.payload || !isBlockedPost(post, text, moderationSettings, identity.nodeId)) return false;
+  if (!post.payload || !(removedPostIds.has(post.payload.post_id) || isBlockedPost(post, text, moderationSettings, identity.nodeId))) return false;
   if (!(await validatePost(publicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
   rememberDiscarded([post.payload.post_id]);
   return true;
@@ -1005,7 +1009,8 @@ async function discardIfBlocked(publicKey, post, text) {
 
 async function blockedPostIds(settings) {
   const [posts, contents] = await Promise.all([listAllPosts(database), getAllPostContents(database)]);
-  return posts.filter((post) => isBlockedPost(post, contents.get(post.payload.content_id), settings, identity.nodeId))
+  return posts.filter((post) => (post.payload.author !== identity.nodeId && removedPostIds.has(post.payload.post_id)) ||
+    isBlockedPost(post, contents.get(post.payload.content_id), settings, identity.nodeId))
     .map((post) => post.payload.post_id);
 }
 
@@ -1089,7 +1094,7 @@ async function requestOfferedPosts() {
   for (const [nodeId, ids] of offeredPostIds) {
     if (peerStates.get(nodeId) !== 'connected') continue;
     const missing = [];
-    for (const id of ids) if (!discardedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
+    for (const id of ids) if (!discardedPostIds.has(id) && !removedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
   }
 }
@@ -1375,7 +1380,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (message.type === 'POST_CATALOG') {
     for (const id of ids) rememberOffer(nodeId, id);
     const missing = [];
-    for (const id of ids) if (!discardedPostIds.has(id) && !evictedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
+    for (const id of ids) if (!discardedPostIds.has(id) && !removedPostIds.has(id) && !evictedPostIds.has(id) && !(await getPostRecord(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
   } else if (message.type === 'EVENT_CATALOG') {
     const missing = [];
@@ -1852,6 +1857,15 @@ async function renderPosts() {
         remove.setAttribute('aria-label', 'Delete this post');
         remove.addEventListener('click', () => void deleteOwnPost(post.payload.post_id));
         actions.append(remove);
+      } else {
+        const remove = document.createElement('button');
+        remove.className = 'button button-quiet button-small delete-post';
+        remove.type = 'button';
+        remove.replaceChildren(createIcon('delete'));
+        remove.title = 'Remove from this node';
+        remove.setAttribute('aria-label', 'Remove from this node');
+        remove.addEventListener('click', () => void removeOthersPost(post.payload.post_id));
+        actions.append(remove);
       }
 
       item.append(meta);
@@ -2314,6 +2328,25 @@ async function deleteOwnPost(postId) {
   }
 }
 
+// Removes a post of another node from this node only: nothing is sent, and
+// the post is not stored, shown, or passed on again here.
+async function removeOthersPost(postId) {
+  const question = 'Remove this post from this node only? Other nodes keep their copies: only its author can delete it ' +
+    'from the network. This node will not store, show, or pass it on again. Replies to it stay.';
+  if (!window.confirm(question)) return;
+  try {
+    await addRemovedPostIds(database, [postId]);
+    removedPostIds.add(postId);
+    rememberDiscarded([postId]);
+    await deleteReceivedPosts(database, [postId]);
+    if (replyTargetId === postId) cancelReply();
+    await renderPosts();
+    report('Post removed from this node.');
+  } catch (error) {
+    report(error.message || 'Could not remove the post.', true);
+  }
+}
+
 async function setInteraction(targetPostId, kind) {
   try {
     const events = await listInteractionEvents(database);
@@ -2395,6 +2428,7 @@ async function initialize() {
     await deleteBlockedPosts();
     evictedPostIds = new Set(await getEvictedPostIds(database));
     deletedPostIds = new Set((await listDeletions(database)).map(({ target_post_id: id }) => id));
+    removedPostIds = new Set(await getRemovedPostIds(database));
     scheduleRetention();
     elements.maxServers.value = String(networkSettings.maxServers);
     renderServers();

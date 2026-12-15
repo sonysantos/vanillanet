@@ -59,6 +59,10 @@ headless browsers on one machine. The scenarios are:
 - a deleted post leaving two connected nodes and a third that was away
   when it was deleted, with the reply of another node kept and marked as
   answering a deleted post;
+- a post of another node removed with **Remove from this node**: only
+  own posts offer Delete and only others' posts offer Remove, the
+  confirmation says other nodes keep their copies, the author keeps the
+  post, and the post does not come back after a reload;
 - a Firefox node and a Chromium node exchanging posts;
 - connected nodes that keep working after the signaling server stops;
 - a page that notices that its site now serves another build, and says

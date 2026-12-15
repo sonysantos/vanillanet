@@ -54,7 +54,10 @@ on their own duties.
   nodes keep the newest 10,000 deletions of others so that the post does
   not come back. Replies by others are kept.
 - **Local moderation.** Blocked words and authors are discarded and not
-  relayed; blocking deletes what was stored.
+  relayed; blocking deletes what was stored. **Remove from this node**
+  deletes one post of another node from this node only and refuses it
+  from then on, which lets a storage support node act on a request about
+  one specific post.
 - **Relay only** (`PROJECT.md` Section 8). A support node can run without
   keeping anything of others, which places it as a transmitter rather
   than a host.
@@ -115,11 +118,14 @@ service without any remuneration is uncertain. If it does:
   (Articles 11–12, covered by `VANILLA_OPERATOR_CONTACT` when the site and
   node share an operator), a legal representative in the EU for operators
   outside it (Article 13), and a notice-and-action mechanism (Articles
-  16–17), which needs the removal of one specific post (a gap).
+  16–17): **Remove from this node** removes one specific post; explaining
+  each decision to the person who sent the notice is left to the
+  operator.
 
 **Terrorist content regulation (2021/784).** Hosts must remove content
-within one hour of an order. Relevant to storage support nodes only; it
-needs the removal of one specific post (a gap).
+within one hour of an order. Relevant to storage support nodes only:
+**Remove from this node** removes the post, and the operator must be
+reachable to act within the hour.
 
 ## United States
 
@@ -150,11 +156,7 @@ needs the removal of one specific post (a gap).
 
 To do in the code or documentation:
 
-1. A storage support node cannot remove one specific post; it can only
-   block its author or words in it. This matters for erasure requests
-   about third parties, Digital Services Act notices, and terrorist
-   content orders. A relay-only node does not need it.
-2. No setting for a representative in the EU, which operators outside
+1. No setting for a representative in the EU, which operators outside
    the EU that serve people there may need.
 
 Accepted limits of the design:

@@ -359,7 +359,19 @@ from a blocked author: it does not store, show, or relay the post. A new
 block also deletes matching posts already stored, including related
 posts, after the owner confirms. The node's own posts are exempt.
 Unblocking does not restore posts; another node may send them again on a
-later connection. Words match whole words after the normalization
+later connection.
+
+The owner may also **remove one post of another node from this node
+only**, with a button on the post and a confirmation that says other
+nodes keep their copies and only the author can delete it from the
+network. Nothing is sent: the post, its text, and other nodes' events
+about it are deleted here, and the node does not store, show, relay, or
+request it again, including in search results and as a relay. Replies
+stay. The node remembers the newest 10,000 removed post IDs in its local
+settings; the list is not part of backups, whose format has no place for
+it, and a restore keeps it and deletes removed posts that the backup
+holds. A support node in storage mode answers a request to remove one
+post this way. Words match whole words after the normalization
 described above. A node blocks up to 100 words or
 phrases of 64 characters and 500 authors. Post catalogs carry only IDs,
 so blocks are checked after the text arrives. Signed events from blocked

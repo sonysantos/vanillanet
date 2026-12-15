@@ -298,7 +298,10 @@ An author can delete their own post. The deletion is a signed event that
 spreads like the others, also to nodes that connect later; nodes that
 receive it delete their copy and refuse the post if it comes back.
 Replies from other nodes stay. A node that is modified, or that never
-connects again, may keep a copy, so deleting is not a guarantee.
+connects again, may keep a copy, so deleting is not a guarantee. Any
+node may also remove another node's post from itself only, with
+**Remove from this node**: nothing is sent, and that node refuses the
+post from then on.
 
 Events and posts are cryptographically signed so that nodes can verify
 their origin and integrity. Signatures do not prove
