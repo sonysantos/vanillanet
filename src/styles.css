@@ -243,3 +243,7 @@ a.post-author:hover .signed-label { text-decoration: underline; }
   .privacy-details { grid-template-columns: 1fr; gap: 2px; }
   .privacy-details dd + dt { margin-top: 8px; }
 }
+
+/* The hint to reload after a while without connections */
+.reload-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: -10px 0 16px; color: #6b5d3a; font-size: 12px; }
+.reload-hint[hidden] { display: none; }

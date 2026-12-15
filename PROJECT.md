@@ -1368,6 +1368,14 @@ view neighbors and connection status; configure/manage bootstrap
 servers; view notifications; delete own posts; export/import data; delete all
 local data; and read the site's privacy notice.
 
+**Reload hint.** When the node has had no connected node for a minute,
+and either no signaling server is reachable or other nodes are known but
+none connects, a short note below the connection count suggests reloading
+the page, with a Reload button. A reload also loads a newer app, which is
+what an older node needs after a protocol change. The page never reloads
+by itself, since the owner may be reading or writing. A node alone on its
+servers sees no note: a reload would not help.
+
 **Notifications.** `/notifications` lists the owner's posts that other
 nodes liked, shared, flagged, or answered, with the number of each kind
 and, latest first, the time of the most recent interaction. Only counts

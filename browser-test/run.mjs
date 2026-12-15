@@ -209,6 +209,8 @@ try {
   // Sites serve a build that uses the signaling of the site it came from.
   sitesDir = join(workspace, 'site-dist');
   delete process.env.VITE_VANILLA_SIGNALING_URL;
+  // The hint to reload appears after 3 seconds without connections, not 60.
+  process.env.VITE_VANILLA_RELOAD_HINT_MS = '3000';
   await build({ root, logLevel: 'error', build: { outDir: sitesDir, emptyOutDir: true } });
   signaling = await createSignalingServer({ port: 0 });
   process.env.VITE_VANILLA_SIGNALING_URL = `ws://127.0.0.1:${signaling.port}/`;
@@ -766,6 +768,30 @@ try {
     await sleep(2_000);
     await a.publish('Sent without a signaling server');
     await b.waitForPost('Sent without a signaling server');
+  });
+
+  await scenario('a node without connections suggests a reload but never reloads by itself', async () => {
+    const hintShown = (browser) => browser.evaluate("document.querySelector('#reload-hint').hidden === false").catch(() => false);
+    // Alone on a site, a node has nobody to reach, and a reload would not help.
+    const site = await startSite();
+    const alone = await start('chromium', 'Alone', 'Alone', site.siteUrl);
+    await sleep(9_000);
+    if (await hintShown(alone)) throw new Error('A node alone on its site was told to reload.');
+    await stop(alone);
+
+    // The signaling server of the previous scenario is gone.
+    const a = await start('chromium', 'Unreachable');
+    await a.evaluate(`(() => {
+      window.reloadMarker = true;
+      document.querySelector('#post-text').value = 'A draft in progress';
+      return true;
+    })()`);
+    await waitFor(() => hintShown(a), 'the hint to reload', 20_000);
+    const kept = await a.evaluate("window.reloadMarker === true && document.querySelector('#post-text').value === 'A draft in progress'");
+    if (!kept) throw new Error('The page reloaded by itself.');
+    await a.evaluate("(() => { document.querySelector('#reload-page').click(); return true; })()");
+    await waitFor(() => a.evaluate("window.reloadMarker === undefined && document.querySelector('#node-id')?.textContent.startsWith('sha256:')").catch(() => false),
+      'the page to reload');
   });
 } catch (error) {
   results.push({ title: 'setup', status: 'failed' });

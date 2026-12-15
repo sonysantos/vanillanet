@@ -57,7 +57,8 @@ discovers the other node, and starts the
 DataChannel connection automatically, up to its configured connection
 limit. Both profiles must run a client
 that supports peer protocol version 5; older clients cannot connect
-to them. Connected nodes share the signaling servers they know. The
+to them; after a minute without connections, the page suggests a
+reload, which loads the newer app. Connected nodes share the signaling servers they know. The
 Network panel lists Vanilla sites as "site" and uses them after your own
 servers; it lists signaling-only servers as discovered and uses them
 only when every other server is unreachable or the node has had no

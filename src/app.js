@@ -89,6 +89,8 @@ import { backfilledArrival, interactionsWithOwnPosts, summarizeNotifications } f
 const elements = {
   status: document.querySelector('#app-status'),
   privacyNotice: document.querySelector('#privacy-notice'),
+  reloadHint: document.querySelector('#reload-hint'),
+  reloadPage: document.querySelector('#reload-page'),
   dismissPrivacyNotice: document.querySelector('#dismiss-privacy-notice'),
   deleteLocalData: document.querySelector('#delete-local-data'),
   deleteLocalDataStatus: document.querySelector('#delete-local-data-status'),
@@ -278,12 +280,39 @@ function shouldForwardGossip(id, hopCount) {
   return true;
 }
 
+function connectedPeerCount() {
+  return [...peerStates.values()].filter((state) => state === 'connected').length;
+}
+
 function renderAppStatus() {
-  const connected = [...peerStates.values()].filter((state) => state === 'connected').length;
+  const connected = connectedPeerCount();
   const connectedLabel = `${connected} connected ${connected === 1 ? 'node' : 'nodes'}`;
   elements.status.textContent = statusMessage ? `${statusMessage} · ${connectedLabel}` : connectedLabel;
   elements.status.classList.toggle('is-error', statusIsError);
+  updateReloadHint();
 }
+
+// After a while with no connected node, the page suggests a reload, which
+// also loads a newer app, as after a change of the protocol. It shows when
+// no signaling server is reachable, or when other nodes are known but none
+// connects; a node alone on its servers has nobody to reach. The page never
+// reloads by itself: the owner may be reading or writing.
+const RELOAD_HINT_DELAY_MS = Number(import.meta.env?.VITE_VANILLA_RELOAD_HINT_MS) || 60_000;
+let disconnectedSince = null;
+
+function updateReloadHint() {
+  if (!networkWanted || connectedPeerCount() > 0) {
+    disconnectedSince = null;
+    elements.reloadHint.hidden = true;
+    return;
+  }
+  disconnectedSince ??= Date.now();
+  const waitedLongEnough = Date.now() - disconnectedSince >= RELOAD_HINT_DELAY_MS;
+  const nobodyReachable = !signaling?.authenticated || reachableNodeIds().length > 0;
+  elements.reloadHint.hidden = !(waitedLongEnough && nobodyReachable);
+}
+
+setInterval(updateReloadHint, 5_000);
 
 function report(message, isError = false) {
   statusMessage = message;
@@ -2591,6 +2620,8 @@ elements.signalingDisconnect.addEventListener('click', async () => {
     report(error.message || 'Could not pause automatic connection.', true);
   }
 });
+
+elements.reloadPage.addEventListener('click', () => window.location.reload());
 
 elements.dismissPrivacyNotice.addEventListener('click', async () => {
   elements.privacyNotice.hidden = true;

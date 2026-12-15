@@ -61,6 +61,9 @@ headless browsers on one machine. The scenarios are:
   answering a deleted post;
 - a Firefox node and a Chromium node exchanging posts;
 - connected nodes that keep working after the signaling server stops;
+- the hint to reload, absent for a node alone on its site, shown for a
+  node whose signaling server is gone, which keeps its draft until Reload
+  is pressed (the test build shows the hint after 3 seconds, not 60);
 - a STUN server of `server/stun.js` giving a Chromium page a
   server-reflexive candidate, asked at this machine's network address;
 - a search from the field at the top that lists the matching stored
