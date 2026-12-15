@@ -13,6 +13,7 @@
     <main class="page-shell">
       <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div><form id="search-form" class="search-form" role="search" autocomplete="off"><label class="visually-hidden" for="search-input">Search posts</label><input id="search-input" type="search" maxlength="64" placeholder="Search posts" spellcheck="false" /><button class="button button-quiet button-small" type="submit">Search</button></form></header>
       <section class="intro" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">A small, independent presence</p><h1 id="page-title">Your node, your words.</h1><p class="intro-copy">Write short posts, keep your data here, and exchange signed posts directly with connected nodes.</p></div><div id="node-identicon" class="node-identicon"></div></section>
+      <section id="privacy-notice" class="privacy-notice" aria-label="Privacy" hidden><p>This site and the nodes you connect to see your IP address. Your posts and interactions are public, and copies on other nodes cannot all be deleted. <a href="/privacy">Read the privacy notice</a>.</p><button id="dismiss-privacy-notice" class="button button-small button-quiet" type="button">Got it</button></section>
       <p id="app-status" class="status-message" role="status" aria-live="polite"></p>
 
       <div class="workspace">
@@ -44,7 +45,7 @@
         <code id="post-not-found-id"></code>
         <p><a href="/">Return to the feed</a></p>
       </section>
-      <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><span>Signaling carries setup data; posts travel directly between connected nodes.</span><a href="/register">Run a Vanilla site? Register your server here.</a></footer>
+      <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><span>Signaling carries setup data; posts travel directly between connected nodes.</span><a href="/privacy">Privacy</a><a href="/register">Run a Vanilla site? Register your server here.</a></footer>
     </main>
     <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
     <aside id="technical-sidebar" class="technical-sidebar" aria-label="Node settings and tools" aria-hidden="true" inert>
@@ -86,6 +87,7 @@
             <section id="backup-panel" aria-labelledby="backup-title" hidden><h2 id="backup-title">Local data</h2><p class="backup-note">Backups include your private identity key and local posts. Keep the passphrase safe.</p>
               <form id="export-form" class="backup-form" hidden><label for="export-passphrase">Passphrase for the new backup</label><div class="backup-controls"><input id="export-passphrase" type="password" autocomplete="off" required /><button id="export-backup" class="button button-primary" type="submit">Download encrypted backup</button></div></form>
               <form id="import-form" class="backup-form"><label for="import-file">Restore from a backup file</label><input id="import-file" type="file" accept=".json,application/json" required /><div class="backup-controls"><input id="import-passphrase" type="password" autocomplete="off" placeholder="Backup passphrase" required /><button id="import-backup" class="button button-quiet" type="submit">Restore backup</button></div><p class="quiet-note">Restoring replaces the identity and all posts on this device with those in the backup.</p></form>
+              <h3>Delete this node</h3><p class="quiet-note">Deletes the identity, posts, and settings that this site keeps in this browser. Copies of your posts on other nodes stay there. Download a backup first if you may want this identity again.</p><button id="delete-local-data" class="button button-quiet" type="button">Delete all data in this browser</button><p id="delete-local-data-status" class="quiet-note" role="status"></p>
             </section>
           </div></details>
           <details class="sidebar-group"><summary>Vanilla sites</summary><div class="sidebar-content">
@@ -107,6 +109,7 @@
             <ul class="about-links">
               <li><a href="https://github.com/sonysantos/vanillanet" target="_blank" rel="noopener noreferrer">Source code on GitHub</a></li>
               <li><a href="https://github.com/sonysantos/vanillanet/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+              <li><a href="/privacy">Privacy notice of this site</a></li>
             </ul>
             <h3 class="about-heading">Run a Vanilla site</h3>
             <p class="quiet-note">Help the network grow: run a site on your own server, then register it so that other sites list it.</p>

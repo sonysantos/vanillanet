@@ -222,3 +222,24 @@ a.post-author:hover .signed-label { text-decoration: underline; }
 .about-links { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
 .about-links a { color: var(--green-dark); font-size: 12px; }
 .site-links a { overflow-wrap: anywhere; color: var(--green-dark); font-size: 12px; }
+
+/* Privacy notice: the short one on the feed and the /privacy page */
+.privacy-notice { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 16px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: #465342; font-size: 12px; line-height: 1.5; }
+.privacy-notice[hidden] { display: none; }
+.privacy-notice p { margin: 0; }
+.privacy-notice a, .privacy-panel a { color: var(--green-dark); }
+.privacy-notice .button { flex: 0 0 auto; }
+.privacy-panel h2 { margin: 0 0 12px; font-size: 19px; line-height: 1.2; }
+.privacy-panel p, .privacy-panel li { color: #465342; font-size: 13px; line-height: 1.6; }
+.privacy-panel ul { margin: 0 0 12px; padding-left: 20px; }
+.privacy-panel li + li { margin-top: 6px; }
+.privacy-panel a { overflow-wrap: anywhere; }
+.privacy-details { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 4px; font-size: 13px; }
+.privacy-details[hidden] { display: none; }
+.privacy-details dt { color: var(--muted); }
+.privacy-details dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .privacy-notice { flex-direction: column; align-items: flex-start; }
+  .privacy-details { grid-template-columns: 1fr; gap: 2px; }
+  .privacy-details dd + dt { margin-top: 8px; }
+}

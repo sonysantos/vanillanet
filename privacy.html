@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f1e9" />
+    <meta name="description" content="What a Vanilla site, other nodes, and your browser can see and keep." />
+    <title>Privacy | Vanilla</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="site-header"><div class="header-brand"><a class="wordmark" href="/" aria-label="Vanilla home">vanilla<span>.</span></a></div></header>
+      <section class="intro intro-plain" aria-labelledby="page-title"><div class="intro-text"><p class="eyebrow">Privacy notice</p><h1 id="page-title">What Vanilla shares, and with whom.</h1><p class="intro-copy">Vanilla has no accounts and no central database of posts. This page says what this site, other nodes, and your browser can see and keep.</p></div></section>
+
+      <p id="deleted-notice" class="status-message" role="status" hidden>All the Vanilla data that this site kept in this browser was deleted. Opening Vanilla again creates a new identity.</p>
+
+      <section class="panel privacy-panel" aria-labelledby="operator-title">
+        <h2 id="operator-title">Who runs this site</h2>
+        <p>Each Vanilla site is run by a volunteer, who is responsible for the data that reaches the site's server, under the data protection law that applies to them, such as Brazil's LGPD or the European Union's GDPR.</p>
+        <dl id="operator-details" class="privacy-details" hidden></dl>
+        <p id="operator-missing" class="quiet-note" hidden>The operator of this site has not published their details. Ask the person who gave you this address, or use another Vanilla site.</p>
+      </section>
+
+      <section class="panel privacy-panel" aria-labelledby="site-title">
+        <h2 id="site-title">What this site sees</h2>
+        <ul>
+          <li><strong>Your IP address</strong>, whenever your browser connects to the site: to load the app, to find other nodes (signaling), and to learn its public address (STUN).</li>
+          <li><strong>Connection setup data</strong> that it passes between nodes, which includes the IP addresses of the nodes connecting.</li>
+          <li><strong>Your node's announcements</strong>: its node ID, which is a public key and not your name, its interests, and the signaling servers it uses. They are public on the network.</li>
+          <li><strong>Not your posts</strong>: they travel directly between browsers over encrypted connections, not through the site's server.</li>
+        </ul>
+        <p>The Vanilla server does not record IP addresses. <span id="access-log-note">The web server in front of it may keep access logs, which include IP addresses; ask the operator for how long.</span></p>
+        <p id="support-node-note" hidden>This site also runs a <strong>support node</strong>: an ordinary node, kept open on the site's server, that stores copies of the posts and interactions that reach it, like any other node.</p>
+        <p>The site uses this data to deliver the app, to connect nodes, and to protect the service from abuse. The Vanilla software has no analytics, advertising, or tracking.</p>
+      </section>
+
+      <section class="panel privacy-panel" aria-labelledby="nodes-title">
+        <h2 id="nodes-title">What other nodes see</h2>
+        <ul>
+          <li><strong>Your IP address</strong>: browsers that connect directly learn each other's public address.</li>
+          <li><strong>Everything you publish</strong>: posts, replies, likes, shares, and flags are public, signed with your node's key, and copied from node to node. Anyone can keep a copy.</li>
+          <li><strong>Your searches</strong> on the network: every node a search reaches sees what you looked for.</li>
+        </ul>
+        <p>Do not publish anything about yourself or about other people that should not be public.</p>
+      </section>
+
+      <section class="panel privacy-panel" aria-labelledby="browser-title">
+        <h2 id="browser-title">What stays in your browser</h2>
+        <p>Your identity's private key, your posts, the posts you received, and your settings are kept in this browser, for this site only, and never sent to a server. A backup leaves the browser only when you download it, encrypted with your passphrase.</p>
+        <p>To delete it all, open the node menu of the app and choose <strong>Backup and restore → Delete all data in this browser</strong>. Clearing this site's data in the browser does the same.</p>
+      </section>
+
+      <section class="panel privacy-panel" aria-labelledby="rights-title">
+        <h2 id="rights-title">Your rights</h2>
+        <p>Data protection laws give you rights over your personal data, such as to know what is kept, to correct it, and to have it deleted. For data that reaches this site, such as access logs or posts kept by its support node, contact its operator. The data in your browser is under your control.</p>
+        <p>Once a post has spread, no one can delete every copy: each node keeps its own, under the control of whoever runs it.</p>
+      </section>
+      <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><a href="https://github.com/sonysantos/vanillanet" target="_blank" rel="noopener noreferrer">Source code</a><a href="/">Back to the posts</a></footer>
+    </main>
+    <script type="module" src="/src/privacy.js"></script>
+  </body>
+</html>

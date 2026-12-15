@@ -1,0 +1,66 @@
+// Who runs a site, for its privacy notice (/privacy). Each site is run by a
+// different person, who answers for the data that reaches its server under
+// the law of their own country, so these details come from the operator's
+// settings and are served as given; nothing here is verified.
+export const OPERATOR_PATH = '/api/operator';
+
+const MAX_TEXT_LENGTH = 200;
+const MAX_LOG_DAYS = 3650;
+const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/u;
+
+function readText(value, name) {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (text.length > MAX_TEXT_LENGTH || /\p{Cc}/u.test(text)) {
+    throw new RangeError(`${name} must be text of at most ${MAX_TEXT_LENGTH} characters.`);
+  }
+  return text;
+}
+
+// An email address becomes a mailto: link; any other contact must be an
+// https:// address, so that the page never links to a script.
+function readContact(value) {
+  const text = readText(value, 'VANILLA_OPERATOR_CONTACT');
+  if (text === undefined) return undefined;
+  if (EMAIL.test(text)) return `mailto:${text}`;
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    url = null;
+  }
+  if (url?.protocol !== 'https:' || url.username || url.password) {
+    throw new RangeError('VANILLA_OPERATOR_CONTACT must be an email address or an https:// address.');
+  }
+  return url.href;
+}
+
+function readLogDays(value) {
+  if (value === undefined || value.trim() === '') return undefined;
+  const days = Number(value);
+  if (!(Number.isSafeInteger(days) && days >= 0 && days <= MAX_LOG_DAYS)) {
+    throw new RangeError(`VANILLA_OPERATOR_LOG_DAYS must be a whole number of days from 0 to ${MAX_LOG_DAYS}.`);
+  }
+  return days;
+}
+
+function readFlag(value, name) {
+  if (value === undefined || value.trim() === '') return undefined;
+  if (value !== 'true' && value !== 'false') throw new RangeError(`${name} must be true or false.`);
+  return value === 'true';
+}
+
+// Returns the operator details set in the environment, or null when none
+// is. Throws a RangeError for a malformed value, so the server does not
+// start with a notice that says something else than intended.
+export function readOperatorSettings(env = process.env) {
+  const operator = {
+    name: readText(env.VANILLA_OPERATOR_NAME, 'VANILLA_OPERATOR_NAME'),
+    contact: readContact(env.VANILLA_OPERATOR_CONTACT),
+    hosting: readText(env.VANILLA_OPERATOR_HOSTING, 'VANILLA_OPERATOR_HOSTING'),
+    access_log_days: readLogDays(env.VANILLA_OPERATOR_LOG_DAYS),
+    support_node: readFlag(env.VANILLA_OPERATOR_SUPPORT_NODE, 'VANILLA_OPERATOR_SUPPORT_NODE'),
+  };
+  const present = Object.entries(operator).filter(([, value]) => value !== undefined);
+  return present.length ? Object.fromEntries(present) : null;
+}

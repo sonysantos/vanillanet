@@ -76,11 +76,18 @@ import {
   listSeenInteractions,
   markInteractionsSeen,
   saveNotificationsSeenAt,
+  getPrivacyNoticeSeen,
+  savePrivacyNoticeSeen,
+  deleteLocalDatabase,
 } from './storage.js';
 import { backfilledArrival, interactionsWithOwnPosts, summarizeNotifications } from './notifications.js';
 
 const elements = {
   status: document.querySelector('#app-status'),
+  privacyNotice: document.querySelector('#privacy-notice'),
+  dismissPrivacyNotice: document.querySelector('#dismiss-privacy-notice'),
+  deleteLocalData: document.querySelector('#delete-local-data'),
+  deleteLocalDataStatus: document.querySelector('#delete-local-data-status'),
   setup: document.querySelector('#identity-setup'),
   createIdentity: document.querySelector('#create-identity'),
   backupPanel: document.querySelector('#backup-panel'),
@@ -2081,6 +2088,7 @@ async function initialize() {
     elements.autoConnect.checked = networkSettings.autoConnect;
     automaticConnectionEnabled = networkSettings.autoConnect;
     showNode();
+    elements.privacyNotice.hidden = await getPrivacyNoticeSeen(database);
     showNodeRoute();
     showSearchRoute();
     await renderPosts();
@@ -2485,6 +2493,40 @@ elements.signalingDisconnect.addEventListener('click', async () => {
     elements.signalingStatus.textContent = 'Disconnected. Automatic connection is paused.';
   } catch (error) {
     report(error.message || 'Could not pause automatic connection.', true);
+  }
+});
+
+elements.dismissPrivacyNotice.addEventListener('click', async () => {
+  elements.privacyNotice.hidden = true;
+  try {
+    await savePrivacyNoticeSeen(database);
+  } catch (error) {
+    report(error.message || 'Could not save that the privacy notice was read.', true);
+  }
+});
+
+// Deletes everything this site's app keeps in the browser, then leaves for
+// the privacy page, which keeps no data, so that no new identity is created
+// until the owner opens the app again.
+elements.deleteLocalData.addEventListener('click', async () => {
+  const question = 'Delete all Vanilla data that this site keeps in this browser: your identity, your posts, ' +
+    'the posts received from other nodes, and your settings? This cannot be undone. ' +
+    'Copies of your posts on other nodes are not deleted.';
+  if (!window.confirm(question)) return;
+  elements.deleteLocalData.disabled = true;
+  elements.deleteLocalDataStatus.textContent = 'Deleting…';
+  stopNetwork({ disableAuto: true });
+  clearTimeout(retentionTimer);
+  database?.close();
+  try {
+    await deleteLocalDatabase({
+      onBlocked: () => {
+        elements.deleteLocalDataStatus.textContent = 'Close the other tabs of this site to finish deleting.';
+      },
+    });
+    window.location.replace('/privacy#deleted');
+  } catch (error) {
+    elements.deleteLocalDataStatus.textContent = `${error.message || 'Could not delete the local data.'} Reload the page and try again.`;
   }
 });
 

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
+import { readOperatorSettings } from './operator.js';
 import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
 import { createSiteRegistry } from './site-registry.js';
@@ -76,9 +77,12 @@ const stun = siteUrl !== undefined && stunPort !== 0
   ? await createStunServer({ host: process.env.VANILLA_STUN_HOST ?? '::', port: stunPort })
   : null;
 
+// Who runs the site, shown on its privacy notice (docs/DEPLOYMENT.md).
+const operator = readOperatorSettings();
+
 const server = await createSignalingServer({
   identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, federationOptions, limits,
-  stun: stun !== null,
+  stun: stun !== null, operator,
 });
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);

@@ -33,11 +33,12 @@ import {
 import { selectCandidates } from './candidates.js';
 import { FEDERATION_PATH, createFederation } from './federation.js';
 import { createSiteFiles } from './site-files.js';
+import { OPERATOR_PATH } from './operator.js';
 import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.js';
 
 // Every server publishes its current signed announcement here, so anyone can
 // check which key controls the address it is served from.
-export { ANNOUNCEMENT_PATH, SITES_PATH };
+export { ANNOUNCEMENT_PATH, OPERATOR_PATH, SITES_PATH };
 const MAX_REGISTRATION_BODY_BYTES = 4 * 1024;
 const CANDIDATES_INTERVAL_MS = 10_000;
 const MAX_TRACKED_REGISTRATION_IPS = 10_000;
@@ -107,6 +108,9 @@ export async function createSignalingServer({
   // Whether the site also answers STUN on its own host (server/stun.js); its
   // announcement then lists the STUN capability.
   stun = false,
+  // Who runs the site, from readOperatorSettings (server/operator.js), for
+  // the privacy notice of the app it serves; null when not given.
+  operator = null,
   // Options of the links to other sites (server/federation.js). A site with
   // a registry federates unless this is null.
   federationOptions = {},
@@ -296,6 +300,12 @@ export async function createSignalingServer({
         // Other sites and browsers may read the announcement to verify it.
         'access-control-allow-origin': '*',
       }, JSON.stringify(await currentAnnouncement()));
+    }
+    if (pathname === OPERATOR_PATH && siteFile) {
+      return reply(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-cache',
+      }, JSON.stringify({ operator }));
     }
     const file = siteFile ? await siteFile(pathname) : { status: 404 };
     if (file.status !== 200) {

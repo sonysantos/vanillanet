@@ -110,6 +110,15 @@ relay fallback and may expose traffic metadata to its operator.
 The identity and posts remain in each browser's IndexedDB. Signed posts
 and interaction events are sent directly to connected peers; the
 signaling server sees SDP and ICE connection metadata, not post content.
+
+Each site serves a privacy notice at `/privacy`, which says what the
+site, other nodes, and the browser see and keep, and names the site's
+operator when the operator has set the `VANILLA_OPERATOR_*` settings
+([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#privacy-and-data-protection-law)).
+A new node sees a short version on the feed until it is dismissed.
+**Delete all data in this browser**, under Backup and restore, removes
+the identity, posts, and settings that the site keeps in the browser;
+copies of posts on other nodes stay there.
 Use **Backup and restore** to download an encrypted copy or restore one.
 Backups also contain your interests and blocks, but not the settings of
 this browser. Restoring replaces the identity, all posts, interests, and

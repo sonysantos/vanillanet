@@ -36,6 +36,9 @@ import {
   saveInteractionEvent,
   addInteractionArrivals,
   getNotificationsSeenAt,
+  getPrivacyNoticeSeen,
+  savePrivacyNoticeSeen,
+  deleteLocalDatabase,
   listInteractionArrivals,
   listSeenInteractions,
   markInteractionsSeen,
@@ -426,6 +429,60 @@ test('records each interaction arrival once and remembers when notifications wer
   } finally {
     database.close();
   }
+});
+
+test('remembers that the privacy notice was dismissed', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    assert.equal(await getPrivacyNoticeSeen(database), false);
+    await savePrivacyNoticeSeen(database);
+    assert.equal(await getPrivacyNoticeSeen(database), true);
+  } finally {
+    database.close();
+  }
+});
+
+test('deletes all local data, and a later start creates a new identity', async () => {
+  const { name, database } = await createTestDatabase();
+  const identity = await getOrCreateLocalIdentity(database);
+  await saveOwnPost(database, await createPost(identity, 'to be deleted'), 'to be deleted');
+  await savePrivacyNoticeSeen(database);
+  database.close();
+
+  await deleteLocalDatabase({ indexedDB, name });
+
+  const reopened = await openLocalDatabase({ indexedDB, name });
+  try {
+    assert.equal(await getLocalIdentity(reopened), null);
+    assert.deepEqual(await listAllPosts(reopened), []);
+    assert.equal(await getPrivacyNoticeSeen(reopened), false);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('deleting local data closes the database in other tabs of the app', async () => {
+  const { name, database } = await createTestDatabase();
+  let blocked = 0;
+  await deleteLocalDatabase({ indexedDB, name, onBlocked: () => { blocked += 1; } });
+  assert.equal(blocked, 0);
+  await assert.rejects(() => getPrivacyNoticeSeen(database));
+});
+
+test('deleting local data waits for a connection that stays open, and says so', async () => {
+  const { name, database } = await createTestDatabase();
+  database.close();
+  const stubborn = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  let blocked = 0;
+  const deletion = deleteLocalDatabase({ indexedDB, name, onBlocked: () => { blocked += 1; } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(blocked, 1);
+  stubborn.close();
+  await deletion;
 });
 
 test('marks recorded interactions as seen without changing their arrival', async () => {

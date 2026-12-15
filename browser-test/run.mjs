@@ -148,14 +148,14 @@ function freePort() {
 }
 
 // A Vanilla site on 127.0.0.1: the app, signaling, a site list, and federation.
-async function startSite() {
+async function startSite(options = {}) {
   const port = await freePort();
   const identity = await createIdentity();
   const siteUrl = `http://127.0.0.1:${port}/`;
   const server = await createSignalingServer({
     host: '127.0.0.1', port, identity, siteUrl, siteDirectory: sitesDir,
     siteRegistry: createSiteRegistry({ ownServerId: identity.nodeId, ownSiteUrl: siteUrl, allowLoopback: true }),
-    federationOptions: { allowLoopback: true },
+    federationOptions: { allowLoopback: true }, ...options,
   });
   const site = { server, siteUrl, id: identity.nodeId };
   sites.push(site);
@@ -299,6 +299,32 @@ try {
     await waitFor(async () => await a.evaluate(`[...document.querySelectorAll('#post-list .post-body')]
       .some((body) => body.textContent === 'B replies only')`).catch(() => false), 'the feed after reloading');
     await waitFor(async () => await count() === 'none', 'no notification after reloading');
+  });
+
+  await scenario('the privacy notice is shown once, and deleting the data starts a new node', async () => {
+    const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0 } });
+    const a = await start('chromium', 'Privacy', 'Privacy', site.siteUrl);
+    const ask = (expression) => () => a.evaluate(expression).catch(() => false);
+    const noticeShown = "document.querySelector('#privacy-notice')?.hidden === false";
+    await waitFor(ask(noticeShown), 'the privacy notice');
+    await a.evaluate("(() => { document.querySelector('#dismiss-privacy-notice').click(); return true; })()");
+    await sleep(300);
+    const first = await a.nodeId();
+    await a.navigate(site.siteUrl);
+    await waitFor(ask(`document.querySelector('#node-id')?.textContent === ${JSON.stringify(first)}`), 'the same node after a reload');
+    if (await a.evaluate(noticeShown)) throw new Error('The dismissed privacy notice came back.');
+
+    await a.evaluate("(() => { window.confirm = () => true; document.querySelector('#delete-local-data').click(); return true; })()");
+    await waitFor(ask("location.pathname === '/privacy' && document.querySelector('#deleted-notice').hidden === false"),
+      'the privacy page after the deletion');
+    await waitFor(ask("document.querySelector('#operator-details').textContent.includes('privacy@example.org')"), "the operator's details");
+    const page = await a.evaluate("document.querySelector('main').textContent");
+    if (!page.includes('Test operator') || !page.includes('keeps no access logs')) throw new Error("The privacy page does not show the operator's settings.");
+
+    await a.navigate(site.siteUrl);
+    await waitFor(ask(`/^sha256:/u.test(document.querySelector('#node-id')?.textContent ?? '') &&
+      document.querySelector('#node-id').textContent !== ${JSON.stringify(first)}`), 'a new node');
+    await waitFor(ask(noticeShown), 'the privacy notice for the new node');
   });
 
   await scenario('a reply is written below its post, Esc cancels it, and drafts are kept', async () => {

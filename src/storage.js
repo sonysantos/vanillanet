@@ -491,6 +491,34 @@ export function markInteractionsSeen(database, ids) {
   });
 }
 
+// Whether the owner dismissed the short privacy notice of the feed.
+export async function getPrivacyNoticeSeen(database) {
+  const record = await requestResult(database.transaction('settings').objectStore('settings').get('privacy-notice'));
+  return record?.seen === true;
+}
+
+export function savePrivacyNoticeSeen(database) {
+  return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
+    transaction.objectStore('settings').put({ key: 'privacy-notice', seen: true });
+  });
+}
+
+// Deletes the whole local database: identity, posts, settings, everything
+// this site's app keeps in the browser. Close the app's own connection
+// first; the app in other tabs closes its own when asked (openLocalDatabase).
+// A connection that stays open blocks the deletion until it closes:
+// onBlocked is called then, and the promise settles when the deletion is
+// done.
+export function deleteLocalDatabase({ indexedDB = globalThis.indexedDB, name = DATABASE_NAME, onBlocked = () => {} } = {}) {
+  if (!indexedDB) return Promise.reject(new Error('IndexedDB is not available in this browser.'));
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error('Could not delete the local data.'));
+    request.onblocked = () => onBlocked();
+  });
+}
+
 // When the owner last opened the notifications, or null before the first time
 // notifications were computed.
 export async function getNotificationsSeenAt(database) {

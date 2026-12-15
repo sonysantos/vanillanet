@@ -1305,6 +1305,18 @@ identities). Do not assume a signature represents one unique person.
 -   Clearly document what each type of announcement reveals.
 -   Search queries are visible to the nodes they reach (Section 11.5);
     they never go to servers or sites.
+-   Each site serves a privacy notice at `/privacy`: what the site, other
+    nodes, and the browser see and keep, that published content is public
+    and its copies on other nodes cannot all be deleted, and how to delete
+    local data. Each site is run by a different operator, who answers for
+    the data reaching its server under their own law (such as the LGPD or
+    the GDPR), so the notice shows the operator's details from the site's
+    settings (`VANILLA_OPERATOR_*`, served as JSON at `/api/operator`);
+    they are shown as given, not verified. The feed shows a short version
+    to each node until the owner dismisses it.
+-   The owner can delete everything the app keeps in the browser for the
+    site (the whole local database) from Backup and restore. It does not
+    reach copies held by other nodes.
 
 ## 15. Minimal interface
 
@@ -1314,7 +1326,8 @@ like, and flag; configure up to 10 interests; configure blocked words;
 configure moderation parameters; configure the temporary storage limit;
 search post texts on this node and on the network (Section 11.5);
 view neighbors and connection status; configure/manage bootstrap
-servers; view notifications; and export/import data.
+servers; view notifications; export/import data; delete all local data; and read
+the site's privacy notice.
 
 **Notifications.** `/notifications` lists the owner's posts that other
 nodes liked, shared, flagged, or answered, with the number of each kind

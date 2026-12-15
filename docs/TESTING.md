@@ -26,7 +26,7 @@ local machine:
   answers checked against the sample messages of RFC 5769, malformed and
   unrelated datagrams ignored, and the limit per address.
 - **Sites:** static app serving with the content security policy on
-  pages, the site announcement, registration with
+  pages, the privacy page and the operator details for it, the site announcement, registration with
   address checks, the registry file, list exchange, re-checks, and
   removal, with the time simulated where days are involved.
 - **Federation:** links between two or three sites started in the same
@@ -49,6 +49,9 @@ headless browsers on one machine. The scenarios are:
   tab title, and the notifications page, cleared once the page is opened;
 - a reply revealed with the new posts button that no longer counts as a
   notification, also after a reload;
+- the short privacy notice, shown until dismissed, and **Delete all data
+  in this browser**, which leads to `/privacy` with the site operator's
+  details and leaves a new node on the next visit;
 - a reply written below its post that survives a redraw, is canceled with
   Esc, and keeps its draft apart from a new post's;
 - a node that was away catching up;

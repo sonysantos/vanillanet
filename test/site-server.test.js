@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { verifyServerAnnouncement } from '../src/discovery.js';
-import { ANNOUNCEMENT_PATH, createSignalingServer } from '../server/signaling-server.js';
+import { ANNOUNCEMENT_PATH, OPERATOR_PATH, createSignalingServer } from '../server/signaling-server.js';
 
 let folder;
 let site;
@@ -17,6 +17,7 @@ before(async () => {
   await writeFile(join(folder, 'dist', 'index.html'), '<!doctype html><title>Vanilla</title>');
   await writeFile(join(folder, 'dist', 'assets', 'app-1234.js'), 'export {};');
   await writeFile(join(folder, 'dist', 'register.html'), '<!doctype html><title>Register</title>');
+  await writeFile(join(folder, 'dist', 'privacy.html'), '<!doctype html><title>Privacy</title>');
   await writeFile(join(folder, 'secret.txt'), 'outside the site');
   site = await createSignalingServer({ host: '127.0.0.1', port: 0, siteDirectory: join(folder, 'dist') });
 });
@@ -83,6 +84,31 @@ test('serves the app files, and the app page for app routes', async () => {
   assert.equal((await get(site, '/assets/missing.js')).status, 404);
   assert.equal((await get(site, '/', 'HEAD')).body, '');
   assert.equal((await get(site, '/', 'POST')).status, 405);
+});
+
+test('serves the privacy notice and the operator details for it', async () => {
+  assert.match((await get(site, '/privacy')).body, /<title>Privacy/u);
+  const none = await get(site, OPERATOR_PATH);
+  assert.equal(none.status, 200);
+  assert.match(none.headers['content-type'], /^application\/json/u);
+  assert.deepEqual(JSON.parse(none.body), { operator: null });
+
+  const operator = { name: 'Ana Example', contact: 'mailto:privacy@example.org', access_log_days: 7 };
+  const run = await createSignalingServer({ host: '127.0.0.1', port: 0, siteDirectory: join(folder, 'dist'), operator });
+  try {
+    assert.deepEqual(JSON.parse((await get(run, OPERATOR_PATH)).body), { operator });
+  } finally {
+    await run.close();
+  }
+});
+
+test('a signaling-only server has no operator page', async () => {
+  const plain = await createSignalingServer({ host: '127.0.0.1', port: 0 });
+  try {
+    assert.equal((await get(plain, OPERATOR_PATH)).status, 404);
+  } finally {
+    await plain.close();
+  }
 });
 
 test('never serves files outside the site directory', async () => {

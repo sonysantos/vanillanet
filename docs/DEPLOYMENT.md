@@ -91,6 +91,10 @@ Environment=VANILLA_SITE_URL=https://vanilla.example.org/
 Environment=VANILLA_TRUST_PROXY=true
 Environment=VANILLA_SERVER_KEY_FILE=/var/lib/vanilla/server-key.json
 Environment=VANILLA_SITES_FILE=/var/lib/vanilla/sites.json
+Environment="VANILLA_OPERATOR_NAME=Your name"
+Environment=VANILLA_OPERATOR_CONTACT=privacy@example.org
+Environment="VANILLA_OPERATOR_HOSTING=Germany (Hetzner)"
+Environment=VANILLA_OPERATOR_LOG_DAYS=0
 StateDirectory=vanilla
 ExecStart=/usr/bin/node server/main.js
 Restart=on-failure
@@ -296,6 +300,16 @@ to 5 registrations per client IP per hour.
 | `VANILLA_STUN_PORT` | `3478` | UDP port of the site's STUN server; `0` turns it off. Nodes look for STUN on 3478 only |
 | `VANILLA_STUN_HOST` | `::` | Address the STUN server listens on; `::` also takes IPv4 where the system allows it. Use `0.0.0.0` where IPv6 is off |
 | `VANILLA_SITES_ALLOW_LOOPBACK` | `false` | Development only: accept sites on this machine. **Never set it on a public site** |
+| `VANILLA_OPERATOR_NAME` | none | Who runs the site, shown on its privacy notice (`/privacy`); up to 200 characters |
+| `VANILLA_OPERATOR_CONTACT` | none | An email address or an `https://` address where people can reach the operator |
+| `VANILLA_OPERATOR_HOSTING` | none | Where the server is, such as `Germany (Hetzner)` |
+| `VANILLA_OPERATOR_LOG_DAYS` | none | How many days the proxy keeps access logs; `0` if it keeps none |
+| `VANILLA_OPERATOR_SUPPORT_NODE` | none | `true` if the site runs a support node, which keeps copies of posts |
+
+The server refuses to start when one of the `VANILLA_OPERATOR_*`
+settings is malformed, so the privacy notice never shows something else
+than you meant. Values with spaces go in quotes in the systemd unit, as
+in step 3.
 
 `VANILLA_SERVER_PUBLIC_URLS` is for signaling-only servers; a site
 announces `wss://` at its own address.
@@ -319,11 +333,81 @@ they update as well; nodes update when their pages reload.
 - **Public node data.** Node announcements, with their interests and
   servers, which are public anyway.
 - **Not** posts, interactions, or private keys: those travel directly
-  between browsers over encrypted connections.
+  between browsers over encrypted connections. A support node, if you run
+  one, is the exception: it keeps copies of posts like any other node.
 
 The server logs only its own start, its server ID, and links to other
 sites. If the proxy keeps access logs, they contain client IP addresses;
 keep them only as long as you need them.
+
+## Privacy and data protection law
+
+Running a site makes you responsible for the personal data that reaches
+your server, under the law of the country where you live and, often, of
+the countries of the people you serve: for example Brazil's LGPD or the
+European Union's GDPR. IP addresses are personal data under both. This
+section is not legal advice; it lists what the software does and what is
+left to you.
+
+**The privacy notice.** Every site serves `/privacy`, linked from the
+footer of the app and from a short notice that each new node sees on the
+feed until it is dismissed. The text is the same on every site; set the
+`VANILLA_OPERATOR_*` settings so that it names you, says how to reach you,
+where the server is, how long the proxy keeps access logs, and whether
+you run a support node. Without a contact, the page tells people to ask
+whoever gave them the address. After editing the unit, apply it and check
+what the page will show:
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl restart vanilla
+curl -s https://vanilla.example.org/api/operator
+```
+
+**Access logs.** Keep the proxy's logs as briefly as you can, and set
+`VANILLA_OPERATOR_LOG_DAYS` to match:
+
+- **Caddy** keeps no access logs unless the site block has a `log`
+  directive; the Caddyfile of step 4 has none. Its own log, read with
+  `journalctl -u caddy`, may still name clients on some errors.
+- **Apache** logs every request with the client address, by default in
+  `/var/log/apache2/other_vhosts_access.log`, rotated daily and kept 14
+  days by `/etc/logrotate.d/apache2` on Ubuntu. To log requests without addresses,
+  put these lines inside the `<VirtualHost *:443>` and
+  `<VirtualHost *:80>` blocks of the Vanilla site, which then use this
+  log instead:
+
+  ```apache
+  LogFormat "%t \"%r\" %>s %b" vanilla_noip
+  CustomLog ${APACHE_LOG_DIR}/vanilla-access.log vanilla_noip
+  ```
+
+  Then `sudo apache2ctl configtest && sudo systemctl reload apache2`. The
+  error log still names clients on errors; it is rotated with the rest.
+- **nginx** logs client addresses by default; `access_log off;` in the
+  `server` block turns that off.
+
+**The systemd journal** keeps the server's log lines, which have no
+client addresses, until it reaches its size limit.
+
+**Requests from people.** Someone may ask what you keep about them, or
+to delete it:
+
+- Access logs: you usually cannot tell whose address is whose. Say what
+  you keep and for how long, and delete the logs if asked to.
+- Posts on your support node: block the node that wrote them, from the
+  support node's own page (see "Configure it" below). Blocking deletes
+  the node's stored posts and refuses new ones. Copies on other nodes are
+  out of your reach; say so.
+- Data in people's browsers is theirs: the app's **Delete all data in
+  this browser** removes it.
+
+**Where the server is.** If it is in another country than the people
+you serve, say so in `VANILLA_OPERATOR_HOSTING`; laws such as the LGPD
+and the GDPR ask you to tell people when their data leaves the country.
+
+**Incidents.** If the server or its logs are breached, the law may require
+you to tell the data protection authority and the people affected. Keep
+the server updated, and its key and logs readable only by their services.
 
 Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
