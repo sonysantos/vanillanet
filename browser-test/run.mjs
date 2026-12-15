@@ -412,6 +412,50 @@ try {
     await b.waitForPost('Written while B was away');
   });
 
+  await scenario('a deleted post disappears from connected nodes and from a node that was away', async () => {
+    const [a, b] = [await start('chromium', 'Deleter A'), await start('chromium', 'Deleter B')];
+    let c = await start('chromium', 'Deleter C');
+    await Promise.all([a, b, c].map((browser) => browser.waitForPeers(2)));
+    await a.publish('A says something regrettable');
+    await Promise.all([b.waitForPost('A says something regrettable'), c.waitForPost('A says something regrettable')]);
+    await b.evaluate(`(() => {
+      const card = [...document.querySelectorAll('#post-list .post-card')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A says something regrettable');
+      card.querySelector('button[title="Reply"]').click();
+      document.querySelector('#post-text').value = 'B answers A';
+      document.querySelector('#post-form').requestSubmit();
+      return true;
+    })()`);
+    await a.waitForPost('B answers A');
+    await c.waitForPost('B answers A');
+    await stop(c);
+
+    const deleteButtons = (browser) => browser.evaluate(`[...document.querySelectorAll('button[title="Delete this post"]')]
+      .map((button) => button.closest('article')?.querySelector('.post-body')?.textContent)`);
+    const bButtons = await deleteButtons(b);
+    if (bButtons.length !== 1) throw new Error(`B can delete only its own post, but has ${JSON.stringify(bButtons)}.`);
+    await a.evaluate(`(() => {
+      window.confirm = () => true;
+      const card = [...document.querySelectorAll('#post-list article')]
+        .find((entry) => entry.querySelector('.post-body')?.textContent === 'A says something regrettable');
+      card.querySelector('button[title="Delete this post"]').click();
+      return true;
+    })()`);
+    const gone = (browser, what) => waitFor(async () => !(await browser.posts()).includes('A says something regrettable'), what);
+    await gone(a, 'the post to leave A');
+    await gone(b, 'the post to leave B');
+    const context = await b.evaluate(`[...document.querySelectorAll('#post-list article')]
+      .find((entry) => entry.querySelector('.post-body')?.textContent === 'B answers A')?.querySelector('.reply-link')?.textContent ?? null`);
+    if (context !== 'In reply to a deleted post') throw new Error(`The reply stayed without its note: ${context}`);
+
+    c = await start('chromium', 'Deleter C again', 'Deleter C');
+    await c.waitForPeers(1);
+    await gone(c, 'the post to leave C, which was away');
+    await sleep(2000);
+    if ((await c.posts()).includes('A says something regrettable')) throw new Error('The deleted post came back to C.');
+    if (!(await c.posts()).includes('B answers A')) throw new Error('The reply of B left C.');
+  });
+
   await scenario('the search field finds stored posts without telling the site the query', async () => {
     const a = await start('chromium', 'Searcher');
     for (const text of ['Reading about #artificial gardens', 'Morning coffee notes #art', 'Coffee and poetry tonight', 'Nothing to see']) {

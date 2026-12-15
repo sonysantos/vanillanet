@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { identityFromSeed } from '../src/identity.js';
-import { activeInteractions, createInteractionEvent, createShareEvent, interactionCounts, nextInteractionKind, validateInteractionEvent } from '../src/events.js';
+import {
+  activeInteractions, createDeleteEvent, createInteractionEvent, createShareEvent, interactionCounts, nextInteractionKind,
+  validateDeleteEvent, validateInteractionEvent,
+} from '../src/events.js';
 
 const seed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const target = 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108';
@@ -111,4 +114,24 @@ test('resolves concurrent interaction revisions deterministically', async () => 
     eventId: 'c9e1f675-f0e1-4f25-a2df-6b44d43ea108',
   });
   assert.deepEqual(activeInteractions([first, second]), [second]);
+});
+
+test('signs and validates the deletion of a post by its author', async () => {
+  const identity = await identityFromSeed(seed);
+  const other = await identityFromSeed(Uint8Array.from({ length: 32 }, (_, index) => 31 - index));
+  const deletion = await createDeleteEvent(identity, target, {
+    createdAt: '2026-12-15T12:00:00.000Z',
+    eventId: '6234198d-25e2-4685-87b4-b479cd8688dc',
+  });
+  assert.equal(deletion.type, 'delete_event');
+  assert.deepEqual(Object.keys(deletion.payload).sort(), ['author', 'created_at', 'event_id', 'target_post_id']);
+  assert.equal(await validateDeleteEvent(identity.publicKey, deletion), true);
+  assert.equal(await validateDeleteEvent(other.publicKey, deletion), false);
+  assert.equal(await validateDeleteEvent(identity.publicKey, { ...deletion, payload: { ...deletion.payload, target_post_id: 'e4e2c851-013c-4bb2-9187-dbb59601dd4c' } }), false);
+  assert.equal(await validateDeleteEvent(identity.publicKey, { ...deletion, payload: { ...deletion.payload, revision: 1 } }), false);
+  assert.equal(await validateDeleteEvent(identity.publicKey, { ...deletion, type: 'clear_event' }), false);
+  // A deletion is not an interaction, and an interaction is not a deletion.
+  assert.equal(await validateInteractionEvent(identity.publicKey, deletion), false);
+  const like = await createInteractionEvent(identity, target, 'like', 1);
+  assert.equal(await validateDeleteEvent(identity.publicKey, like), false);
 });

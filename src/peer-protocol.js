@@ -5,8 +5,9 @@ import { parseJsonMessage, utf8Length } from './signaling-protocol.js';
 export const MAX_PEER_MESSAGE_BYTES = 64 * 1024;
 export const MAX_CATALOG_ITEMS = 256;
 export const MAX_REQUEST_ITEMS = 16;
-// Version 4 adds search (PROJECT.md, Section 11.5).
-export const PEER_PROTOCOL_VERSION = 4;
+// Version 4 adds search (PROJECT.md, Section 11.5); version 5 adds post
+// deletion, a delete_event carried by GOSSIP_EVENT (Section 11.6).
+export const PEER_PROTOCOL_VERSION = 5;
 export const MAX_GOSSIP_HOPS = 5;
 export const MAX_ANNOUNCEMENT_ITEMS = 8;
 export const MAX_SEARCH_HOPS = 6;
@@ -78,7 +79,7 @@ export function parsePeerMessage(data) {
       !Number.isSafeInteger(payload.hop_count) || payload.hop_count < 1 || payload.hop_count > MAX_GOSSIP_HOPS ||
       typeof payload.public_key !== 'string' || payload.public_key.length > 128 ||
       !payload.event || typeof payload.event !== 'object' || Array.isArray(payload.event) ||
-      !['like_event', 'flag_event', 'share_event', 'clear_event'].includes(payload.event.type) ||
+      !['like_event', 'flag_event', 'share_event', 'clear_event', 'delete_event'].includes(payload.event.type) ||
       !UUID_V4.test(payload.event.payload?.event_id ?? '') || payload.event.payload.event_id !== payload.event.payload.event_id.toLowerCase()) {
       throw new TypeError('GOSSIP_EVENT is invalid.');
     }

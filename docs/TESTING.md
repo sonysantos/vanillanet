@@ -15,7 +15,7 @@ local machine:
 - **Records and cryptography:** identities, signed envelopes, posts,
   interaction events, conversations, encrypted backups, server keys, and
   the fixed examples in `docs/protocol-vectors.json`.
-- **Node logic:** storage, retention, moderation, interests and affinity,
+- **Node logic:** storage, post deletion, retention, moderation, interests and affinity,
   conversations, notifications, local search and the routing of searches
   between nodes, the choice of the sites' STUN servers, the peer protocol, and WebRTC negotiation against a fake
   `RTCPeerConnection`, including both nodes starting a connection at once.
@@ -56,6 +56,9 @@ headless browsers on one machine. The scenarios are:
 - a reply written below its post that survives a redraw, is canceled with
   Esc, and keeps its draft apart from a new post's;
 - a node that was away catching up;
+- a deleted post leaving two connected nodes and a third that was away
+  when it was deleted, with the reply of another node kept and marked as
+  answering a deleted post;
 - a Firefox node and a Chromium node exchanging posts;
 - connected nodes that keep working after the signaling server stops;
 - a STUN server of `server/stun.js` giving a Chromium page a

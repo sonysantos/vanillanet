@@ -3,7 +3,7 @@ import { createPost, countPostCodePoints, fitPostInsertion, normalizePostText, v
 import { createIdenticon } from './identicon.js';
 import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
-import { activeInteractions, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
+import { activeInteractions, createDeleteEvent, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import {
   AuthorRateLimit,
   MAX_NEW_POSTS_PER_AUTHOR,
@@ -79,6 +79,10 @@ import {
   getPrivacyNoticeSeen,
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
+  saveDeletion,
+  getDeletion,
+  listDeletions,
+  listDeletionsForPost,
 } from './storage.js';
 import { backfilledArrival, interactionsWithOwnPosts, summarizeNotifications } from './notifications.js';
 
@@ -211,6 +215,9 @@ let rateLimitedPosts = 0;
 const MAX_DISCARDED_POSTS = 10_000;
 // Posts deleted by the storage cleanup, also kept in the local database.
 let evictedPostIds = new Set();
+// Posts named by a stored delete_event. Only a deletion by the post's own
+// author applies (deletedByAuthor); this set only saves a lookup.
+let deletedPostIds = new Set();
 // Post IDs that each connected peer offered or sent, so that posts skipped by the
 // storage cleanup can be requested again if the owner raises the limit.
 const offeredPostIds = new Map();
@@ -1020,10 +1027,12 @@ function sendCatalog(nodeId) {
       });
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    for (let index = 0; index < events.length; index += 256) {
-      peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', {
-        ids: events.slice(index, index + 256).map((event) => event.payload.event_id),
-      });
+    const eventIds = [
+      ...events.map((event) => event.payload.event_id),
+      ...(await listDeletions(database)).map(({ event_id: id }) => id),
+    ];
+    for (let index = 0; index < eventIds.length; index += 256) {
+      peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', { ids: eventIds.slice(index, index + 256) });
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }).catch((error) => {
@@ -1052,6 +1061,33 @@ async function authorPublicKeyFor(nodeId) {
   return (await getPeerIdentity(database, nodeId))?.public_key;
 }
 
+// Whether the author of a post deleted it.
+async function deletedByAuthor(post) {
+  const postId = post?.payload?.post_id;
+  if (!deletedPostIds.has(postId)) return false;
+  return (await listDeletionsForPost(database, postId)).some(({ author }) => author === post.payload.author);
+}
+
+// Keeps a deletion from another node and passes it on. A deletion that names
+// a post stored here by someone else is dropped, and not passed on.
+async function receiveDeletion(fromNodeId, event, hopCount, authorPublicKey) {
+  let added;
+  try {
+    added = await saveDeletion(database, authorPublicKey, event);
+  } catch (error) {
+    if (error instanceof TypeError) return;
+    throw error;
+  }
+  if (added) {
+    deletedPostIds.add(event.payload.target_post_id);
+    if (replyTargetId === event.payload.target_post_id) cancelReply();
+    await renderPosts();
+  }
+  if (shouldForwardGossip(event.payload.event_id, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
+    broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: hopCount + 1, public_key: authorPublicKey }, { excludeNodeId: fromNodeId });
+  }
+}
+
 async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (type === 'HELLO') {
     for (const message of announcementMessages(relayableAnnouncements(networkSettings.servers))) {
@@ -1078,6 +1114,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   if (message.type === 'GOSSIP_POST') {
     const { hop_count: hopCount, post, public_key: authorPublicKey, text } = message.payload;
     const postId = post.payload?.post_id;
+    if (await deletedByAuthor(post)) return;
     if (await discardIfBlocked(authorPublicKey, post, text)) return;
     const alreadyStored = Boolean(await getPostRecord(database, postId));
     rememberOffer(nodeId, postId);
@@ -1101,6 +1138,10 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
   }
   if (message.type === 'GOSSIP_EVENT') {
     const { event, hop_count: hopCount, public_key: authorPublicKey } = message.payload;
+    if (event.type === 'delete_event') {
+      await receiveDeletion(nodeId, event, hopCount, authorPublicKey);
+      return;
+    }
     const eventId = event.payload?.event_id;
     const alreadyStored = Boolean(await getInteractionEvent(database, eventId));
     await saveInteractionEvent(database, authorPublicKey, event);
@@ -1130,7 +1171,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     if (missing.length) await queueSyncRequests(nodeId, 'POST_REQUEST', missing);
   } else if (message.type === 'EVENT_CATALOG') {
     const missing = [];
-    for (const id of ids) if (!(await getInteractionEvent(database, id))) missing.push(id);
+    for (const id of ids) if (!(await getInteractionEvent(database, id)) && !(await getDeletion(database, id))) missing.push(id);
     if (missing.length) await queueSyncRequests(nodeId, 'EVENT_REQUEST', missing);
   } else if (message.type === 'POST_REQUEST') {
     const requestId = message.payload.request_id;
@@ -1151,6 +1192,11 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     }
   } else if (message.type === 'EVENT_REQUEST') {
     for (const id of ids) {
+      const deletion = await getDeletion(database, id);
+      if (deletion) {
+        peerConnections.sendMessage(nodeId, 'GOSSIP_EVENT', { event: deletion.event, hop_count: MAX_GOSSIP_HOPS, public_key: deletion.public_key });
+        continue;
+      }
       const event = await getInteractionEvent(database, id);
       if (event && event.payload.author !== identity.nodeId) {
         // An event by another author travels with the key that verifies it.
@@ -1177,7 +1223,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     }
     const postId = message.payload.post.payload.post_id;
     rememberOffer(nodeId, postId);
-    if (evictedPostIds.has(postId)) return;
+    if (evictedPostIds.has(postId) || await deletedByAuthor(message.payload.post)) return;
     const discarded = await discardIfBlocked(authorPublicKey, message.payload.post, message.payload.text);
     const alreadyStored = Boolean(await getPostRecord(database, postId));
     if (!discarded && !alreadyStored &&
@@ -1573,9 +1619,24 @@ async function renderPosts() {
       shareTip.hidden = true;
       shareControl.append(share, shareTip);
       actions.append(like, flag, reply, shareControl);
+      if (post.payload.author === identity.nodeId) {
+        const remove = document.createElement('button');
+        remove.className = 'button button-quiet button-small delete-post';
+        remove.type = 'button';
+        remove.replaceChildren(createIcon('delete'));
+        remove.title = 'Delete this post';
+        remove.setAttribute('aria-label', 'Delete this post');
+        remove.addEventListener('click', () => void deleteOwnPost(post.payload.post_id));
+        actions.append(remove);
+      }
 
       item.append(meta);
-      if (level === 0 && post.payload.answer_to) {
+      if (level === 0 && post.payload.answer_to && deletedPostIds.has(post.payload.answer_to)) {
+        const context = document.createElement('span');
+        context.className = 'reply-link';
+        context.textContent = 'In reply to a deleted post';
+        item.append(context);
+      } else if (level === 0 && post.payload.answer_to) {
         const context = document.createElement('a');
         context.className = 'reply-link';
         context.href = `/posts/${encodeURIComponent(post.payload.answer_to)}`;
@@ -1710,6 +1771,7 @@ async function receiveSearchResults(searchId, results) {
     if (session.accepted.has(postId)) continue;
     if (session.accepted.size >= MAX_RESULTS_PER_SEARCH) break;
     if (!fitsCriterion({ ...session.criterion, terms: session.terms }, post, text)) continue;
+    if (await deletedByAuthor(post)) continue;
     if (await discardIfBlocked(publicKey, post, text)) continue;
     await saveReceivedPost(database, publicKey, post, text);
     session.accepted.add(postId);
@@ -1913,6 +1975,10 @@ async function loadPostRoute() {
     await renderPosts();
     return;
   }
+  if (deletedPostIds.has(routePostId)) {
+    showPostNotFound('This post was deleted.');
+    return;
+  }
   // The post is searched on other nodes in rings, like a search by terms.
   postSearch = 'searching';
   elements.postNotFound.insertBefore(elements.networkSearch, elements.postNotFound.lastElementChild);
@@ -2003,6 +2069,27 @@ function cancelReply({ restoreFocus = false } = {}) {
   }
 }
 
+// Deletes one of the owner's posts here and asks every node to delete its
+// copy. Nodes that are offline get the deletion later, with the catalog of
+// events; a node that ignores the protocol may keep the post.
+async function deleteOwnPost(postId) {
+  const question = 'Delete this post? It is deleted here and on the nodes it reaches, now or when they connect later. ' +
+    'Replies from other nodes stay. A node that is modified, or that never connects again, may keep a copy.';
+  if (!window.confirm(question)) return;
+  try {
+    const event = await createDeleteEvent(identity, postId);
+    await saveDeletion(database, identity.publicKey, event);
+    deletedPostIds.add(postId);
+    if (replyTargetId === postId) cancelReply();
+    const delivered = broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: 1, public_key: identity.publicKey });
+    shouldForwardGossip(event.payload.event_id, 0);
+    await renderPosts();
+    report(delivered ? 'Post deleted and the deletion sent to connected nodes.' : 'Post deleted on this device. Other nodes get the deletion when they connect.');
+  } catch (error) {
+    report(error.message || 'Could not delete the post.', true);
+  }
+}
+
 async function setInteraction(targetPostId, kind) {
   try {
     const events = await listInteractionEvents(database);
@@ -2083,6 +2170,7 @@ async function initialize() {
     renderInterests();
     await deleteBlockedPosts();
     evictedPostIds = new Set(await getEvictedPostIds(database));
+    deletedPostIds = new Set((await listDeletions(database)).map(({ target_post_id: id }) => id));
     scheduleRetention();
     elements.maxServers.value = String(networkSettings.maxServers);
     renderServers();

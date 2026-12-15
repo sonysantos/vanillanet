@@ -56,7 +56,7 @@ that the server proves possession of its key, remembers that server ID,
 discovers the other node, and starts the
 DataChannel connection automatically, up to its configured connection
 limit. Both profiles must run a client
-that supports peer protocol version 4; older clients cannot connect
+that supports peer protocol version 5; older clients cannot connect
 to them. Connected nodes share the signaling servers they know. The
 Network panel lists Vanilla sites as "site" and uses them after your own
 servers; it lists signaling-only servers as discovered and uses them
@@ -286,6 +286,12 @@ Likes, shares, flags, and replies are represented as individual events rather
 than authoritative global counters. Nodes exchange and deduplicate these
 events, then calculate approximate counts locally. Counts may differ
 temporarily because the network uses eventual consistency.
+
+An author can delete their own post. The deletion is a signed event that
+spreads like the others, also to nodes that connect later; nodes that
+receive it delete their copy and refuse the post if it comes back.
+Replies from other nodes stay. A node that is modified, or that never
+connects again, may keep a copy, so deleting is not a guarantee.
 
 Events and posts are cryptographically signed so that nodes can verify
 their origin and integrity. Signatures do not prove

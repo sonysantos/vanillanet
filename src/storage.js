@@ -4,12 +4,12 @@ import { decryptBackup, encryptBackup } from './backup.js';
 import { createIdentity, deriveNodeId, identityFromSeed } from './identity.js';
 import { contentIdForText, normalizePostText, validateOwnPost, validatePost } from './posts.js';
 import { MAX_KNOWN_SERVERS, isRelayableAnnouncement, isServerId, normalizeSignalingEndpoint } from './discovery.js';
-import { validateInteractionEvent } from './events.js';
+import { validateDeleteEvent, validateInteractionEvent } from './events.js';
 import { MAX_BLOCKED_AUTHORS, normalizeBlockedWords } from './moderation.js';
 import { normalizeInterests } from './affinity.js';
 
 const DATABASE_NAME = 'vanilla-local';
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 // A build may set its built-in signaling server, for example a deployment or
 // the browser tests, which must not reach a server already running locally.
 // A build may name its signaling server. Otherwise a production build uses
@@ -41,6 +41,9 @@ export const DEFAULT_NETWORK_SETTINGS = Object.freeze({
 });
 export const MAX_EVICTED_POSTS = 10_000;
 export const MAX_STORED_EVENTS = 10_000;
+// Deletions by other nodes kept to refuse their deleted posts; the oldest
+// received go first. The owner's own deletions are always kept.
+export const MAX_STORED_DELETIONS = 10_000;
 // When the event store is full, this many of the oldest events of other
 // nodes are deleted at once, so that a full store is not scanned per event.
 const EVENT_EVICTION_BATCH = 1_000;
@@ -135,6 +138,14 @@ export function openLocalDatabase({ indexedDB = globalThis.indexedDB, name = DAT
       // the owner saw it on the feed. Older records have no `seen`.
       if (!database.objectStoreNames.contains('interaction-arrivals')) {
         database.createObjectStore('interaction-arrivals', { keyPath: 'id' });
+      }
+      // Signed delete_event records (src/events.js), with the author's key
+      // and when they arrived: { event_id, target_post_id, author, event,
+      // public_key, received_at }. Several may name one post, since a node
+      // can sign a deletion of a post that is not its own; only the post's
+      // own author's deletion applies.
+      if (!database.objectStoreNames.contains('deletions')) {
+        database.createObjectStore('deletions', { keyPath: 'event_id' }).createIndex('by_target_post', 'target_post_id');
       }
     };
     request.onsuccess = () => {
@@ -614,18 +625,26 @@ export async function saveOwnPost(database, signedPost, text) {
   });
 }
 
+// Returns false, saving nothing, when the post's author deleted it.
 export async function saveReceivedPost(database, publicKey, signedPost, text) {
   if (!(await validatePost(publicKey, signedPost, text))) throw new TypeError('Received post signature or content is invalid.');
   const localIdentity = await getLocalIdentity(database);
-  await transactionResult(database, ['posts', 'received-posts', 'received-contents', 'peer-identities'], 'readwrite', (transaction, controls) => {
+  let saved = true;
+  const stores = ['posts', 'received-posts', 'received-contents', 'peer-identities', 'deletions'];
+  await transactionResult(database, stores, 'readwrite', (transaction, controls) => {
     const posts = transaction.objectStore('received-posts');
     const contentStore = transaction.objectStore('received-contents');
     const postRequest = posts.get(signedPost.payload.post_id);
     const ownPostRequest = transaction.objectStore('posts').get(signedPost.payload.post_id);
+    const deletionsRequest = transaction.objectStore('deletions').index('by_target_post').getAll(signedPost.payload.post_id);
     let identityReads = 0;
     const checkIdentity = () => {
       identityReads += 1;
-      if (identityReads !== 2) return;
+      if (identityReads !== 3) return;
+      if (deletionsRequest.result.some(({ author }) => author === signedPost.payload.author)) {
+        saved = false;
+        return;
+      }
       if (ownPostRequest.result) {
         if (!sameJsonValue(ownPostRequest.result, signedPost)) {
           controls.abort(new Error('A post ID conflicts with an existing local post.'));
@@ -662,9 +681,88 @@ export async function saveReceivedPost(database, publicKey, signedPost, text) {
     };
     postRequest.onerror = () => controls.abort(postRequest.error ?? new Error('Could not check received posts.'));
     ownPostRequest.onerror = () => controls.abort(ownPostRequest.error ?? new Error('Could not check local posts.'));
+    deletionsRequest.onerror = () => controls.abort(deletionsRequest.error ?? new Error('Could not check deleted posts.'));
     postRequest.onsuccess = checkIdentity;
     ownPostRequest.onsuccess = checkIdentity;
+    deletionsRequest.onsuccess = checkIdentity;
   });
+  return saved;
+}
+
+// Keeps a delete_event and deletes the post it names, with its text and
+// every interaction event about it; replies, which are other posts, stay.
+// Returns whether the deletion is new. A deletion of a post stored here by
+// another author is refused with a TypeError; one of a post not stored here
+// is kept, so that the post is refused if it arrives later.
+export async function saveDeletion(database, publicKey, event, { now = () => new Date().toISOString() } = {}) {
+  if (!(await validateDeleteEvent(publicKey, event))) throw new TypeError('Delete event signature or schema is invalid.');
+  const localIdentity = await getLocalIdentity(database);
+  const { event_id: eventId, target_post_id: postId, author } = event.payload;
+  let added = false;
+  const stores = ['posts', 'contents', 'received-posts', 'received-contents', 'events', 'deletions'];
+  await transactionResult(database, stores, 'readwrite', (transaction, controls) => {
+    const deletions = transaction.objectStore('deletions');
+    const existing = deletions.get(eventId);
+    existing.onsuccess = () => {
+      if (existing.result) {
+        if (!sameJsonValue(existing.result.event, event)) controls.abort(new Error('An event ID conflicts with an existing record.'));
+        return;
+      }
+      const own = transaction.objectStore('posts').get(postId);
+      const received = transaction.objectStore('received-posts').get(postId);
+      received.onsuccess = () => {
+        const post = own.result ?? received.result;
+        if (post && post.payload.author !== author) {
+          controls.abort(new TypeError("A delete event may only delete its own author's post."));
+          return;
+        }
+        added = true;
+        deletions.put({ event_id: eventId, target_post_id: postId, author, event, public_key: publicKey, received_at: now() });
+        if (post) deletePostRecord(transaction, own.result ? 'posts' : 'received-posts', own.result ? 'contents' : 'received-contents', post);
+        const events = transaction.objectStore('events');
+        const eventKeys = events.index('by_target_post').getAllKeys(postId);
+        eventKeys.onsuccess = () => {
+          for (const key of eventKeys.result) events.delete(key);
+        };
+        if (author !== localIdentity?.nodeId) evictOldDeletions(deletions, localIdentity?.nodeId);
+      };
+    };
+  });
+  return added;
+}
+
+// Deletes a post, and its text unless another post in the same store uses it.
+function deletePostRecord(transaction, postStoreName, contentStoreName, post) {
+  const posts = transaction.objectStore(postStoreName);
+  posts.delete(post.payload.post_id);
+  const all = posts.getAll();
+  all.onsuccess = () => {
+    const shared = all.result.some(({ payload }) => payload.post_id !== post.payload.post_id &&
+      payload.content_id === post.payload.content_id);
+    if (!shared) transaction.objectStore(contentStoreName).delete(post.payload.content_id);
+  };
+}
+
+function evictOldDeletions(deletions, localNodeId) {
+  const all = deletions.getAll();
+  all.onsuccess = () => {
+    const others = all.result.filter(({ author }) => author !== localNodeId);
+    if (others.length <= MAX_STORED_DELETIONS) return;
+    others.sort((left, right) => left.received_at.localeCompare(right.received_at) || left.event_id.localeCompare(right.event_id));
+    for (const { event_id: id } of others.slice(0, others.length - MAX_STORED_DELETIONS)) deletions.delete(id);
+  };
+}
+
+export async function getDeletion(database, eventId) {
+  return requestResult(database.transaction('deletions').objectStore('deletions').get(eventId));
+}
+
+export async function listDeletions(database) {
+  return requestResult(database.transaction('deletions').objectStore('deletions').getAll());
+}
+
+export async function listDeletionsForPost(database, postId) {
+  return requestResult(database.transaction('deletions').objectStore('deletions').index('by_target_post').getAll(postId));
 }
 
 export async function saveInteractionEvent(database, publicKey, event) {
@@ -924,29 +1022,38 @@ export async function readLocalBackup(serialized, passphrase) {
 }
 
 // Replaces the identity, posts, and events with those of a backup returned by
-// readLocalBackup(). Settings are kept. If anything fails, nothing changes.
+// readLocalBackup(). Settings are kept, and so are deletions: a post in the
+// backup that its author deleted since is left out. If anything fails,
+// nothing changes.
 export function replaceLocalData(database, { identity, posts, contents, events, peerIdentities, interests = null, moderation = null }) {
   const isOwn = (post) => post.payload.author === identity.nodeId;
   const contentIds = (list) => new Set(list.map((post) => post.payload.content_id));
-  const ownPosts = posts.filter(isOwn);
-  const receivedPosts = posts.filter((post) => !isOwn(post));
-  const ownContents = contentIds(ownPosts);
-  const receivedContents = contentIds(receivedPosts);
-  const records = {
-    identity: [{ key: 'local', ...identity }],
-    posts: ownPosts,
-    contents: contents.filter(({ content_id: id }) => ownContents.has(id)),
-    'received-posts': receivedPosts,
-    'received-contents': contents.filter(({ content_id: id }) => receivedContents.has(id)),
-    events,
-    'peer-identities': peerIdentities,
-  };
-  return transactionResult(database, [...Object.keys(records), 'settings', 'interaction-arrivals'], 'readwrite', (transaction) => {
-    for (const [name, values] of Object.entries(records)) {
-      const store = transaction.objectStore(name);
-      store.clear();
-      for (const value of values) store.put(value);
-    }
+  const storeNames = ['identity', 'posts', 'contents', 'received-posts', 'received-contents', 'events', 'peer-identities'];
+  return transactionResult(database, [...storeNames, 'deletions', 'settings', 'interaction-arrivals'], 'readwrite', (transaction) => {
+    const deletionsRequest = transaction.objectStore('deletions').getAll();
+    deletionsRequest.onsuccess = () => {
+      const deleted = new Set(deletionsRequest.result.map(({ author, target_post_id: id }) => `${author}\n${id}`));
+      const kept = posts.filter(({ payload }) => !deleted.has(`${payload.author}\n${payload.post_id}`));
+      const removedIds = new Set(posts.filter(({ payload }) => deleted.has(`${payload.author}\n${payload.post_id}`)).map(({ payload }) => payload.post_id));
+      const ownPosts = kept.filter(isOwn);
+      const receivedPosts = kept.filter((post) => !isOwn(post));
+      const ownContents = contentIds(ownPosts);
+      const receivedContents = contentIds(receivedPosts);
+      const records = {
+        identity: [{ key: 'local', ...identity }],
+        posts: ownPosts,
+        contents: contents.filter(({ content_id: id }) => ownContents.has(id)),
+        'received-posts': receivedPosts,
+        'received-contents': contents.filter(({ content_id: id }) => receivedContents.has(id)),
+        events: events.filter(({ payload }) => !removedIds.has(payload.target_post_id)),
+        'peer-identities': peerIdentities,
+      };
+      for (const [name, values] of Object.entries(records)) {
+        const store = transaction.objectStore(name);
+        store.clear();
+        for (const value of values) store.put(value);
+      }
+    };
     // Notifications start over from the restored posts and events.
     transaction.objectStore('interaction-arrivals').clear();
     const settings = transaction.objectStore('settings');

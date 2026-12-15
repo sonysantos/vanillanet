@@ -6,6 +6,7 @@ const PATHS = {
   reply: 'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z',
   share: `${CIRCLE(6, 12, 3)} ${CIRCLE(18, 5, 3)} ${CIRCLE(18, 19, 3)} M8.6 10.5l6.8-4 M8.6 13.5l6.8 4`,
   block: `${CIRCLE(12, 12, 9)} M5.7 5.7l12.6 12.6`,
+  delete: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6',
 };
 
 // Creates a decorative icon; the control that holds it needs its own label.

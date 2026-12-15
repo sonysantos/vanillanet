@@ -36,3 +36,13 @@ test('validates HELLO proofs and bounded server lists', () => {
     assert.throws(() => parsePeerMessage(serializePeerMessage('NODE_LIST', { announcements })), /NODE_LIST is invalid/u);
   }
 });
+
+test('version 5 carries deletions in GOSSIP_EVENT, and older versions are refused', () => {
+  const event = { type: 'delete_event', payload: { event_id: id } };
+  const gossip = serializePeerMessage('GOSSIP_EVENT', { event, hop_count: 1, public_key: 'key' });
+  assert.equal(JSON.parse(gossip).version, 5);
+  assert.equal(parsePeerMessage(gossip).payload.event.type, 'delete_event');
+  assert.throws(() => parsePeerMessage(gossip.replace('"version":5', '"version":4')));
+  const unknown = serializePeerMessage('GOSSIP_EVENT', { event: { ...event, type: 'erase_event' }, hop_count: 1, public_key: 'key' });
+  assert.throws(() => parsePeerMessage(unknown), /GOSSIP_EVENT is invalid/u);
+});

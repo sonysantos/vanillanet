@@ -4,7 +4,7 @@ import { indexedDB } from 'fake-indexeddb';
 
 import { identityFromSeed } from '../src/identity.js';
 import { createPost } from '../src/posts.js';
-import { createInteractionEvent, createShareEvent } from '../src/events.js';
+import { createDeleteEvent, createInteractionEvent, createShareEvent } from '../src/events.js';
 import {
   MAX_EVICTED_POSTS,
   MAX_STORED_EVENTS,
@@ -39,6 +39,13 @@ import {
   getPrivacyNoticeSeen,
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
+  MAX_STORED_DELETIONS,
+  saveDeletion,
+  getDeletion,
+  listDeletions,
+  readLocalBackup,
+  exportLocalBackup,
+  replaceLocalData,
   listInteractionArrivals,
   listSeenInteractions,
   markInteractionsSeen,
@@ -500,6 +507,129 @@ test('marks recorded interactions as seen without changing their arrival', async
     assert.deepEqual([...await listInteractionArrivals(database)], [
       ['a', '2026-01-01T00:00:00.000Z'], ['b', '2026-01-02T00:00:00.000Z'],
     ]);
+  } finally {
+    database.close();
+  }
+});
+
+const otherSeed = Uint8Array.from({ length: 32 }, (_, index) => 100 + index);
+
+test('a deletion by its author deletes the post, its text, and its events, but not replies', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const author = await identityFromSeed(otherSeed);
+    const post = await createPost(author, 'regrettable');
+    const reply = await createPost(owner, 'an answer', { answerTo: post.payload.post_id });
+    await saveReceivedPost(database, author.publicKey, post, 'regrettable');
+    await saveOwnPost(database, reply, 'an answer');
+    await saveInteractionEvent(database, owner.publicKey, await createInteractionEvent(owner, post.payload.post_id, 'like', 1));
+    const deletion = await createDeleteEvent(author, post.payload.post_id);
+
+    assert.equal(await saveDeletion(database, author.publicKey, deletion), true);
+    assert.equal(await saveDeletion(database, author.publicKey, deletion), false);
+    assert.equal(await getPostRecord(database, post.payload.post_id), null);
+    assert.equal(await getPostText(database, post.payload.content_id), null);
+    assert.deepEqual(await listEventsForPost(database, post.payload.post_id), []);
+    assert.deepEqual((await listAllPosts(database)).map(({ payload }) => payload.post_id), [reply.payload.post_id]);
+    assert.equal((await getDeletion(database, deletion.payload.event_id)).public_key, author.publicKey);
+
+    // The deleted post does not come back.
+    assert.equal(await saveReceivedPost(database, author.publicKey, post, 'regrettable'), false);
+    assert.equal(await getPostRecord(database, post.payload.post_id), null);
+  } finally {
+    database.close();
+  }
+});
+
+test("a node cannot delete another node's post", async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const intruder = await identityFromSeed(otherSeed);
+    const post = await createPost(owner, 'mine');
+    await saveOwnPost(database, post, 'mine');
+    const forged = await createDeleteEvent(intruder, post.payload.post_id);
+    await assert.rejects(() => saveDeletion(database, intruder.publicKey, forged), TypeError);
+    assert.ok(await getPostRecord(database, post.payload.post_id));
+    assert.deepEqual(await listDeletions(database), []);
+
+    // A deletion of a post not stored here is kept, but applies only to a
+    // post by the node that signed it.
+    const absent = await createPost(owner, 'later');
+    await saveDeletion(database, intruder.publicKey, await createDeleteEvent(intruder, absent.payload.post_id));
+    await saveOwnPost(database, absent, 'later');
+    assert.ok(await getPostRecord(database, absent.payload.post_id));
+  } finally {
+    database.close();
+  }
+});
+
+test('the owner deletes an own post, and a deletion that arrives first refuses the post', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const post = await createPost(owner, 'my own');
+    await saveOwnPost(database, post, 'my own');
+    assert.equal(await saveDeletion(database, owner.publicKey, await createDeleteEvent(owner, post.payload.post_id)), true);
+    assert.equal(await getPostRecord(database, post.payload.post_id), null);
+
+    const author = await identityFromSeed(otherSeed);
+    const early = await createPost(author, 'deleted before it arrived');
+    await saveDeletion(database, author.publicKey, await createDeleteEvent(author, early.payload.post_id));
+    assert.equal(await saveReceivedPost(database, author.publicKey, early, 'deleted before it arrived'), false);
+    assert.equal(await getPostRecord(database, early.payload.post_id), null);
+  } finally {
+    database.close();
+  }
+});
+
+test('keeps the newest deletions of other nodes and every deletion of the owner', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const author = await identityFromSeed(otherSeed);
+    const own = await createDeleteEvent(owner, crypto.randomUUID(), { createdAt: '2026-01-01T00:00:00.000Z' });
+    await saveDeletion(database, owner.publicKey, own, { now: () => '2000-01-01T00:00:00.000Z' });
+    const first = await createDeleteEvent(author, crypto.randomUUID());
+    await saveDeletion(database, author.publicKey, first, { now: () => '2001-01-01T00:00:00.000Z' });
+    // Filling the store directly is much faster than signing 10,000 events.
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('deletions', 'readwrite');
+      const store = transaction.objectStore('deletions');
+      for (let index = 0; index < MAX_STORED_DELETIONS - 1; index += 1) {
+        const id = crypto.randomUUID();
+        store.put({ event_id: id, target_post_id: crypto.randomUUID(), author: author.nodeId, event: null, public_key: author.publicKey, received_at: '2002-01-01T00:00:00.000Z' });
+      }
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    const last = await createDeleteEvent(author, crypto.randomUUID());
+    await saveDeletion(database, author.publicKey, last, { now: () => '2003-01-01T00:00:00.000Z' });
+    const ids = new Set((await listDeletions(database)).map(({ event_id: id }) => id));
+    assert.equal(ids.size, MAX_STORED_DELETIONS + 1);
+    assert.ok(ids.has(own.payload.event_id));
+    assert.ok(ids.has(last.payload.event_id));
+    assert.equal(ids.has(first.payload.event_id), false);
+  } finally {
+    database.close();
+  }
+});
+
+test('restoring a backup leaves out posts deleted since and keeps the deletions', async () => {
+  const { database } = await createTestDatabase();
+  try {
+    const owner = await getOrCreateLocalIdentity(database);
+    const kept = await createPost(owner, 'kept');
+    const gone = await createPost(owner, 'gone');
+    await saveOwnPost(database, kept, 'kept');
+    await saveOwnPost(database, gone, 'gone');
+    const backup = await exportLocalBackup(database, 'a long enough passphrase');
+    await saveDeletion(database, owner.publicKey, await createDeleteEvent(owner, gone.payload.post_id));
+
+    await replaceLocalData(database, await readLocalBackup(backup, 'a long enough passphrase'));
+    assert.deepEqual((await listAllPosts(database)).map(({ payload }) => payload.post_id), [kept.payload.post_id]);
+    assert.equal((await listDeletions(database)).length, 1);
   } finally {
     database.close();
   }

@@ -82,6 +82,7 @@ Events are envelopes about a post. All have `event_id`, `target_post_id`,
 | `flag_event` | `revision`, `category` | the author flags the post |
 | `clear_event` | `revision` | the author withdraws a like or flag |
 | `share_event` | — | the author shared a link to the post |
+| `delete_event` | — | the author deletes their own post |
 
 `revision` is a positive safe integer. For each author and post, the
 like, flag, or clear with the highest `revision` is the current choice;
@@ -89,6 +90,13 @@ for equal revisions, the greatest `event_id` wins. Shares are counted
 separately. `category` is one of `hate_speech`, `misinformation`, `spam`,
 `harassment`, `illegal_content`, or `other`. Counts are local and
 approximate: each node counts the events it knows.
+
+A `delete_event` is not counted. It applies only to a post by the same
+`author`: the receiver deletes the post, its text, and the events about
+it, keeps the deletion, and refuses the post if it arrives again. A
+deletion of a post stored with another author is dropped. Replies stay.
+Nodes keep their owner's deletions and the 10,000 most recent from others
+(`PROJECT.md`, Section 11.6).
 
 ## 5. Announcements
 
@@ -295,7 +303,7 @@ lower server ID stays); 4005: the link limit is reached; 1008: an invalid
 message. A site processes at most 100 messages per second per link, with
 bursts of 400.
 
-## 8. Peer protocol (WebRTC DataChannel, version 4)
+## 8. Peer protocol (WebRTC DataChannel, version 5)
 
 Nodes connect with WebRTC using the signaling messages above, then open a
 reliable, ordered DataChannel labeled `vanilla-v1`. Either node may start a connection; when both start one at the same time,
@@ -304,11 +312,11 @@ the other offer, and the higher node drops its own attempt and answers.
 Each side may hold several connections. Every frame is a text message of at most 64 KiB:
 
 ```json
-{ "protocol": "vanilla", "version": 4, "type": "…", "payload": { … } }
+{ "protocol": "vanilla", "version": 5, "type": "…", "payload": { … } }
 ```
 
-Version 4 adds `SEARCH_REQUEST` and `SEARCH_RESULT` and is incompatible
-with version 3.
+Version 4 added `SEARCH_REQUEST` and `SEARCH_RESULT`. Version 5 lets
+`GOSSIP_EVENT` carry a `delete_event`, and is incompatible with version 4.
 
 **HELLO.** Each side first sends `HELLO` with `node_id`, `public_key`, and
 `proof`: a `peer_hello` envelope signed by the sender with `node_id`,
@@ -336,7 +344,7 @@ connection without one after 45 seconds is closed.
 | `POST_DATA` | `post`, `text`, `hop_count`, optional `public_key` and `request_id` | answers a request |
 | `POST_NOT_FOUND` | `request_id`, `post_id` | answers a request it cannot fulfill |
 | `GOSSIP_POST` | `post`, `text`, `public_key`, `hop_count` | spreads a new post |
-| `GOSSIP_EVENT` | `event`, `public_key`, `hop_count` | spreads an event, or answers a request for another author's event |
+| `GOSSIP_EVENT` | `event`, `public_key`, `hop_count` | spreads an event or deletion, or answers a request for another author's event or for any deletion |
 | `LIKE_EVENT`, `FLAG_EVENT`, `CLEAR_EVENT`, `SHARE_EVENT` | `event` | answers a request for the sender's own event |
 | `SEARCH_REQUEST` | `search_id`, `hop_limit` (1–6), and one of `query`, `post_id`, or `author` (optionally with `before`) | asks for posts whose text contains every term, for one post, or for posts by one node |
 | `SEARCH_RESULT` | `search_id`, `results`: 1–10 of `{post, text, public_key}` | posts that match a search |

@@ -957,8 +957,9 @@ Suggested initial types:
 A reply is a `POST_DATA` record with a non-null `answer_to` field; it is
 not a separate `REPLY_EVENT`.
 
-Peer messages use a strict version-4 JSON envelope over the WebRTC
-DataChannel. Version 4 adds search (Section 11.5). Each version is
+Peer messages use a strict version-5 JSON envelope over the WebRTC
+DataChannel. Version 4 adds search (Section 11.5), and version 5 post
+deletion (Section 11.6). Each version is
 incompatible with earlier ones: an older
 client rejects the envelope and closes the DataChannel. `HELLO` contains
 `node_id`, `public_key`, and `proof`; the
@@ -1024,7 +1025,7 @@ original author's public key and are verified before storage or relay.
 History responses use the maximum hop count and are not gossiped again;
 catalog exchange remains the recovery path for requested history.
 All older peer clients must be upgraded before they can connect to
-version-4 clients. Signaling messages and signed post/event envelopes
+version-5 clients. Signaling messages and signed post/event envelopes
 remain at their separately defined protocol versions.
 
 ### 11.3 Initial signaling recipient authentication
@@ -1197,6 +1198,42 @@ offers no anonymity, and the interface must say so. Hiding the origin
 `post_id`, or `author`, and `before` only with `author`. The new messages raise the peer protocol to version 4,
 incompatible with version 3, as before: nodes must update together.
 
+### 11.6 Deleting a post
+
+An author may delete their own post. Deletion is best effort: it reaches
+the nodes that connect, now or later, but a node that is modified, or that
+never connects again, keeps its copy. The interface asks for confirmation
+and says so.
+
+**Record.** A `delete_event` is a signed envelope whose payload contains
+exactly `event_id` (UUIDv4), `target_post_id`, `author`, and `created_at`.
+It is not an interaction: it has no revision and is never counted. It
+applies only to a post whose `author` is the event's author, so no node
+can delete another node's post.
+
+**Effect.** A node that receives a valid deletion deletes the post, its
+text, and every interaction event about it. Replies are other nodes'
+posts and stay; a reply whose post was deleted says so instead of linking
+to it. A deletion that names a post stored here by another author is
+dropped and not passed on. A deletion of a post that is not stored is
+kept, so that the post is refused if it arrives later, by gossip, history
+requests, or search; it is refused only when its author matches.
+
+**Spreading.** A deletion travels in `GOSSIP_EVENT` like the other events,
+and its ID is listed in `EVENT_CATALOG`, so that nodes that were away
+receive it when they reconnect; `EVENT_REQUEST` answers it with
+`GOSSIP_EVENT` at the maximum hop count, with the author's key.
+
+**Storage.** Deletions are kept apart from events, with the author's key
+and the time they arrived. A node keeps all of its owner's deletions and
+the 10,000 most recently received from other nodes; when an older one is
+dropped, its post could be stored again. A restored backup leaves out
+posts deleted since, and keeps the deletions.
+
+**Compatibility.** Peer protocol version 5 adds `delete_event` to the
+types that `GOSSIP_EVENT` may carry, and is incompatible with version 4:
+nodes must update together.
+
 ## 12. Propagation and local moderation
 
 ### 12.1 Configuration principle
@@ -1328,8 +1365,8 @@ like, and flag; configure up to 10 interests; configure blocked words;
 configure moderation parameters; configure the temporary storage limit;
 search post texts on this node and on the network (Section 11.5);
 view neighbors and connection status; configure/manage bootstrap
-servers; view notifications; export/import data; delete all local data; and read
-the site's privacy notice.
+servers; view notifications; delete own posts; export/import data; delete all
+local data; and read the site's privacy notice.
 
 **Notifications.** `/notifications` lists the owner's posts that other
 nodes liked, shared, flagged, or answered, with the number of each kind
