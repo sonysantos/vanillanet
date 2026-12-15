@@ -119,6 +119,9 @@ Each site serves a privacy notice at `/privacy`, which says what the
 site, other nodes, and the browser see and keep, and names the site's
 operator when the operator has set the `VANILLA_OPERATOR_*` settings
 ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#privacy-and-data-protection-law)).
+[docs/LEGAL.md](docs/LEGAL.md) notes how the code relates to the data
+protection and platform laws considered so far, and what is still
+missing.
 A new node sees a short version on the feed, and connects to the network
 only after it is dismissed.
 **Delete all data in this browser**, under Backup and restore, removes

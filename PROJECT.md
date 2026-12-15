@@ -1398,6 +1398,9 @@ identities). Do not assume a signature represents one unique person.
 -   The owner can delete everything the app keeps in the browser for the
     site (the whole local database) from Backup and restore. It does not
     reach copies held by other nodes.
+-   `docs/LEGAL.md` records how the code relates to the laws considered
+    (LGPD, GDPR, the Digital Services Act, and United States law), what
+    is left to operators, and the known gaps.
 
 ## 15. Minimal interface
 

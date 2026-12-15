@@ -348,7 +348,8 @@ your server, under the law of the country where you live and, often, of
 the countries of the people you serve: for example Brazil's LGPD or the
 European Union's GDPR. IP addresses are personal data under both. This
 section is not legal advice; it lists what the software does and what is
-left to you.
+left to you. `docs/LEGAL.md` sums up the laws considered so far and the
+known gaps.
 
 **The privacy notice.** Every site serves `/privacy`, linked from the
 footer of the app and from a short notice that each new node sees on the
