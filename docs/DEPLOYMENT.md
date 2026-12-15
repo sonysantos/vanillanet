@@ -397,9 +397,9 @@ to delete it:
 - Access logs: you usually cannot tell whose address is whose. Say what
   you keep and for how long, and delete the logs if asked to.
 - Posts on your support node: a relay-only support node keeps none. In
-  storage mode, open the post on the support node's own page (see
-  "Configure it" below) and press **Remove from this node**: the node
-  deletes it and refuses it from then on. To refuse everything a node
+  storage mode, remove it from the support node's own page with
+  **Remove from this node** (see "Configure it" below, which does it from
+  the console): the node deletes it and refuses it from then on. To refuse everything a node
   writes, block that node instead. Copies on other nodes are out of your
   reach; say so.
 - Data in people's browsers is theirs: the app's **Delete all data in
@@ -551,19 +551,55 @@ Then open `chrome://inspect` in Chrome on your computer, choose
 **Configure…**, add `localhost:9222`, and press **inspect** under the
 support node's page: the page appears and can be used. Recent Chrome lists
 the page twice, once as the page and once as its tab; use the entry that
-offers **pause**. A new support node, like any new node, connects only
-after its privacy notice is dismissed: press **Got it** on the feed once;
-the profile remembers it. A warning that the remote browser is newer than yours
-can be ignored. To copy the node ID, type
-`copy(document.querySelector('#node-id').textContent)` in the console of
-that window. In **Node
-settings**, raise the maximum connections (up to 50), check **Relay
-only** for a relay-only node or raise the temporary storage (up to
-100 MB) for storage, and press **Save node settings**; leave the
-interests empty. Turning on Relay only deletes, after a confirmation,
-what the node had kept from other nodes. If your site runs on the same
-server, set `VANILLA_OPERATOR_SUPPORT_NODE` to the mode. The settings are kept
-in the profile. Close the tunnel when done.
+offers **pause**. A warning that the remote browser is newer than yours
+can be ignored.
+
+The page is shown small and cannot always be scrolled, and its
+confirmation dialogs may not appear, so configure it from the
+**Console** tab of that window. A new support node, like any new node,
+connects only after its privacy notice is dismissed; the profile
+remembers it:
+
+```js
+document.querySelector('#dismiss-privacy-notice').click()
+```
+
+Then raise the maximum connections (up to 50) and choose the mode. For a
+relay-only node:
+
+```js
+window.confirm = () => true;
+document.querySelector('#max-connections').value = '50';
+document.querySelector('#relay-only').checked = true;
+document.querySelector('#save-node-settings').click();
+```
+
+For storage, replace the third line with
+`document.querySelector('#temporary-storage-limit').value = '100';` (MB).
+`window.confirm = () => true` answers OK to the confirmations until the
+page reloads; turning on Relay only asks to delete what the node had
+kept from other nodes. Leave the interests empty. Check the result:
+
+```js
+document.querySelector('#node-settings-status').textContent
+```
+
+It should say `Node settings saved on this device.` The settings are kept
+in the profile: after a reload (F5 in that window),
+`document.querySelector('#relay-only').checked` should still say `true`
+for a relay-only node. To copy the node ID, type
+`copy(document.querySelector('#node-id').textContent)`. If your site runs
+on the same server, set `VANILLA_OPERATOR_SUPPORT_NODE` to the mode.
+Close the tunnel when done.
+
+To remove one post from a storage node, open its page in the console
+with `location.assign('/posts/POST-ID')`, where `POST-ID` is the last
+part of the post's link, wait for it to load, and run:
+
+```js
+window.confirm = () => true;
+document.querySelector('#post-list button[title="Remove from this node"]').click();
+```
 
 Check that the ports are in the range while nodes are connected:
 
