@@ -428,22 +428,42 @@ which suits support nodes. It then checks what it receives as any node
 does (signatures, blocked words and authors, the rate of new posts per
 author, deletions it knows) and passes new posts, interactions,
 deletions, and searches on to its other neighbors, but keeps nothing from
-other nodes: it requests no history, ignores catalogs, history
-responses, and direct interactions, answers searches only with its own
-posts, and keeps the results of its own searches only in memory, which
-it does not show. Turning it on deletes, after a confirmation, every
-post, text, event, deletion, public key, and notification arrival of
-other nodes that the node keeps; a backup restored while it is on keeps
-none of them either. Only bounded in-memory sets of recently seen IDs
-and of search paths remain, as on every node. The node keeps its
-connectivity role: nodes that reach each other only through it still
-exchange new posts, interactions, deletions, and searches. It no longer
-keeps posts available while their authors are offline, history does
-not cross it, and searches through it reach only nodes that are online.
-Its operator then holds no copies of other people's posts, which removes
-most of a host's legal duties (`docs/DEPLOYMENT.md`); it still processes
-what passes through it. Forwarding a request for history between two
-neighbors without storing the records is left for later.
+other nodes: it stores no history, answers searches only with its own
+posts, and does not keep or show the results of its own searches.
+Turning it on deletes, after a confirmation, every post, text, event,
+deletion, public key, and notification arrival of other nodes that the
+node keeps; a backup restored while it is on keeps none of them either.
+
+History crosses it by forwarding requests. In memory only, it remembers
+the post and event IDs (deletions included) that each connected neighbor
+offers, from its catalogs and gossip, and forgets them when the neighbor
+disconnects. Its catalogs offer, besides its own records, up to 10,000
+IDs of each kind that its other neighbors offer, and when a neighbor
+offers IDs that no other neighbor offered, it sends them to the others
+as catalogs. When a neighbor asks for a record it does not keep, it asks
+a neighbor that offers it, never the requester, with a new `request_id`
+for posts; when that neighbor answers, the relay verifies the record,
+applies its own moderation, sends it to every neighbor waiting for it,
+and forgets it. Posts go on as `POST_DATA` and events and deletions as
+`GOSSIP_EVENT` with the author's key, at the maximum hop count; a
+neighbor's own event, which arrives as a direct interaction message, is
+sent on the same way. If the holder says the post is missing, does not
+answer within 8 seconds, or leaves, the relay asks the next holder, up
+to 3; then it answers `POST_NOT_FOUND`, and an event request simply
+lapses. At most 2,000 records are awaited at once. The messages are
+those of version 5: other nodes need not know that a neighbor relays.
+
+Only these IDs and pending requests, and the bounded in-memory sets of
+recently seen IDs and of search paths that every node keeps, remain. The
+node keeps its connectivity role: nodes that reach each other only
+through it exchange new records, history, interactions, deletions, and
+searches. A record reaches a node only while some node that keeps it is
+online and connected to the relay: posts stay available while their
+authors are offline only if other nodes keep copies. The relay learns,
+while its neighbors are connected, which records they hold and request,
+and keeps none of it. Its operator holds no copies of other people's
+posts, which removes most of a host's legal duties
+(`docs/DEPLOYMENT.md`); it still processes what passes through it.
 
 ## 9. Discovery, bootstrap, and signaling
 

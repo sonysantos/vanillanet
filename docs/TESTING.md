@@ -78,10 +78,11 @@ headless browsers on one machine. The scenarios are:
 - the same chain, where the first node opens the link of a post that only
   the third holds, or the page of the third node and then its older
   posts;
-- a chain whose middle node is relay only: a new post, a like, and a
-  deletion cross it, a search finds a post two hops away through it, a
-  post written before the nodes connected does not cross it, and it ends
-  with nothing of the other nodes in its database;
+- a chain whose middle node is relay only: posts each end wrote before
+  they connected cross it as history; a new post, a like, and a search
+  for a post two hops away cross it; a post and a deletion made while the
+  third node was away reach it when it returns; and the relay ends with
+  nothing of the other nodes in its database;
 - three sites where the first and the third are not linked: a node that
   uses only the first site connects directly to a node with the same
   interests that uses only the third, with signaling forwarded through

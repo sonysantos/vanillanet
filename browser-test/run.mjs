@@ -563,16 +563,12 @@ try {
     if (!/2 hops/u.test(status)) throw new Error(`Unexpected search status: ${status}`);
   });
 
-  await scenario('a relay-only node passes posts, likes, deletions, and searches on but keeps none of them', async () => {
+  await scenario('a relay-only node passes posts, history, likes, deletions, and searches on but keeps none of them', async () => {
     const page = `http://127.0.0.1:${web.address().port}`;
     // Connections are made by hand, so that A and B meet only through R:
     // automatic connection goes off before the privacy notice is read.
     const manual = { acceptPrivacy: false };
-    const [a, r, b] = [
-      await start('chromium', 'Relay A', 'Relay A', undefined, manual), await start('chromium', 'Relay R', 'Relay R', undefined, manual),
-      await start('chromium', 'Relay B', 'Relay B', undefined, manual),
-    ];
-    for (const browser of [a, r, b]) {
+    const goManual = async (browser) => {
       await waitFor(() => browser.evaluate("document.querySelector('#privacy-notice').hidden === false").catch(() => false), 'the privacy notice');
       await browser.evaluate(`(async () => {
         window.confirm = () => true;
@@ -582,7 +578,10 @@ try {
         document.querySelector('#dismiss-privacy-notice').click();
         return true;
       })()`);
-    }
+    };
+    const [a, r] = [await start('chromium', 'Relay A', 'Relay A', undefined, manual), await start('chromium', 'Relay R', 'Relay R', undefined, manual)];
+    let b = await start('chromium', 'Relay B', 'Relay B', undefined, manual);
+    for (const browser of [a, r, b]) await goManual(browser);
     const [rId, bId] = [await r.nodeId(), await b.nodeId()];
     await r.evaluate(`(() => {
       document.querySelector('#relay-only').checked = true;
@@ -590,7 +589,17 @@ try {
       return true;
     })()`);
     await waitFor(() => r.evaluate("document.querySelector('#node-settings-status').textContent === 'Node settings saved on this device.'"), 'R to save relay only');
-    // B wrote this before it met anyone: history does not cross the relay.
+    // A keeps no posts of others (0 MB), and its feed already shows 10 posts,
+    // so that posts of B wait behind the new posts button and are deleted:
+    // later only a search brings one back.
+    await a.evaluate(`(() => {
+      document.querySelector('#temporary-storage-limit').value = '0';
+      document.querySelector('#save-node-settings').click();
+      return true;
+    })()`);
+    await a.fillFeed();
+    // Each wrote this before they met: history crosses the relay.
+    await a.publish('A wrote this before meeting anyone');
     await b.publish('Harbor tide notes');
     await b.waitForPost('Harbor tide notes');
     const connect = (browser, nodeId) => waitFor(() => browser.evaluate(`(() => {
@@ -601,9 +610,10 @@ try {
       return true;
     })()`), `a Connect button for ${nodeId.slice(0, 15)}`);
     await connect(a, rId);
-    await connect(b, rId);
     await waitFor(() => a.connectedTo(rId), 'A to connect to R');
+    await connect(b, rId);
     await waitFor(() => b.connectedTo(rId), 'B to connect to R');
+    await b.waitForPost('A wrote this before meeting anyone');
 
     await a.publish('A posts through the relay');
     await b.waitForPost('A posts through the relay');
@@ -615,16 +625,26 @@ try {
     })()`);
     await waitFor(() => a.evaluate("document.querySelector('#notifications-count').textContent === '1'"), 'the like of B to reach A');
     if (await a.connectedTo(bId)) throw new Error('A connected to B directly.');
-    if ((await a.posts()).includes('Harbor tide notes')) throw new Error('History crossed the relay.');
+
+    // While B is away, A publishes and deletes; B gets both when it returns.
+    await stop(b);
+    await a.publish('A wrote this while B was away');
     await a.evaluate(`(() => {
       const card = [...document.querySelectorAll('#post-list article')]
         .find((entry) => entry.querySelector('.post-body')?.textContent === 'A posts through the relay');
       card.querySelector('button[title="Delete this post"]').click();
       return true;
     })()`);
-    await waitFor(async () => !(await b.posts()).includes('A posts through the relay'), 'the deletion to reach B');
+    await sleep(1000);
+    b = await start('chromium', 'Relay B again', 'Relay B');
+    await b.evaluate("(() => { document.querySelector('#signaling-form').requestSubmit(); return true; })()");
+    await connect(b, rId);
+    await waitFor(() => b.connectedTo(rId), 'B to connect to R again');
+    await b.waitForPost('A wrote this while B was away');
+    await waitFor(async () => !(await b.posts()).includes('A posts through the relay'), 'the deletion to reach B, which was away');
 
     // A search of A finds the post of B two hops away; R has nothing to answer.
+    if ((await a.posts()).includes('Harbor tide notes')) throw new Error('A kept the post of B.');
     await a.navigate(`${page}/search#q=harbor`);
     await waitFor(() => a.evaluate("/^sha256:/u.test(document.querySelector('#node-id')?.textContent ?? '')"), 'A to load the search page');
     // Without automatic connection, the reloaded page joins signaling only

@@ -21,6 +21,7 @@ import {
 import { balanceWeights, planRetention } from './retention.js';
 import { fitsCriterion, parseQuery, queryFromHash, searchHash, searchPosts, splitHashtags } from './search.js';
 import { MAX_RESULTS_PER_SEARCH, SearchRouter } from './network-search.js';
+import { MAX_RELAYED_CATALOG, RequestRelay } from './request-relay.js';
 import { chooseCandidate, sharedInterests } from './affinity.js';
 import { MAX_BACKUP_FILE_BYTES } from './backup.js';
 import { exportLocalBackup, readLocalBackup, replaceLocalData } from './storage.js';
@@ -292,6 +293,43 @@ function shouldForwardGossip(id, hopCount) {
 // nothing from other nodes (PROJECT.md, Section 8).
 const relayOnly = () => nodeSettings?.relayOnly === true;
 
+// What a relay-only node passes between neighbors that ask each other for
+// history through it: only IDs, in memory.
+const requestRelay = new RequestRelay({
+  send: (nodeId, type, payload) => peerConnections.sendMessage(nodeId, type, payload),
+  notFound: (nodeId, requestId, postId) => {
+    try {
+      peerConnections?.sendMessage(nodeId, 'POST_NOT_FOUND', { request_id: requestId, post_id: postId });
+    } catch {
+      // The requester left.
+    }
+  },
+});
+let relayAnnounceChain = Promise.resolve();
+
+// Tells the other connected neighbors about records a neighbor offers that
+// none offered before, so that they can ask for them through this node.
+function announceRelayed(kind, ids, fromNodeId) {
+  if (!ids.length) return;
+  relayAnnounceChain = relayAnnounceChain.then(async () => {
+    for (let index = 0; index < ids.length; index += 256) {
+      broadcastPeerMessage(kind === 'post' ? 'POST_CATALOG' : 'EVENT_CATALOG', { ids: ids.slice(index, index + 256) }, { excludeNodeId: fromNodeId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  });
+}
+
+// Sends a relayed record to the neighbors that asked for it.
+function passRelayed(waiting, type, payload) {
+  for (const [nodeId, requestId] of waiting) {
+    try {
+      peerConnections?.sendMessage(nodeId, type, type === 'POST_DATA' && requestId ? { ...payload, request_id: requestId } : payload);
+    } catch {
+      // The requester left.
+    }
+  }
+}
+
 function connectedPeerCount() {
   return [...peerStates.values()].filter((state) => state === 'connected').length;
 }
@@ -497,6 +535,7 @@ function stopNetwork({ disableAuto = false } = {}) {
   peerStates.clear();
   lastPresentNodes = new Set();
   offeredPostIds.clear();
+  requestRelay.clear();
   peerErrors.clear();
   peerRetryAfter.clear();
   peerAttemptPending = false;
@@ -1097,16 +1136,19 @@ function sendCatalog(nodeId) {
     const posts = (await listAllPosts(database))
       .filter((post) => shouldOffer(postPropagation(post, counts.get(post.payload.post_id))))
       .slice(0, 10_000);
-    for (let index = 0; index < posts.length; index += 256) {
-      peerConnections.sendMessage(nodeId, 'POST_CATALOG', {
-        ids: posts.slice(index, index + 256).map((post) => post.payload.post_id),
-      });
+    // A relay-only node also offers what its other neighbors offer.
+    const relayed = (kind, own) => (relayOnly()
+      ? [...new Set([...own, ...requestRelay.catalogFor(nodeId, kind)])].slice(0, MAX_RELAYED_CATALOG)
+      : own);
+    const postIds = relayed('post', posts.map((post) => post.payload.post_id));
+    for (let index = 0; index < postIds.length; index += 256) {
+      peerConnections.sendMessage(nodeId, 'POST_CATALOG', { ids: postIds.slice(index, index + 256) });
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    const eventIds = [
+    const eventIds = relayed('event', [
       ...events.map((event) => event.payload.event_id),
       ...(await listDeletions(database)).map(({ event_id: id }) => id),
-    ];
+    ]);
     for (let index = 0; index < eventIds.length; index += 256) {
       peerConnections.sendMessage(nodeId, 'EVENT_CATALOG', { ids: eventIds.slice(index, index + 256) });
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1149,6 +1191,9 @@ async function deletedByAuthor(post) {
 async function receiveDeletion(fromNodeId, event, hopCount, authorPublicKey) {
   if (relayOnly()) {
     if (!(await validateDeleteEvent(authorPublicKey, event))) throw new TypeError('Delete event signature or schema is invalid.');
+    requestRelay.offer(fromNodeId, 'event', [event.payload.event_id]);
+    passRelayed(requestRelay.receive(fromNodeId, 'event', event.payload.event_id), 'GOSSIP_EVENT',
+      { event, hop_count: MAX_GOSSIP_HOPS, public_key: authorPublicKey });
     if (shouldForwardGossip(event.payload.event_id, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
       broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: hopCount + 1, public_key: authorPublicKey }, { excludeNodeId: fromNodeId });
     }
@@ -1169,6 +1214,65 @@ async function receiveDeletion(fromNodeId, event, hopCount, authorPublicKey) {
   if (shouldForwardGossip(event.payload.event_id, hopCount) && hopCount < MAX_GOSSIP_HOPS) {
     broadcastPeerMessage('GOSSIP_EVENT', { event, hop_count: hopCount + 1, public_key: authorPublicKey }, { excludeNodeId: fromNodeId });
   }
+}
+
+// A relay-only node keeps no history of others: it passes catalogs and
+// requests between its neighbors instead, and checks each record it passes
+// on. Returns whether the message was handled here.
+async function handleRelayedHistory(nodeId, publicKey, message) {
+  const { type, payload } = message;
+  if (type === 'POST_CATALOG' || type === 'EVENT_CATALOG') {
+    const kind = type === 'POST_CATALOG' ? 'post' : 'event';
+    announceRelayed(kind, requestRelay.offer(nodeId, kind, payload.ids), nodeId);
+    return true;
+  }
+  if (type === 'POST_REQUEST' || type === 'EVENT_REQUEST') {
+    // The node's own records are answered as usual; the rest are relayed.
+    const kind = type === 'POST_REQUEST' ? 'post' : 'event';
+    const own = [];
+    const others = [];
+    for (const id of payload.ids) {
+      const stored = kind === 'post' ? await getPostRecord(database, id) : await getInteractionEvent(database, id) ?? await getDeletion(database, id);
+      (stored ? own : others).push(id);
+    }
+    if (others.length) requestRelay.request(nodeId, kind, others, payload.request_id ?? null);
+    if (!own.length) return true;
+    message.payload = { ...payload, ids: own };
+    return false;
+  }
+  if (type === 'POST_DATA') {
+    const { post, text, public_key: authorPublicKey } = payload;
+    const postId = post.payload?.post_id;
+    const waiting = requestRelay.receive(nodeId, 'post', postId);
+    if (!waiting.length) return true;
+    const author = post.payload?.author;
+    const key = authorPublicKey ?? (author === nodeId ? publicKey : null);
+    if (!key || await deriveNodeId(key) !== author || !(await validatePost(key, post, text))) {
+      throw new TypeError('Received post signature or content is invalid.');
+    }
+    if (await deletedByAuthor(post) || await discardIfBlocked(key, post, text)) {
+      for (const [requester, requestId] of waiting) if (requestId) requestRelay.notFound(requester, requestId, postId);
+      return true;
+    }
+    passRelayed(waiting, 'POST_DATA', { post, text, hop_count: MAX_GOSSIP_HOPS, public_key: key });
+    return true;
+  }
+  if (type === 'POST_NOT_FOUND') {
+    requestRelay.missing(nodeId, payload.request_id, payload.post_id);
+    return true;
+  }
+  if (['LIKE_EVENT', 'FLAG_EVENT', 'SHARE_EVENT', 'CLEAR_EVENT'].includes(type)) {
+    // A neighbor's own event, in answer to a relayed request: it goes on
+    // with the key that verifies it, like any event of another author.
+    const { event } = payload;
+    if (event.payload?.author !== nodeId || !(await validateInteractionEvent(publicKey, event))) {
+      throw new TypeError('Event author does not match the authenticated peer.');
+    }
+    passRelayed(requestRelay.receive(nodeId, 'event', event.payload.event_id), 'GOSSIP_EVENT',
+      { event, hop_count: MAX_GOSSIP_HOPS, public_key: publicKey });
+    return true;
+  }
+  return false;
 }
 
 async function handlePeerMessage({ nodeId, publicKey, message, type }) {
@@ -1209,6 +1313,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
         if (!(await validatePost(authorPublicKey, post, text))) throw new TypeError('Received post signature or content is invalid.');
         authorRate.record(post.payload.author);
       }
+      requestRelay.offer(nodeId, 'post', [postId]);
     } else {
       const alreadyStored = Boolean(await getPostRecord(database, postId));
       rememberOffer(nodeId, postId);
@@ -1240,6 +1345,9 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     const eventId = event.payload?.event_id;
     if (relayOnly()) {
       if (!(await validateInteractionEvent(authorPublicKey, event))) throw new TypeError('Interaction event signature or schema is invalid.');
+      requestRelay.offer(nodeId, 'event', [eventId]);
+      passRelayed(requestRelay.receive(nodeId, 'event', eventId), 'GOSSIP_EVENT',
+        { event, hop_count: MAX_GOSSIP_HOPS, public_key: authorPublicKey });
     } else {
       const alreadyStored = Boolean(await getInteractionEvent(database, eventId));
       await saveInteractionEvent(database, authorPublicKey, event);
@@ -1262,8 +1370,7 @@ async function handlePeerMessage({ nodeId, publicKey, message, type }) {
     await searchRouter.receiveResult(nodeId, message.payload);
     return;
   }
-  // A relay-only node asks for no history and keeps no records of others.
-  if (relayOnly() && ['POST_CATALOG', 'EVENT_CATALOG', 'POST_DATA', 'LIKE_EVENT', 'FLAG_EVENT', 'SHARE_EVENT', 'CLEAR_EVENT'].includes(message.type)) return;
+  if (relayOnly() && await handleRelayedHistory(nodeId, publicKey, message)) return;
   const { ids } = message.payload;
   if (message.type === 'POST_CATALOG') {
     for (const id of ids) rememberOffer(nodeId, id);
@@ -1372,6 +1479,7 @@ function attachPeerHandlers(activePeerConnections) {
     }
     if (state === 'failed' || state === 'timeout' || state === 'closed' || state === 'stale') {
       offeredPostIds.delete(nodeId);
+      requestRelay.forget(nodeId);
       if (state !== 'closed' && state !== 'stale') markUnreachable(nodeId);
       peerStates.set(nodeId, 'retrying');
       // A stale connection belongs to a node that came back, so it is
@@ -2405,6 +2513,7 @@ elements.saveNodeSettings.addEventListener('click', async () => {
       evictedPostIds = new Set();
       await requestOfferedPosts();
     }
+    if (values.relayOnly !== nodeSettings.relayOnly) requestRelay.clear();
     nodeSettings = await saveNodeSettings(database, values);
     if (startsRelaying) {
       await deleteOthersData(database);

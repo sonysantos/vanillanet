@@ -32,7 +32,7 @@
         </ul>
         <p>The Vanilla server does not record IP addresses. <span id="access-log-note">The web server in front of it may keep access logs, which include IP addresses; ask the operator for how long.</span></p>
         <p id="support-node-storage-note" hidden>This site also runs a <strong>support node</strong>: an ordinary node, kept open on the site's server, that stores copies of the posts and interactions that reach it, like any other node.</p>
-        <p id="support-node-relay-note" hidden>This site also runs a <strong>relay-only support node</strong>: an ordinary node, kept open on the site's server, that passes posts, interactions, and searches between other nodes without keeping them. Like any node, it sees what passes through it.</p>
+        <p id="support-node-relay-note" hidden>This site also runs a <strong>relay-only support node</strong>: an ordinary node, kept open on the site's server, that passes posts, interactions, and searches between other nodes without keeping them. Like any node, it sees what passes through it. While your node is connected to it, it also knows which posts and interactions your node holds and asks for, to pass requests on, and forgets that when your node disconnects.</p>
         <p>The site uses this data to deliver the app, to connect nodes, and to protect the service from abuse. The Vanilla software has no analytics, advertising, or tracking.</p>
       </section>
 

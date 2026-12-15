@@ -363,6 +363,13 @@ it is not forwarded again. Each node decides by its own policy what to
 store, offer, and forward (`PROJECT.md`, sections 6 and 12), so two nodes
 may hold different sets of records.
 
+A catalog lists records the sender can provide, not only those it stores:
+a relay-only node (`PROJECT.md`, Section 8) also lists records its other
+neighbors offer, asks one of them when a neighbor requests such a record,
+and sends the verified answer on with the same messages, `request_id`
+included. A request may therefore be answered after a few seconds, or
+with `POST_NOT_FOUND` when no holder answers.
+
 **Search.** `search_id` is a lowercase UUIDv4, new for each ring of a
 search. A request has exactly one of `query`, `post_id`, a lowercase
 UUIDv4, or `author`, a node ID. A node that holds the post answers with it

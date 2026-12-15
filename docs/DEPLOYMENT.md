@@ -426,9 +426,11 @@ need a site on the same server. It runs in one of two modes:
 
 - **Relay only** (recommended): it connects nodes that do not reach each
   other and passes new posts, interactions, deletions, and searches
-  between them, but keeps nothing from them. Nodes that arrive later do
-  not get from it what was published before, and searches through it
-  find only posts of nodes that are online.
+  between them, but keeps nothing from them. A node that arrives later
+  gets through it what it missed only from nodes that are online and keep
+  it, and searches through it find only posts of nodes that are online.
+  In memory, it knows which records its connected neighbors hold, to
+  pass their requests on.
 - **Storage**: it also keeps the posts and interactions that reach it,
   passes them to nodes that arrive later, and answers searches with
   them, so posts stay available while their authors are offline.
