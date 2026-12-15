@@ -578,6 +578,8 @@ try {
         document.querySelector('#dismiss-privacy-notice').click();
         return true;
       })()`);
+      await waitFor(() => browser.evaluate("!document.querySelector('#app-status').textContent.includes('press Got it')"),
+        'the status to stop asking for the privacy notice');
     };
     const [a, r] = [await start('chromium', 'Relay A', 'Relay A', undefined, manual), await start('chromium', 'Relay R', 'Relay R', undefined, manual)];
     let b = await start('chromium', 'Relay B', 'Relay B', undefined, manual);

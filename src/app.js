@@ -2829,6 +2829,14 @@ elements.dismissPrivacyNotice.addEventListener('click', async () => {
   if (!privacyNoticeSeen && networkSettings?.autoConnect && !networkWanted) {
     report('Connecting to signaling servers…');
     startNetwork();
+  } else if (!privacyNoticeSeen) {
+    // The status still asks to read the notice; say what happens instead.
+    if (networkWanted) {
+      report('Your local node is ready.');
+    } else {
+      report('Your local node is ready. Automatic connection is paused.');
+      elements.signalingStatus.textContent = 'Automatic connection is paused. Press Connect to resume.';
+    }
   }
   privacyNoticeSeen = true;
   try {
