@@ -15,7 +15,7 @@ local machine:
 - **Records and cryptography:** identities, signed envelopes, posts,
   interaction events, conversations, encrypted backups, server keys, and
   the fixed examples in `docs/protocol-vectors.json`.
-- **Node logic:** storage, post deletion, retention, moderation, interests and affinity,
+- **Node logic:** storage, post deletion, new app versions, retention, moderation, interests and affinity,
   conversations, notifications, local search and the routing of searches
   between nodes, the choice of the sites' STUN servers, the peer protocol, and WebRTC negotiation against a fake
   `RTCPeerConnection`, including both nodes starting a connection at once.
@@ -61,6 +61,8 @@ headless browsers on one machine. The scenarios are:
   answering a deleted post;
 - a Firefox node and a Chromium node exchanging posts;
 - connected nodes that keep working after the signaling server stops;
+- a page that notices that its site now serves another build, and says
+  that a new version is available;
 - the hint to reload, absent for a node alone on its site, shown for a
   node whose signaling server is gone, which keeps its draft until Reload
   is pressed (the test build shows the hint after 3 seconds, not 60);

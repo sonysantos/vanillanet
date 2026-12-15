@@ -1376,6 +1376,17 @@ what an older node needs after a protocol change. The page never reloads
 by itself, since the owner may be reading or writing. A node alone on its
 servers sees no note: a reload would not help.
 
+The page also notices a new version of the app on its own site: a
+production build names its scripts by a hash of their content, so the
+page fetches the site's `/` without cache and compares its module scripts
+with the ones it runs. It checks every 30 minutes, when the tab comes back
+into view (at most every 5 minutes), and within a minute when a node or
+server announces a higher peer or signaling protocol version than the app
+speaks. Only the site's own page decides, since an announcement may come
+from any node, and a reload helps only once the site serves the new app.
+The note then says that a new version is available, at once, and still
+waits for the owner to reload.
+
 **Notifications.** `/notifications` lists the owner's posts that other
 nodes liked, shared, flagged, or answered, with the number of each kind
 and, latest first, the time of the most recent interaction. Only counts

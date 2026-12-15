@@ -3,6 +3,8 @@ import { createPost, countPostCodePoints, fitPostInsertion, normalizePostText, v
 import { createIdenticon } from './identicon.js';
 import { createIcon } from './icons.js';
 import { groupConversations, postWithReplies } from './conversations.js';
+import { announcesNewerProtocol, checkForNewerApp } from './app-version.js';
+import { SIGNALING_VERSION } from './signaling-protocol.js';
 import { activeInteractions, createDeleteEvent, createInteractionEvent, createShareEvent, nextInteractionKind } from './events.js';
 import {
   AuthorRateLimit,
@@ -90,6 +92,7 @@ const elements = {
   status: document.querySelector('#app-status'),
   privacyNotice: document.querySelector('#privacy-notice'),
   reloadHint: document.querySelector('#reload-hint'),
+  reloadHintText: document.querySelector('#reload-hint-text'),
   reloadPage: document.querySelector('#reload-page'),
   dismissPrivacyNotice: document.querySelector('#dismiss-privacy-notice'),
   deleteLocalData: document.querySelector('#delete-local-data'),
@@ -300,7 +303,37 @@ function renderAppStatus() {
 const RELOAD_HINT_DELAY_MS = Number(import.meta.env?.VITE_VANILLA_RELOAD_HINT_MS) || 60_000;
 let disconnectedSince = null;
 
+// The site serves a newer app than this page runs (src/app-version.js). It
+// is checked every 30 minutes, when the tab comes back into view, and at
+// once when announcements name a higher protocol version.
+const VERSION_CHECK_INTERVAL_MS = 30 * 60_000;
+const runningScriptPaths = [...document.querySelectorAll('script[type="module"][src]')].map((script) => new URL(script.src).pathname);
+let newerAppAvailable = false;
+let lastVersionCheck = 0;
+
+async function checkAppVersion(minimumIntervalMs) {
+  if (newerAppAvailable || Date.now() - lastVersionCheck < minimumIntervalMs) return;
+  lastVersionCheck = Date.now();
+  if (!(await checkForNewerApp({ runningPaths: runningScriptPaths }))) return;
+  newerAppAvailable = true;
+  updateReloadHint();
+}
+
 function updateReloadHint() {
+  if (newerAppAvailable) {
+    elements.reloadHintText.textContent = 'A new version of Vanilla is available. Reload the page to update.';
+    elements.reloadHint.hidden = false;
+    return;
+  }
+  if (announcesNewerProtocol({
+    nodeAnnouncements: nodeDirectory?.list() ?? [],
+    serverAnnouncements: [
+      ...(networkSettings?.servers ?? []).map(({ announcement }) => announcement).filter(Boolean),
+      ...(signaling?.connectedAnnouncements ?? []),
+    ],
+    peerVersion: PEER_PROTOCOL_VERSION,
+    signalingVersion: SIGNALING_VERSION,
+  })) void checkAppVersion(60_000);
   if (!networkWanted || connectedPeerCount() > 0) {
     disconnectedSince = null;
     elements.reloadHint.hidden = true;
@@ -313,6 +346,10 @@ function updateReloadHint() {
 }
 
 setInterval(updateReloadHint, 5_000);
+setInterval(() => void checkAppVersion(VERSION_CHECK_INTERVAL_MS), VERSION_CHECK_INTERVAL_MS);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void checkAppVersion(5 * 60_000);
+});
 
 function report(message, isError = false) {
   statusMessage = message;

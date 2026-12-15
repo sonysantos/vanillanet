@@ -6,7 +6,7 @@
 // with VANILLA_CHROMIUM and VANILLA_FIREFOX. Firefox scenarios are skipped
 // when Firefox is not found. Every node and server runs on 127.0.0.1, so this
 // checks the browsers' WebRTC and the app logic, not real networks.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -768,6 +768,25 @@ try {
     await sleep(2_000);
     await a.publish('Sent without a signaling server');
     await b.waitForPost('Sent without a signaling server');
+  });
+
+  await scenario('a page notices that its site serves a newer app', async () => {
+    const site = await startSite();
+    const a = await start('chromium', 'Updater', 'Updater', site.siteUrl);
+    const page = join(sitesDir, 'index.html');
+    const original = await readFile(page, 'utf8');
+    try {
+      if (await a.evaluate("document.querySelector('#reload-hint').hidden") !== true) throw new Error('The hint showed before any update.');
+      // A new build has scripts with other content hashes.
+      const updated = original.replace(/(<script[^>]*type="module"[^>]*src="\/assets\/[^"-]+-)/u, '$1new');
+      if (updated === original) throw new Error('The built page has no module script to change.');
+      await writeFile(page, updated);
+      await a.evaluate("(() => { document.dispatchEvent(new Event('visibilitychange')); return true; })()");
+      await waitFor(() => a.evaluate(`document.querySelector('#reload-hint').hidden === false &&
+        document.querySelector('#reload-hint-text').textContent.startsWith('A new version of Vanilla is available')`), 'the new version note');
+    } finally {
+      await writeFile(page, original);
+    }
   });
 
   await scenario('a node without connections suggests a reload but never reloads by itself', async () => {
