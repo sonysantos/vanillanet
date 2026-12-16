@@ -30,6 +30,7 @@
           <li><strong>Your node's announcements</strong>: its node ID, which is a public key and not your name, its interests, and the signaling servers it uses. They are public on the network.</li>
           <li><strong>Not your posts</strong>: they travel directly between browsers over encrypted connections, not through the site's server.</li>
         </ul>
+        <p>The site keeps nothing about your node after it disconnects, unless its operator refuses your node, for example when there are signs that a child uses it: then the site keeps your node ID and the date from which it accepts your node again, and nothing else. To appeal, write to the operator.</p>
         <p>The Vanilla server does not record IP addresses. <span id="access-log-note">The web server in front of it may keep access logs, which include IP addresses; ask the operator for how long.</span></p>
         <p id="support-node-storage-note" hidden>This site also runs a <strong>support node</strong>: an ordinary node, kept open on the site's server, that stores copies of the posts and interactions that reach it, like any other node.</p>
         <p id="support-node-relay-note" hidden>This site also runs a <strong>relay-only support node</strong>: an ordinary node, kept open on the site's server, that passes posts, interactions, and searches between other nodes without keeping them. Like any node, it sees what passes through it. While your node is connected to it, it also knows which posts and interactions your node holds and asks for, to pass requests on, and forgets that when your node disconnects.</p>
@@ -63,7 +64,7 @@
       <section class="panel privacy-panel" aria-labelledby="children-title">
         <h2 id="children-title">Children and adolescents</h2>
         <p>Vanilla is only for people 18 or older. Do not use it if you are younger. The app asks you to confirm your age before it connects; it keeps only that you confirmed it, in your browser, and sends it nowhere.</p>
-        <p>For parents and guardians: posts on Vanilla are public and anyone can reply to them, there is no age check beyond that confirmation, and no one can delete every copy of a post. If you believe a child or adolescent is using Vanilla, or a post harms one, write to the operator of this site (see "Who runs this site" above). A site cannot see posts, but its operator can remove them from a support node it runs and pass the report on to the authorities.</p>
+        <p>For parents and guardians: posts on Vanilla are public and anyone can reply to them, there is no age check beyond that confirmation, and no one can delete every copy of a post. If you believe a child or adolescent is using Vanilla, or a post harms one, write to the operator of this site (see "Who runs this site" above). A site cannot see posts, but its operator can remove them from a support node it runs, refuse a node that a child uses, and pass the report on to the authorities.</p>
       </section>
       <footer class="site-footer"><span>Vanilla is an experiment in local-first, distributed publishing.</span><a href="https://github.com/sonysantos/vanillanet" target="_blank" rel="noopener noreferrer">Source code</a><a href="/">Back to the posts</a></footer>
     </main>

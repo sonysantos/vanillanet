@@ -1420,7 +1420,8 @@ identities). Do not assume a signature represents one unique person.
     site (the whole local database) from Backup and restore. It does not
     reach copies held by other nodes.
 -   `docs/LEGAL.md` records how the code relates to the laws considered
-    (LGPD, GDPR, the Digital Services Act, and United States law), what
+    (LGPD, the ECA Digital, GDPR, the Digital Services Act, and United
+    States law), what
     is left to operators, and the known gaps.
 
 ## 15. Minimal interface
@@ -1796,14 +1797,18 @@ and cannot be relaxed by an individual node.
     hops.
 -   Interoperability and compatibility policy for future protocol
     versions.
+-   Age assurance beyond the owner's own confirmation, if the authority
+    that enforces Brazil's ECA Digital finds it too weak
+    (`docs/LEGAL.md`), without accounts and without sending age data to
+    sites or other nodes.
 -   Container images, a suggestion for later: one for a site and one for
     a support node, with a Compose file, as an alternative to the
     systemd units of `docs/DEPLOYMENT.md`. An evaluation found it
     feasible, with these points to settle first:
     -   The site image is a two-stage Node 24 build that keeps only
         production dependencies, `server/`, `src/` (which the server
-        imports), and the built app, with the server key and site list
-        on a volume. Moving an existing site must keep its key file, or
+        imports), and the built app, with the server key, the site list,
+        and the list of refused nodes on a volume. Moving an existing site must keep its key file, or
         the site gets a new server ID.
     -   Both containers should use the host's network. The STUN server
         must see each client's real address, which Docker's published

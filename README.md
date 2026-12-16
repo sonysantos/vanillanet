@@ -121,7 +121,8 @@ operator when the operator has set the `VANILLA_OPERATOR_*` settings
 ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#privacy-and-data-protection-law)).
 [docs/LEGAL.md](docs/LEGAL.md) notes how the code relates to the data
 protection and platform laws considered so far, and what is still
-missing.
+missing. A site's operator can also refuse specific nodes on that site
+([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#privacy-and-data-protection-law)).
 Vanilla is only for people 18 or older. A new node sees a short version
 of the notice on the feed, and connects to the network only after its
 owner confirms their age and dismisses it.

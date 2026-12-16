@@ -2,8 +2,8 @@
 
 This file records how the current code relates to the laws that were
 considered while adapting it, what it leaves to the people who run sites
-and nodes, and what is still missing. It was written on 15 December 2026
-by the developers, not by lawyers: it is **not legal advice**, laws
+and nodes, and what is still missing. It was written on 15 December 2026,
+and last updated on 16 December 2026, by the developers, not by lawyers: it is **not legal advice**, laws
 change, and several points depend on interpretations that no court has
 settled. Operators should check their own situation.
 
@@ -13,7 +13,7 @@ Vanilla has no central operator. Each role is played by different people:
 
 | Role | What it handles | Who answers for it |
 |---|---|---|
-| Site (`server/main.js`) | the app's files, signaling, STUN, site federation; IP addresses and connection setup data, never posts | the site's operator |
+| Site (`server/main.js`) | the app's files, signaling, STUN, site federation; IP addresses and connection setup data, never posts; the node IDs its operator refuses | the site's operator |
 | Support node, relay only | passes posts, interactions, deletions, searches, and requests for history between nodes; keeps nothing of others, and in memory only the record IDs its connected neighbors hold | its operator |
 | Support node, storage | like any node: stores the posts and interactions that reach it and serves them | its operator, as a host |
 | Browser node | the person's identity, posts, and the posts and interactions it received, in IndexedDB | the person, for what they publish and keep |
@@ -69,6 +69,9 @@ on their own duties.
   than a host.
 - **Search queries** go only to nodes, never to sites; the search terms
   stay in the URL fragment, which browsers do not send.
+- **Refusing a node** (`server/denied-nodes.js`). A site's operator can
+  list node IDs that the site refuses until a date, by default for 90
+  days; the list keeps nothing else, and the log never names a node.
 
 ## Brazil
 
@@ -115,9 +118,13 @@ operator who serves the app is the likeliest one.
   improving age checks, and the ANPD may find a declaration too weak.
 - Not covered, and hard to cover without accounts or a central operator:
   linking accounts of minors to a guardian (Art. 24), parental
-  supervision tools (Arts. 17, 18), telling an author why a post was removed
-  (Art. 30), and keeping data on reported abuse (Art. 27 §2), which the
-  design does not do.
+  supervision tools (Arts. 17, 18), and telling an author why a post was
+  removed (Art. 30).
+- Keeping data on reported abuse (Art. 27 §2): a site and a relay-only
+  support node never hold posts, so they have none to keep; a storage
+  support node holds a post until its operator removes it. For a report,
+  `docs/DEPLOYMENT.md` has the operator note the post's link, author,
+  text, and time from their own browser.
 - Suspending a node with signs that a child uses it (Art. 24 §4): a
   site can refuse a node (`server/denied-nodes.js`, by default for 90
   days, with an appeal by writing to the operator), but only on that
@@ -159,8 +166,8 @@ service without any remuneration is uncertain. If it does:
 - a storage support node is a host (Article 6), with a point of contact
   (Articles 11–12, covered by `VANILLA_OPERATOR_CONTACT` when the site and
   node share an operator), a legal representative in the EU for operators
-  outside it (Article 13, `VANILLA_OPERATOR_REPRESENTATIVE_EU`), and a notice-and-action mechanism (Articles
-  16–17): **Remove from this node** removes one specific post; explaining
+  outside it (Article 13, `VANILLA_OPERATOR_REPRESENTATIVE_EU`), and a
+  notice-and-action mechanism (Articles 16–17): **Remove from this node** removes one specific post; explaining
   each decision to the person who sent the notice is left to the
   operator.
 

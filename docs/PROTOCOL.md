@@ -226,8 +226,10 @@ second with bursts of 20, 5 unauthenticated connections per IP address,
 inactivity. It closes with 1008 for invalid messages, 1009 for oversized
 ones, 4001 when authentication times out, 4002 when the same node
 connects again (the newer connection stays), and 4003 when the site
-refuses the node (its operator listed it; see `docs/DEPLOYMENT.md`). The server stores nothing
-about nodes after they disconnect. Starting connections to several nodes at once
+refuses the node (its operator listed it; see `docs/DEPLOYMENT.md`).
+The server stores nothing about nodes after they disconnect, except the
+IDs of the nodes it refuses, each with its date. Starting connections to
+several nodes at once
 produces more messages than that, so the browser client queues its
 messages and sends at most 8 per second, in bursts of 16.
 

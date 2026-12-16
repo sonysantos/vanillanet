@@ -325,7 +325,7 @@ sudo -u vanilla bash -c 'cd /opt/vanillanet/app && git pull && npm ci && npm run
 sudo systemctl restart vanilla
 ```
 
-The key and the site list are kept. When the signaling or federation
+The key, the site list, and the list of refused nodes are kept. When the signaling or federation
 version changes, older nodes and sites cannot talk to the new one until
 they update as well; nodes update when their pages reload.
 
@@ -344,8 +344,10 @@ addition; `PROJECT.md` (Section 19.3) lists what an evaluation found.
   one, is the exception: it sees what passes through it, and in storage
   mode it keeps copies of posts like any other node.
 
-The server logs only its own start, its server ID, and links to other
-sites. If the proxy keeps access logs, they contain client IP addresses;
+The server logs only its own start, its server ID, links to other
+sites, and the outcome of requests to refuse nodes, without naming them.
+It keeps on disk only its key, its list of sites, and the node IDs you
+refuse (see "Refusing a node"). If the proxy keeps access logs, they contain client IP addresses;
 keep them only as long as you need them.
 
 ## Privacy and data protection law
@@ -362,8 +364,9 @@ known gaps.
 footer of the app and from a short notice that each new node sees on the
 feed; a new node connects only after it is dismissed. The text is the same on every site; set the
 `VANILLA_OPERATOR_*` settings so that it names you, says how to reach you,
-where the server is, how long the proxy keeps access logs, and whether
-you run a support node. Without a contact, the page tells people to ask
+where the server is, how long the proxy keeps access logs, whether you
+run a support node, and, if you serve people in the EU or Brazil from
+outside it, your representative there. Without a contact, the page tells people to ask
 whoever gave them the address. After editing the unit, apply it and check
 what the page will show:
 
@@ -409,6 +412,8 @@ to delete it:
   the console): the node deletes it and refuses it from then on. To refuse everything a node
   writes, block that node instead. Copies on other nodes are out of your
   reach; say so.
+- Refused nodes: the list holds only node IDs and dates, and a node
+  leaves it on its date or when you remove it.
 - Data in people's browsers is theirs: the app's **Delete all data in
   this browser** removes it.
 
@@ -429,7 +434,8 @@ are outside it (`VANILLA_OPERATOR_REPRESENTATIVE_EU`), a way to receive notices 
 explain each decision, and, for terrorist content, removal within one
 hour of an order. In the United States, a provider that learns of child
 sexual abuse material on its service must report it to the NCMEC
-(CyberTipline), whatever the mode; do not copy or keep the material.
+(CyberTipline), whatever the mode; share the material with no one
+but the authorities.
 `docs/LEGAL.md` sums up these laws and the known gaps.
 
 **Children and adolescents.** Vanilla is only for people 18 or older;
@@ -448,7 +454,12 @@ likely to use, wherever the operator is. When someone writes to you:
 - **Sexual exploitation or abuse of a child, or grooming**: do the same,
   and report it to the authorities: in Brazil, the Polícia Federal or
   SaferNet Brasil (`denuncia.org.br`); in the United States, the NCMEC.
-  Do not copy or forward the material.
+  For the report, open the post in your own browser, an ordinary node,
+  at its link (`/posts/POST-ID`), and note its link, its author's node
+  ID, its text, and the time; give these to the authorities only, and
+  do not forward the post to anyone else. A relay-only support node and
+  the site keep nothing of the post, so they have no data of it to
+  preserve; a storage support node holds it until you remove it.
 - **A node used by a child**: refuse it on your site (see "Refusing a
   node" below) and block it on your support node. The person may appeal
   by writing to you, proving their age: then remove it.
@@ -499,7 +510,8 @@ from that date in any case). A malformed `list.txt` stops the server
 from starting. The list says that someone probably is a child: keep in
 it nothing but what the server writes, and remove a node as soon as
 there is no reason to refuse it.
-Nodes trust the site to serve an honest copy of the app: a modified app
+
+**An honest app.** Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
 so where people can read it.
 
