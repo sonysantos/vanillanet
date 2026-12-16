@@ -91,6 +91,7 @@ Environment=VANILLA_SITE_URL=https://vanilla.example.org/
 Environment=VANILLA_TRUST_PROXY=true
 Environment=VANILLA_SERVER_KEY_FILE=/var/lib/vanilla/server-key.json
 Environment=VANILLA_SITES_FILE=/var/lib/vanilla/sites.json
+Environment=VANILLA_DENIED_NODES_DIR=/var/lib/vanilla/denied-nodes
 Environment="VANILLA_OPERATOR_NAME=Your name"
 Environment=VANILLA_OPERATOR_CONTACT=privacy@example.org
 Environment="VANILLA_OPERATOR_HOSTING=Germany (Hetzner)"
@@ -291,6 +292,7 @@ to 5 registrations per client IP per hour.
 | `VANILLA_SITE_DIR` | `dist/` | The built app to serve |
 | `VANILLA_SERVER_KEY_FILE` | `server/.data/server-key.json` | The server's private key |
 | `VANILLA_SITES_FILE` | `server/.data/sites.json` | The list of approved sites |
+| `VANILLA_DENIED_NODES_DIR` | `server/.data/denied-nodes/` | The nodes the site refuses, and the requests that change them (see "Refusing a node") |
 | `VANILLA_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For`; only behind a proxy that replaces it |
 | `VANILLA_SERVER_HOST` | `127.0.0.1` | Listening address; keep the default behind a proxy on the same machine |
 | `VANILLA_SERVER_PORT` | `8787` | Listening port |
@@ -447,11 +449,56 @@ likely to use, wherever the operator is. When someone writes to you:
   and report it to the authorities: in Brazil, the Polícia Federal or
   SaferNet Brasil (`denuncia.org.br`); in the United States, the NCMEC.
   Do not copy or forward the material.
-- **A node used by a child**: block it on your support node. A site
-  cannot refuse a node today (see `docs/LEGAL.md`).
+- **A node used by a child**: refuse it on your site (see "Refusing a
+  node" below) and block it on your support node. The person may appeal
+  by writing to you, proving their age: then remove it.
 
 Keep a short record of each report: when it came, what was reported,
 and what you did.
+
+**Refusing a node.** A site can refuse nodes: a refused node cannot
+connect to its signaling service, and the site neither suggests it to
+other nodes nor passes connection requests to or from it. A node
+connected when it is refused is disconnected. This keeps it off your
+site only: other sites still serve it, nodes already connected to it
+stay connected, and a new identity, made by deleting the browser's
+data, is a new node.
+
+The list is in `VANILLA_DENIED_NODES_DIR`. To change it without `sudo`,
+give your account the `vanilla` group and the directory to that group,
+once (log in again afterwards):
+
+```sh
+sudo usermod -aG vanilla $USER
+sudo install -d -o vanilla -g vanilla -m 2770 /var/lib/vanilla/denied-nodes
+```
+
+Then write requests, one per line, to `inbox.txt` in that directory,
+with `echo` or an editor:
+
+```sh
+echo "add sha256:3f9a…" >> /var/lib/vanilla/denied-nodes/inbox.txt
+echo "add sha256:81c0… 2027-01-31" >> /var/lib/vanilla/denied-nodes/inbox.txt
+echo "remove sha256:3f9a…" >> /var/lib/vanilla/denied-nodes/inbox.txt
+```
+
+`add` refuses a node until the date given (UTC), by default for 90 days;
+`remove` accepts it again, as when an appeal succeeds. Within about six
+seconds the server applies the requests, deletes `inbox.txt`, and writes
+the result to `list.txt`, which shows each refused node and the date it
+is accepted again. Lines starting with `#` are ignored. The server logs
+the outcome of each line by its number, never the node:
+
+```sh
+journalctl -u vanilla | grep 'Denied nodes'
+```
+
+Do not edit `list.txt`: the server rewrites it, and drops each line
+when its date comes (checked every hour; the node is accepted again
+from that date in any case). A malformed `list.txt` stops the server
+from starting. The list says that someone probably is a child: keep in
+it nothing but what the server writes, and remove a node as soon as
+there is no reason to refuse it.
 Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
 so where people can read it.

@@ -224,8 +224,9 @@ the node proves its identity only with `HELLO` (Section 8).
 second with bursts of 20, 5 unauthenticated connections per IP address,
 512 authenticated nodes, 10 seconds to authenticate, and 2 minutes of
 inactivity. It closes with 1008 for invalid messages, 1009 for oversized
-ones, 4001 when authentication times out, and 4002 when the same node
-connects again (the newer connection stays). The server stores nothing
+ones, 4001 when authentication times out, 4002 when the same node
+connects again (the newer connection stays), and 4003 when the site
+refuses the node (its operator listed it; see `docs/DEPLOYMENT.md`). The server stores nothing
 about nodes after they disconnect. Starting connections to several nodes at once
 produces more messages than that, so the browser client queues its
 messages and sends at most 8 per second, in bursts of 16.

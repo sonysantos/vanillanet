@@ -513,7 +513,12 @@ The first signaling service is a small, independent Node.js process. It
 keeps only active WebSocket presence in memory and forwards negotiation
 messages. It does not persist announcements, SDP, ICE candidates, or post
 content. A server keeps one connection per node and closes an older
-one with code 4002 when the same node connects again. Browser tabs of
+one with code 4002 when the same node connects again. A site may refuse
+nodes its operator lists, each until a date (by default 90 days, for
+nodes with signs that a child uses them; `server/denied-nodes.js`): it
+closes their connection with code 4003, and neither suggests them as
+candidates nor passes signals to or from them. The list keeps only node
+IDs and dates. Browser tabs of
 one profile share the node identity, so only the tab that holds a Web
 Lock runs the network; other tabs wait and take over when it closes. A deployment may place it behind a TLS-terminating reverse
 proxy; remote browser clients must use WSS. The development server binds

@@ -20,8 +20,9 @@ local machine:
   between nodes, the choice of the sites' STUN servers, the peer protocol, and WebRTC negotiation against a fake
   `RTCPeerConnection`, including both nodes starting a connection at once.
 - **Signaling:** the signaling server and client over real WebSockets on
-  `127.0.0.1`, authentication, limits, and the pool of up to several
-  servers per node.
+  `127.0.0.1`, authentication, limits, the pool of up to several
+  servers per node, and nodes a site refuses: the list, its request file
+  in a temporary directory, its dates, and the refusal by the server.
 - **STUN:** the site's STUN server over real UDP on `127.0.0.1`, its
   answers checked against the sample messages of RFC 5769, malformed and
   unrelated datagrams ignored, and the limit per address.

@@ -115,10 +115,14 @@ operator who serves the app is the likeliest one.
   improving age checks, and the ANPD may find a declaration too weak.
 - Not covered, and hard to cover without accounts or a central operator:
   linking accounts of minors to a guardian (Art. 24), parental
-  supervision tools (Arts. 17, 18), suspending a node with signs that a
-  child uses it (Art. 24 §4), telling an author why a post was removed
+  supervision tools (Arts. 17, 18), telling an author why a post was removed
   (Art. 30), and keeping data on reported abuse (Art. 27 §2), which the
   design does not do.
+- Suspending a node with signs that a child uses it (Art. 24 §4): a
+  site can refuse a node (`server/denied-nodes.js`, by default for 90
+  days, with an appeal by writing to the operator), but only on that
+  site, and a new identity is a new node, so it is a gesture of
+  diligence, not an effective block.
 - A legal representative in Brazil (Art. 40) concerns operators abroad
   who serve people in Brazil: `VANILLA_OPERATOR_REPRESENTATIVE_BR` shows
   one on `/privacy`.
@@ -192,11 +196,7 @@ reachable to act within the hour.
 
 ## Known gaps
 
-To do in the code or documentation:
-
-1. A site cannot refuse a node: signaling has no deny list of node IDs,
-   which the ECA Digital (Art. 24 §4) may expect for nodes used by
-   children. Blocking on a support node is the only measure now.
+To do in the code or documentation: none known now.
 
 Accepted limits of the design:
 
@@ -206,3 +206,5 @@ Accepted limits of the design:
   10,000 deletions kept, so a flood could push out real ones.
 - Every node that a search reaches sees its terms; every connected peer
   learns a node's IP address.
+- A site's refusal of a node holds on that site only, and a new identity
+  escapes it.

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
+import { createDeniedNodes } from './denied-nodes.js';
 import { readOperatorSettings } from './operator.js';
 import { loadOrCreateServerIdentity } from './server-key.js';
 import { createSignalingServer } from './signaling-server.js';
@@ -80,10 +81,20 @@ const stun = siteUrl !== undefined && stunPort !== 0
 // Who runs the site, shown on its privacy notice (docs/DEPLOYMENT.md).
 const operator = readOperatorSettings();
 
-const server = await createSignalingServer({
-  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, federationOptions, limits,
-  stun: stun !== null, operator,
+// Nodes this site refuses, and the requests that change the list
+// (server/denied-nodes.js, docs/DEPLOYMENT.md).
+let server;
+const deniedNodes = createDeniedNodes({
+  directory: process.env.VANILLA_DENIED_NODES_DIR ?? fileURLToPath(new URL('./.data/denied-nodes/', import.meta.url)),
+  onDenied: (nodeId) => server?.refuse(nodeId),
 });
+await deniedNodes.load();
+
+server = await createSignalingServer({
+  identity, publicUrls: publicUrls?.length ? publicUrls : undefined, siteUrl, siteDirectory, siteRegistry, federationOptions, limits,
+  stun: stun !== null, operator, deniedNodes,
+});
+deniedNodes.start();
 if (created) process.stdout.write(`Created a new server key at ${keyFile}. Keep it private and back it up.\n`);
 process.stdout.write(`Vanilla signaling server listening on ws://${server.host}:${server.port}\n`);
 process.stdout.write(`Server ID: ${server.serverId}\n`);
@@ -96,6 +107,7 @@ server.federation?.onChange(({ type, serverId }) => {
 server.federation?.start();
 
 async function shutdown() {
+  await deniedNodes.stop();
   await siteRegistry?.stop();
   await stun?.close();
   await server.close();

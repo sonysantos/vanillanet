@@ -32,6 +32,7 @@ import {
 } from '../src/signaling-protocol.js';
 import { selectCandidates } from './candidates.js';
 import { FEDERATION_PATH, createFederation } from './federation.js';
+import { NOT_ACCEPTED_CLOSE_CODE } from './denied-nodes.js';
 import { createSiteFiles } from './site-files.js';
 import { OPERATOR_PATH } from './operator.js';
 import { ANNOUNCEMENT_PATH, SITES_PATH, SiteCheckError } from './site-registry.js';
@@ -111,6 +112,10 @@ export async function createSignalingServer({
   // Who runs the site, from readOperatorSettings (server/operator.js), for
   // the privacy notice of the app it serves; null when not given.
   operator = null,
+  // Nodes this site refuses (server/denied-nodes.js), or null: they cannot
+  // authenticate, and the site neither suggests them as candidates nor
+  // passes signals to or from them.
+  deniedNodes = null,
   // Options of the links to other sites (server/federation.js). A site with
   // a registry federates unless this is null.
   federationOptions = {},
@@ -181,6 +186,7 @@ export async function createSignalingServer({
   }
 
   const siteFile = siteDirectory === undefined ? null : createSiteFiles(siteDirectory);
+  const isDenied = (nodeId) => deniedNodes?.isDenied(nodeId) === true;
   const federation = siteUrl && siteRegistry && federationOptions !== null
     ? createFederation({
       identity: serverIdentity,
@@ -189,6 +195,7 @@ export async function createSignalingServer({
       localAnnouncements: () => [...authenticatedByNodeId.values()].map(({ announcement: own }) => own).filter(Boolean),
       // A signal forwarded from another site, for a node on this site.
       deliver: ({ fromNodeId, targetNodeId, kind, data }) => {
+        if (isDenied(fromNodeId)) return false;
         const target = authenticatedByNodeId.get(targetNodeId);
         return target?.readyState === WebSocket.OPEN &&
           send(target, signalingEnvelope('SIGNAL', { from_node_id: fromNodeId, kind, data }));
@@ -382,6 +389,10 @@ export async function createSignalingServer({
     }
     challenge.used = true;
     if (!(await verifyEnvelope(socket.publicKey, envelope))) throw new TypeError('Authentication signature is invalid.');
+    if (isDenied(socket.claimedNodeId)) {
+      fail(socket, NOT_ACCEPTED_CLOSE_CODE, 'This node is not accepted by this site');
+      return;
+    }
     // Resolve before registering the socket so that no presence broadcast can
     // reach this client ahead of its AUTHENTICATED message.
     const serverAnnouncement = await currentAnnouncement();
@@ -463,7 +474,8 @@ export async function createSignalingServer({
         .filter((other) => other !== socket && other.announcement && Date.parse(other.announcement.payload.expires_at) > time)
         .map((other) => other.announcement);
       const announcements = selectCandidates({
-        announcements: [...local, ...(federation?.directory() ?? [])],
+        announcements: [...local, ...(federation?.directory() ?? [])]
+          .filter((other) => !isDenied(other.payload.node_id)),
         interests: socket.announcement?.payload.interests ?? [],
         excludeNodeIds: [socket.nodeId, ...message.payload.exclude_node_ids],
       });
@@ -493,10 +505,10 @@ export async function createSignalingServer({
       if (targetNodeId === socket.nodeId) throw new TypeError('A node cannot signal itself.');
       const target = authenticatedByNodeId.get(targetNodeId);
       // A node on another site is reached through federation.
-      const delivered = target
+      const delivered = !isDenied(targetNodeId) && (target
         ? target.readyState === WebSocket.OPEN &&
           send(target, signalingEnvelope('SIGNAL', { from_node_id: socket.nodeId, kind, data: signalData }))
-        : Boolean(federation?.forward({ fromNodeId: socket.nodeId, targetNodeId, kind, data: signalData, hints }));
+        : Boolean(federation?.forward({ fromNodeId: socket.nodeId, targetNodeId, kind, data: signalData, hints })));
       if (!delivered) {
         send(socket, signalingEnvelope('SIGNAL_UNAVAILABLE', { target_node_id: targetNodeId }));
       }
@@ -603,6 +615,10 @@ export async function createSignalingServer({
     },
     get connectedNodeIds() {
       return [...authenticatedByNodeId.keys()];
+    },
+    // Disconnects a node that this site has just started to refuse.
+    refuse(nodeId) {
+      authenticatedByNodeId.get(nodeId)?.close(NOT_ACCEPTED_CLOSE_CODE, 'This node is not accepted by this site');
     },
   };
 }

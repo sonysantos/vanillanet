@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 import WebSocket, { WebSocketServer } from 'ws';
 
 import { createIdentity, encodeBase64Url, signEnvelope, verifyEnvelope } from '../src/identity.js';
-import { verifyServerAnnouncement } from '../src/discovery.js';
+import { createNodeAnnouncement, verifyServerAnnouncement } from '../src/discovery.js';
 import { SignalingClient } from '../src/signaling-client.js';
 import { signalingEnvelope } from '../src/signaling-protocol.js';
 import { createSignalingServer } from '../server/signaling-server.js';
@@ -307,6 +307,44 @@ test('forwards signaling only to a connected authenticated target and drops it a
     data: { candidate: '', sdpMid: null, sdpMLineIndex: null },
   })));
   assert.equal((await unavailable).payload.target_node_id, targetIdentity.nodeId);
+});
+
+test('a site refuses a denied node, and neither suggests it nor passes signals to it', async () => {
+  const denied = new Set();
+  const server = await startServer({ deniedNodes: { isDenied: (nodeId) => denied.has(nodeId) } });
+  const [a, b, c] = [await createIdentity(), await createIdentity(), await createIdentity()];
+  const peers = {};
+  for (const [name, identity] of Object.entries({ a, b, c })) {
+    peers[name] = await connectSocket(server);
+    await authenticate(peers[name], identity);
+    if (name !== 'a') {
+      const announcement = await createNodeAnnouncement(identity, { serverIds: [server.serverId], protocolVersion: 3 });
+      peers[name].send(JSON.stringify(signalingEnvelope('ANNOUNCE', { announcement })));
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  denied.add(b.nodeId);
+
+  const candidates = nextMessage(peers.a, (message) => message.type === 'CANDIDATES');
+  peers.a.send(JSON.stringify(signalingEnvelope('CANDIDATES_REQUEST', { exclude_node_ids: [] })));
+  assert.deepEqual((await candidates).payload.announcements.map(({ payload }) => payload.node_id), [c.nodeId]);
+
+  const unavailable = nextMessage(peers.a, (message) => message.type === 'SIGNAL_UNAVAILABLE');
+  peers.a.send(JSON.stringify(signalingEnvelope('SIGNAL', {
+    target_node_id: b.nodeId, kind: 'offer', data: { type: 'offer', sdp: 'v=0\r\n' },
+  })));
+  assert.equal((await unavailable).payload.target_node_id, b.nodeId);
+
+  // A node refused while connected is disconnected, and cannot come back.
+  const closed = nextClose(peers.b);
+  server.refuse(b.nodeId);
+  assert.equal((await closed).code, 4003);
+  const again = await connectSocket(server);
+  const refused = nextClose(again);
+  const challenge = await initiateAuthentication(again, b);
+  again.send(JSON.stringify(signalingEnvelope('AUTH_RESPONSE', { envelope: await makeAuthenticationEnvelope(b, challenge) })));
+  assert.deepEqual(await refused, { code: 4003, reason: 'This node is not accepted by this site' });
+  assert.deepEqual(server.connectedNodeIds.sort(), [a.nodeId, c.nodeId].sort());
 });
 
 test('closes a slow target when outbound signaling exceeds the backpressure ceiling', async () => {
