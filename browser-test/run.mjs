@@ -315,7 +315,7 @@ try {
   });
 
   await scenario('the privacy notice is shown once, and deleting the data starts a new node', async () => {
-    const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0, support_node: 'relay' } });
+    const site = await startSite({ operator: { name: 'Test operator', contact: 'mailto:privacy@example.org', access_log_days: 0, support_node: 'relay', representative_eu: 'Test EU representative' } });
     const a = await start('chromium', 'Privacy', 'Privacy', site.siteUrl, { acceptPrivacy: false });
     const ask = (expression) => () => a.evaluate(expression).catch(() => false);
     const noticeShown = "document.querySelector('#privacy-notice')?.hidden === false";
@@ -352,7 +352,8 @@ try {
       'the privacy page after the deletion');
     await waitFor(ask("document.querySelector('#operator-details').textContent.includes('privacy@example.org')"), "the operator's details");
     const page = await a.evaluate("document.querySelector('main').textContent");
-    if (!page.includes('Test operator') || !page.includes('keeps no access logs')) throw new Error("The privacy page does not show the operator's settings.");
+    if (!page.includes('Test operator') || !page.includes('keeps no access logs')
+      || !page.includes('Representative in the EU') || !page.includes('Test EU representative') || page.includes('Legal representative in Brazil')) throw new Error("The privacy page does not show the operator's settings.");
     const supportNotes = await a.evaluate("[document.querySelector('#support-node-relay-note').hidden, document.querySelector('#support-node-storage-note').hidden]");
     if (supportNotes[0] !== false || supportNotes[1] !== true) throw new Error(`The privacy page shows the wrong support node note: ${JSON.stringify(supportNotes)}`);
 

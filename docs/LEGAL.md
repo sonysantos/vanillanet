@@ -34,7 +34,8 @@ on their own duties.
   data; the right to complain to a data protection authority; that the
   service is only for people 18 or older, with a section for parents and
   guardians on the risks and whom to write to; and the operator's name, contact,
-  server location, access log retention, and support node mode, from the
+  server location, access log retention, support node mode, and legal
+  representatives in the EU and Brazil when set, from the
   `VANILLA_OPERATOR_*` settings (`server/operator.js`), served as JSON at
   `/api/operator`. A malformed setting stops the server instead of
   showing something else.
@@ -117,8 +118,10 @@ operator who serves the app is the likeliest one.
   supervision tools (Arts. 17, 18), suspending a node with signs that a
   child uses it (Art. 24 §4), telling an author why a post was removed
   (Art. 30), and keeping data on reported abuse (Art. 27 §2), which the
-  design does not do. A legal representative in Brazil (Art. 40) concerns
-  operators abroad who serve people in Brazil.
+  design does not do.
+- A legal representative in Brazil (Art. 40) concerns operators abroad
+  who serve people in Brazil: `VANILLA_OPERATOR_REPRESENTATIVE_BR` shows
+  one on `/privacy`.
 - Transparency reports (Art. 31) apply only above 1 million registered
   users under 18; not applicable.
 
@@ -131,7 +134,8 @@ offer the service to people in the EU.
 - Left to the operator: the legal basis; telling people when data leaves
   the country (`VANILLA_OPERATOR_HOSTING`); for operators outside the EU
   that serve people there, possibly naming a representative in the EU
-  (Article 27); answering requests; reporting breaches within 72 hours.
+  (Article 27; `VANILLA_OPERATOR_REPRESENTATIVE_EU` shows one on
+  `/privacy`); answering requests; reporting breaches within 72 hours.
 - Peer-to-peer connections send IP addresses and published records to
   nodes in any country, and linked sites exchange node announcements.
   This is inherent to the design; the notice says that data reaches
@@ -151,7 +155,7 @@ service without any remuneration is uncertain. If it does:
 - a storage support node is a host (Article 6), with a point of contact
   (Articles 11–12, covered by `VANILLA_OPERATOR_CONTACT` when the site and
   node share an operator), a legal representative in the EU for operators
-  outside it (Article 13), and a notice-and-action mechanism (Articles
+  outside it (Article 13, `VANILLA_OPERATOR_REPRESENTATIVE_EU`), and a notice-and-action mechanism (Articles
   16–17): **Remove from this node** removes one specific post; explaining
   each decision to the person who sent the notice is left to the
   operator.
@@ -190,10 +194,7 @@ reachable to act within the hour.
 
 To do in the code or documentation:
 
-1. No setting for a representative in the EU, which operators outside
-   the EU that serve people there may need, nor for one in Brazil (ECA
-   Digital, Art. 40).
-2. A site cannot refuse a node: signaling has no deny list of node IDs,
+1. A site cannot refuse a node: signaling has no deny list of node IDs,
    which the ECA Digital (Art. 24 §4) may expect for nodes used by
    children. Blocking on a support node is the only measure now.
 

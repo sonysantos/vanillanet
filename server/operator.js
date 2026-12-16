@@ -64,6 +64,12 @@ export function readOperatorSettings(env = process.env) {
     hosting: readText(env.VANILLA_OPERATOR_HOSTING, 'VANILLA_OPERATOR_HOSTING'),
     access_log_days: readLogDays(env.VANILLA_OPERATOR_LOG_DAYS),
     support_node: readSupportNode(env.VANILLA_OPERATOR_SUPPORT_NODE),
+    // Legal representatives, for operators outside a jurisdiction who serve
+    // people in it: GDPR Article 27 and DSA Article 13 in the European
+    // Union, ECA Digital Article 40 in Brazil. A name and how to reach
+    // them, as text.
+    representative_eu: readText(env.VANILLA_OPERATOR_REPRESENTATIVE_EU, 'VANILLA_OPERATOR_REPRESENTATIVE_EU'),
+    representative_br: readText(env.VANILLA_OPERATOR_REPRESENTATIVE_BR, 'VANILLA_OPERATOR_REPRESENTATIVE_BR'),
   };
   const present = Object.entries(operator).filter(([, value]) => value !== undefined);
   return present.length ? Object.fromEntries(present) : null;

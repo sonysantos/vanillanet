@@ -44,6 +44,8 @@ function showOperator(operator) {
   const link = isText(operator.contact) ? contactLink(operator.contact) : null;
   if (link) addDetail('Contact', link);
   if (isText(operator.hosting)) addDetail('Server location', operator.hosting);
+  if (isText(operator.representative_eu)) addDetail('Representative in the EU', operator.representative_eu);
+  if (isText(operator.representative_br)) addDetail('Legal representative in Brazil', operator.representative_br);
   details.hidden = details.childElementCount === 0;
   missing.hidden = !link;
   if (!link) missing.textContent = 'The operator of this site has not published a contact. Ask the person who gave you this address, or use another Vanilla site.';

@@ -15,12 +15,16 @@ test('reads the operator details of a site', () => {
     VANILLA_OPERATOR_HOSTING: 'Germany (Hetzner)',
     VANILLA_OPERATOR_LOG_DAYS: '14',
     VANILLA_OPERATOR_SUPPORT_NODE: 'relay',
+    VANILLA_OPERATOR_REPRESENTATIVE_EU: 'Rep Example GmbH, rep@example.eu',
+    VANILLA_OPERATOR_REPRESENTATIVE_BR: 'Representante Exemplo, rep@example.com.br',
   }), {
     name: 'Ana Example',
     contact: 'mailto:privacy@example.org',
     hosting: 'Germany (Hetzner)',
     access_log_days: 14,
     support_node: 'relay',
+    representative_eu: 'Rep Example GmbH, rep@example.eu',
+    representative_br: 'Representante Exemplo, rep@example.com.br',
   });
   assert.deepEqual(readOperatorSettings({ VANILLA_OPERATOR_CONTACT: 'https://example.org/contact' }), {
     contact: 'https://example.org/contact',
@@ -38,6 +42,8 @@ test('refuses operator settings that the notice could not show as intended', () 
     ['VANILLA_OPERATOR_CONTACT', 'https://user:secret@example.org/'],
     ['VANILLA_OPERATOR_CONTACT', 'not an address'],
     ['VANILLA_OPERATOR_NAME', 'x'.repeat(201)],
+    ['VANILLA_OPERATOR_REPRESENTATIVE_EU', 'x'.repeat(201)],
+    ['VANILLA_OPERATOR_REPRESENTATIVE_BR', 'line\nbreak'],
     ['VANILLA_OPERATOR_NAME', 'two\nlines'],
     ['VANILLA_OPERATOR_LOG_DAYS', '-1'],
     ['VANILLA_OPERATOR_LOG_DAYS', '1.5'],

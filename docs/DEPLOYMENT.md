@@ -305,6 +305,8 @@ to 5 registrations per client IP per hour.
 | `VANILLA_OPERATOR_HOSTING` | none | Where the server is, such as `Germany (Hetzner)` |
 | `VANILLA_OPERATOR_LOG_DAYS` | none | How many days the proxy keeps access logs; `0` if it keeps none |
 | `VANILLA_OPERATOR_SUPPORT_NODE` | none | `relay` or `storage` if you also run a support node (see "Optional: a support node"), `none` if you do not |
+| `VANILLA_OPERATOR_REPRESENTATIVE_EU` | none | If you are outside the European Union and serve people there: your representative in the EU, name and contact as text |
+| `VANILLA_OPERATOR_REPRESENTATIVE_BR` | none | If you are outside Brazil and serve people there: your legal representative in Brazil, name and contact as text |
 
 The server refuses to start when one of the `VANILLA_OPERATOR_*`
 settings is malformed, so the privacy notice never shows something else
@@ -421,7 +423,7 @@ In the European Union, the Digital Services Act may apply even to a
 volunteer: a relay-only node is a "mere conduit", with no duty to act on
 notices, while a storage node is a host, which needs a point of contact
 (`VANILLA_OPERATOR_CONTACT`), a legal representative in the EU if you
-are outside it, a way to receive notices of illegal content and to
+are outside it (`VANILLA_OPERATOR_REPRESENTATIVE_EU`), a way to receive notices of illegal content and to
 explain each decision, and, for terrorist content, removal within one
 hour of an order. In the United States, a provider that learns of child
 sexual abuse material on its service must report it to the NCMEC
