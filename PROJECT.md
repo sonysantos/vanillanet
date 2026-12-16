@@ -1408,6 +1408,9 @@ identities). Do not assume a signature represents one unique person.
     connect to signaling servers or other nodes before that, neither
     automatically nor by Connect, because they would learn its IP
     address; a Connect pressed before connects once it is dismissed.
+    Vanilla is only for people 18 or older: the short notice says so
+    first, and it is dismissed only once the owner confirms their age.
+    The node keeps that the age was confirmed, never the age itself.
 -   The owner can delete everything the app keeps in the browser for the
     site (the whole local database) from Backup and restore. It does not
     reach copies held by other nodes.

@@ -32,14 +32,19 @@ on their own duties.
   other countries; that published content is public, how authors delete
   a post, and that its copies cannot all be deleted; how to delete local
   data; the right to complain to a data protection authority; that the
-  service is not meant for children; and the operator's name, contact,
+  service is only for people 18 or older, with a section for parents and
+  guardians on the risks and whom to write to; and the operator's name, contact,
   server location, access log retention, and support node mode, from the
   `VANILLA_OPERATOR_*` settings (`server/operator.js`), served as JSON at
   `/api/operator`. A malformed setting stops the server instead of
   showing something else.
 - **Notice before connection.** A new node shows a short notice and does
   not connect, automatically or by **Connect**, until it is dismissed,
-  since peers and servers would learn its IP address.
+  since peers and servers would learn its IP address. The notice says
+  first that Vanilla is only for people 18 or older, and **Got it** works
+  only once the owner checks that they are. The node keeps only that the
+  age was confirmed (`MINIMUM_AGE` in `src/storage.js`), not the age; a
+  notice dismissed before the age was asked is shown again.
 - **No tracking.** No analytics, advertising, or third-party requests;
   the server logs no IP addresses (a proxy in front of it may: see
   `docs/DEPLOYMENT.md`).
@@ -84,9 +89,38 @@ for profit to keep access records for six months. Volunteers running a
 site as individuals are not covered; a company running one would have to
 keep the access logs of its site.
 
-**ECA Digital (Lei 15.211/2025)**, on services likely to be used by
-children and adolescents: **not assessed**. Vanilla has no accounts and no
-age check.
+**ECA Digital (Lei 15.211/2025)**, in force since 17 March 2026. It
+applies to IT services directed to children and adolescents in Brazil or
+of "acesso provável" by them, wherever the provider is (Art. 1), and
+"acesso provável" includes services that allow social interaction and
+large-scale sharing between users. There is no exemption for
+non-profits, individuals, open source, or decentralized services; Art.
+39 only scales the duties by the provider's size, number of users, and
+ability to influence content, and Art. 2 §2 excludes open interconnection
+protocols. The law does not define "fornecedor": in Vanilla, the site
+operator who serves the app is the likeliest one.
+
+- Covered: Vanilla is only for people 18 or older, said first on the
+  notice and on `/privacy`, and confirmed by each owner before the node
+  connects (Art. 24 §1 I). No profiling, advertising, monetization,
+  boosting, or loot boxes (Arts. 20, 22, 23, 26). Information on risks
+  for parents and guardians on `/privacy` (Art. 16). Removal on notice
+  without a court order, and reports of sexual exploitation and grooming
+  to the authorities, are described for operators in
+  `docs/DEPLOYMENT.md` (Arts. 27, 29).
+- The age check is a self-declaration. Art. 9 §1 forbids that only for
+  content improper for minors, such as pornography (Art. 9 §2), which a
+  text network is not; but Art. 24 §1 III asks social networks to keep
+  improving age checks, and the ANPD may find a declaration too weak.
+- Not covered, and hard to cover without accounts or a central operator:
+  linking accounts of minors to a guardian (Art. 24), parental
+  supervision tools (Arts. 17, 18), suspending a node with signs that a
+  child uses it (Art. 24 §4), telling an author why a post was removed
+  (Art. 30), and keeping data on reported abuse (Art. 27 §2), which the
+  design does not do. A legal representative in Brazil (Art. 40) concerns
+  operators abroad who serve people in Brazil.
+- Transparency reports (Art. 31) apply only above 1 million registered
+  users under 18; not applicable.
 
 ## European Union
 
@@ -134,7 +168,7 @@ reachable to act within the hour.
   volunteers.
 - **COPPA** applies to commercial services directed to children under 13,
   or that knowingly collect their data. Vanilla is not directed to
-  children, and the notice says it is not meant for anyone under 13.
+  children, and the notice says it is only for people 18 or older.
 - **State laws on minors and social media** (Utah, Texas, Florida, and
   others) assume accounts and size thresholds, and several are suspended
   in court. Not applicable now; to be watched.
@@ -157,7 +191,11 @@ reachable to act within the hour.
 To do in the code or documentation:
 
 1. No setting for a representative in the EU, which operators outside
-   the EU that serve people there may need.
+   the EU that serve people there may need, nor for one in Brazil (ECA
+   Digital, Art. 40).
+2. A site cannot refuse a node: signaling has no deny list of node IDs,
+   which the ECA Digital (Art. 24 §4) may expect for nodes used by
+   children. Blocking on a support node is the only measure now.
 
 Accepted limits of the design:
 

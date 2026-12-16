@@ -122,8 +122,9 @@ operator when the operator has set the `VANILLA_OPERATOR_*` settings
 [docs/LEGAL.md](docs/LEGAL.md) notes how the code relates to the data
 protection and platform laws considered so far, and what is still
 missing.
-A new node sees a short version on the feed, and connects to the network
-only after it is dismissed.
+Vanilla is only for people 18 or older. A new node sees a short version
+of the notice on the feed, and connects to the network only after its
+owner confirms their age and dismisses it.
 **Delete all data in this browser**, under Backup and restore, removes
 the identity, posts, and settings that the site keeps in the browser;
 copies of posts on other nodes stay there.

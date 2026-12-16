@@ -428,6 +428,28 @@ sexual abuse material on its service must report it to the NCMEC
 (CyberTipline), whatever the mode; do not copy or keep the material.
 `docs/LEGAL.md` sums up these laws and the known gaps.
 
+**Children and adolescents.** Vanilla is only for people 18 or older;
+the app asks each node's owner to confirm it, and `/privacy` tells
+parents and guardians to write to you. In Brazil, the ECA Digital (Lei
+15.211/2025) applies to services that children and adolescents are
+likely to use, wherever the operator is. When someone writes to you:
+
+- **A post that harms a child or adolescent**, reported by the person,
+  their guardian, the Ministério Público, or a child protection body,
+  with the post identified: on a storage support node, remove it with
+  **Remove from this node** and block its author if needed, without
+  waiting for a court order; on a relay-only node, block its author so
+  the node stops passing their posts. Answer the person who wrote, and
+  say that copies on other nodes are out of your reach.
+- **Sexual exploitation or abuse of a child, or grooming**: do the same,
+  and report it to the authorities: in Brazil, the Polícia Federal or
+  SaferNet Brasil (`denuncia.org.br`); in the United States, the NCMEC.
+  Do not copy or forward the material.
+- **A node used by a child**: block it on your support node. A site
+  cannot refuse a node today (see `docs/LEGAL.md`).
+
+Keep a short record of each report: when it came, what was reported,
+and what you did.
 Nodes trust the site to serve an honest copy of the app: a modified app
 could read its users' keys. Serve the build from this repository, and say
 so where people can read it.
@@ -560,12 +582,18 @@ can be ignored.
 The page is shown small and cannot always be scrolled, and its
 confirmation dialogs may not appear, so configure it from the
 **Console** tab of that window. A new support node, like any new node,
-connects only after its privacy notice is dismissed; the profile
-remembers it:
+connects only after its privacy notice is dismissed, with the box that
+confirms the owner is 18 or older checked; the profile remembers it.
+You confirm it as the node's owner:
 
 ```js
-document.querySelector('#dismiss-privacy-notice').click()
+document.querySelector('#confirm-age').click();
+document.querySelector('#dismiss-privacy-notice').click();
 ```
+
+A node whose notice was dismissed before the age was asked shows it
+again after an update, and stops connecting until it is dismissed: run
+these lines on an existing support node after updating it.
 
 Then raise the maximum connections (up to 50) and choose the mode. For a
 relay-only node:

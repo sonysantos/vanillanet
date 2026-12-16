@@ -37,6 +37,7 @@ import {
   addInteractionArrivals,
   getNotificationsSeenAt,
   getPrivacyNoticeSeen,
+  MINIMUM_AGE,
   savePrivacyNoticeSeen,
   deleteLocalDatabase,
   deleteOthersData,
@@ -519,6 +520,28 @@ test('remembers that the privacy notice was dismissed', async () => {
   try {
     assert.equal(await getPrivacyNoticeSeen(database), false);
     await savePrivacyNoticeSeen(database);
+    assert.equal(await getPrivacyNoticeSeen(database), true);
+  } finally {
+    database.close();
+  }
+});
+
+test('asks for the privacy notice again when it was dismissed without the minimum age', async () => {
+  const { database } = await createTestDatabase();
+  const put = (record) => new Promise((resolve, reject) => {
+    const transaction = database.transaction('settings', 'readwrite');
+    transaction.objectStore('settings').put({ key: 'privacy-notice', ...record });
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+  });
+  try {
+    await put({ seen: true });
+    assert.equal(await getPrivacyNoticeSeen(database), false);
+    await put({ seen: true, minimumAge: 13 });
+    assert.equal(await getPrivacyNoticeSeen(database), false);
+    await put({ seen: true, minimumAge: '18' });
+    assert.equal(await getPrivacyNoticeSeen(database), false);
+    await put({ seen: true, minimumAge: MINIMUM_AGE });
     assert.equal(await getPrivacyNoticeSeen(database), true);
   } finally {
     database.close();

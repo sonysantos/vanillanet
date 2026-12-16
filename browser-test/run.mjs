@@ -140,7 +140,7 @@ async function start(family, name, profileName = name, url = `http://127.0.0.1:$
   if (acceptPrivacy) {
     await waitFor(() => browser.evaluate(`(() => {
       if (document.querySelector('#privacy-notice').hidden === false) {
-        document.querySelector('#dismiss-privacy-notice').click();
+        document.querySelector('#confirm-age').click(); document.querySelector('#dismiss-privacy-notice').click();
         return true;
       }
       return /ready|connect/iu.test(document.querySelector('#app-status').textContent);
@@ -328,7 +328,18 @@ try {
     await sleep(1000);
     const early = await a.evaluate(`({ waiting: ${waiting}, signaling: document.querySelector('#server-list')?.textContent ?? '' })`);
     if (!early.waiting || /(^|· )connected/u.test(early.signaling)) throw new Error('Connect connected the node before the privacy notice was read.');
-    await a.evaluate("(() => { document.querySelector('#dismiss-privacy-notice').click(); return true; })()");
+    // Got it waits for the age to be confirmed.
+    const gate = await a.evaluate(`(() => {
+      const button = document.querySelector('#dismiss-privacy-notice');
+      const disabled = button.disabled;
+      button.disabled = false;
+      button.click();
+      return { disabled, shown: ${noticeShown} };
+    })()`);
+    if (!gate.disabled || !gate.shown) throw new Error('Got it dismissed the privacy notice without the age confirmed.');
+    await sleep(500);
+    if (!(await a.evaluate(waiting))) throw new Error('The node connected without the age confirmed.');
+    await a.evaluate("(() => { document.querySelector('#confirm-age').click(); document.querySelector('#dismiss-privacy-notice').click(); return true; })()");
     await waitFor(ask(`!(${waiting})`), 'the node to connect after the notice was read');
     await sleep(300);
     const first = await a.nodeId();
@@ -617,7 +628,7 @@ try {
         document.querySelector('#auto-connect').checked = false;
         document.querySelector('#signaling-form').requestSubmit();
         await new Promise((resolve) => setTimeout(resolve, 300));
-        document.querySelector('#dismiss-privacy-notice').click();
+        document.querySelector('#confirm-age').click(); document.querySelector('#dismiss-privacy-notice').click();
         return true;
       })()`);
       await waitFor(() => browser.evaluate("!document.querySelector('#app-status').textContent.includes('press Got it')"),
@@ -728,7 +739,7 @@ try {
         document.querySelector('#auto-connect').checked = false;
         document.querySelector('#signaling-form').requestSubmit();
         await new Promise((resolve) => setTimeout(resolve, 300));
-        document.querySelector('#dismiss-privacy-notice').click();
+        document.querySelector('#confirm-age').click(); document.querySelector('#dismiss-privacy-notice').click();
         return true;
       })()`);
     };

@@ -531,15 +531,22 @@ export function markInteractionsSeen(database, ids) {
   });
 }
 
-// Whether the owner dismissed the short privacy notice of the feed.
+// Vanilla is not meant for anyone younger (privacy.html, docs/LEGAL.md).
+export const MINIMUM_AGE = 18;
+
+// Whether the owner dismissed the short privacy notice of the feed and
+// confirmed being at least MINIMUM_AGE. A notice dismissed before the age
+// was asked, or under a lower minimum, counts as not dismissed, so it is
+// shown again. Only the confirmed minimum is kept, never an age or a date
+// of birth, and it never leaves the browser.
 export async function getPrivacyNoticeSeen(database) {
   const record = await requestResult(database.transaction('settings').objectStore('settings').get('privacy-notice'));
-  return record?.seen === true;
+  return record?.seen === true && Number.isInteger(record.minimumAge) && record.minimumAge >= MINIMUM_AGE;
 }
 
 export function savePrivacyNoticeSeen(database) {
   return transactionResult(database, ['settings'], 'readwrite', (transaction) => {
-    transaction.objectStore('settings').put({ key: 'privacy-notice', seen: true });
+    transaction.objectStore('settings').put({ key: 'privacy-notice', seen: true, minimumAge: MINIMUM_AGE });
   });
 }
 

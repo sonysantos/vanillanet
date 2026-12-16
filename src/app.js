@@ -102,6 +102,7 @@ const elements = {
   reloadHintText: document.querySelector('#reload-hint-text'),
   reloadPage: document.querySelector('#reload-page'),
   dismissPrivacyNotice: document.querySelector('#dismiss-privacy-notice'),
+  confirmAge: document.querySelector('#confirm-age'),
   deleteLocalData: document.querySelector('#delete-local-data'),
   deleteLocalDataStatus: document.querySelector('#delete-local-data-status'),
   setup: document.querySelector('#identity-setup'),
@@ -1527,8 +1528,8 @@ function startNetwork() {
     // connects, so nothing connects before the notice is read.
     connectAfterNotice = true;
     elements.privacyNotice.hidden = false;
-    elements.dismissPrivacyNotice.focus();
-    report('Read the note above and press Got it to connect.');
+    elements.confirmAge.focus();
+    report('Read the note above, confirm your age, and press Got it to connect.');
     elements.signalingStatus.textContent = 'Waiting for the privacy notice to be read.';
     elements.signalingConnect.disabled = false;
     return;
@@ -2447,7 +2448,7 @@ async function initialize() {
     if (!privacyNoticeSeen) {
       // Other nodes learn this node's IP address once it connects, so it
       // waits until the owner has read the privacy notice.
-      report('Your local node is ready. Read the note above and press Got it to connect.');
+      report('Your local node is ready. Read the note above, confirm your age, and press Got it to connect.');
       elements.signalingStatus.textContent = 'Waiting for the privacy notice to be read.';
     } else if (networkSettings.autoConnect) {
       report('Your local node is ready. Connecting to signaling servers…');
@@ -2871,7 +2872,14 @@ elements.signalingDisconnect.addEventListener('click', async () => {
 
 elements.reloadPage.addEventListener('click', () => window.location.reload());
 
+// Got it also confirms the owner's age (MINIMUM_AGE in storage.js), so it
+// waits for the box.
+elements.confirmAge.addEventListener('change', () => {
+  elements.dismissPrivacyNotice.disabled = !elements.confirmAge.checked;
+});
+
 elements.dismissPrivacyNotice.addEventListener('click', async () => {
+  if (!elements.confirmAge.checked) return;
   elements.privacyNotice.hidden = true;
   const firstRead = !privacyNoticeSeen;
   privacyNoticeSeen = true;
